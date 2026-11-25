@@ -356,6 +356,13 @@ hdiutil)
     nomount= verbose= img=
     for a; do case $a in -nomount) nomount=1 ;; -verbose) verbose=1 ;; *.img) img=$a ;; esac; done
     b=${img##*/}; b=${b%.img}
+    # a plain attach of a retry-once image stalls the first time; of a retry-always image, every time
+    case $b in *retry-once* | *retry-always*)
+      if test -z "$nomount"; then
+        case $b in *retry-once*) test ! -f "$STUB/retried-$b" || b=${b}-ok ;; esac
+        case $b in *-ok) ;; *) : > "$STUB/retried-$b"; echo "hdiutil: attach failed - no mountable file systems" >&2; exit 1 ;; esac
+      fi ;;
+    esac
     case $b in *stall-ext4*)
       if test -n "$verbose"; then
         k=$(($(cat "$STUB/stallcount" 2> /dev/null || echo 0) + 1)); echo $k > "$STUB/stallcount"
@@ -477,26 +484,38 @@ PARITY_XATTR_SIZES="131072 131073 262144"; PARITY_FREE_FLOOR_KB=1 PARITY_START_F
 # census_xattr_sizes: by default the probe climbs past 10.9's XATTR_MAXSIZE-free HFS+ to a size no 128 MiB control holds
 r=$(unset PARITY_XATTR_SIZES; . "$here/lib/parity.sh"; echo "$PARITY_XATTR_SIZES")
 expect census_xattr_sizes_default test "$r" = "131072 131073 262144 1048576 4194304 16777216 67108864 67108865 134217728"
-# census_py_xattr: the sizes in order, stopping at the first refusal, which is said
-r=$("$PARITY_PYTHON" -c "$census_py_xattr" "$T/no-such-file" 131072 262144 2>&1)
-expect census_py_xattr_stops test "$(printf '%s\n' "$r" | sed 's/errno 2 .*/errno 2/')" = "$(printf '%s\n' '131072 bytes: errno 2' 'stopped at the first refusal')" -o "$r" = "$(printf '%s\n' '131072 bytes: no setxattr in this Python' '262144 bytes: no setxattr in this Python')"
-# each size is written on its own space: the attribute is removed before each write (a fake xattr module logs the calls),
-#   and a refusal (ENOSPC here) stops the climb
-mkdir -p "$T/pyx"; : > "$T/pyx.log"; : > "$T/pyx-file"
+# census_py_xattr, against a fake xattr module on PYTHONPATH (not the host's filesystem or xattr module: the CI runner's
+#   differ): it logs its calls, raises KeyError on a remove (as 10.9's module does when there is none), and refuses a
+#   value of PYX_REFUSE_AT bytes or more with errno PYX_ERRNO. Each case prints what it got when it fails.
+mkdir -p "$T/pyx"; : > "$T/pyx-file"
 cat > "$T/pyx/xattr.py" <<'EOF'
-import errno, os
+import os
 def _log(s):
     f = open(os.environ["PYX_LOG"], "a"); f.write(s + "\n"); f.close()
 def setxattr(p, n, v, options=0):
     _log("set %d" % len(v))
-    if len(v) >= 3: raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    if len(v) >= int(os.environ["PYX_REFUSE_AT"]):
+        e = int(os.environ["PYX_ERRNO"]); raise OSError(e, os.strerror(e))
 def removexattr(p, n, options=0):
     _log("remove")
-    raise KeyError(n)   # as 10.9's module does when there is none
+    raise KeyError(n)
 EOF
-r=$(PYX_LOG=$T/pyx.log PYTHONPATH=$T/pyx "$PARITY_PYTHON" -c "$census_py_xattr" "$T/pyx-file" 1 2 3 4 2>&1)
-expect census_py_xattr_each_alone test "$(tr '\n' ' ' < "$T/pyx.log")" = "remove set 1 remove set 2 remove set 3 remove "
-expect census_py_xattr_enospc_stops test "$(printf '%s\n' "$r" | sed 's/ (.*//')" = "$(printf '%s\n' '1 bytes: ok' '2 bytes: ok' '3 bytes: errno 28' 'stopped at the first refusal')"
+pyx() { # REFUSE-AT ERRNO SIZE...: census_py_xattr on the fake module; its output, the calls in $T/pyx.log
+  : > "$T/pyx.log"
+  _r=$1 _e=$2; shift 2
+  PYX_LOG=$T/pyx.log PYX_REFUSE_AT=$_r PYX_ERRNO=$_e PYTHONPATH=$T/pyx "$PARITY_PYTHON" -c "$census_py_xattr" "$T/pyx-file" "$@" 2>&1
+}
+said() { # NAME GOT WANT: expect GOT = WANT, and when not, both shown
+  if test "$2" = "$3"; then echo "ok - $1"; else echo "not ok - $1"; fails=$((fails + 1)); echo "# got:"; printf '%s\n' "$2" | sed 's/^/#   /'; echo "# want:"; printf '%s\n' "$3" | sed 's/^/#   /'; fi
+}
+# the sizes in order, stopping at the first refusal (ENOENT here), which is said; no larger size is tried
+r=$(pyx 131072 2 131072 262144)
+said census_py_xattr_stops "$(printf '%s\n' "$r" | sed 's/ (.*//')" "$(printf '%s\n' '131072 bytes: errno 2' 'stopped at the first refusal')"
+said census_py_xattr_stops_untried "$(tr '\n' ' ' < "$T/pyx.log")" "remove set 131072 remove "
+# each size is written on its own space: the attribute is removed before each write, and ENOSPC stops the climb
+r=$(pyx 3 28 1 2 3 4)
+said census_py_xattr_each_alone "$(tr '\n' ' ' < "$T/pyx.log")" "remove set 1 remove set 2 remove set 3 remove "
+said census_py_xattr_enospc_stops "$(printf '%s\n' "$r" | sed 's/ (.*//')" "$(printf '%s\n' '1 bytes: ok' '2 bytes: ok' '3 bytes: errno 28' 'stopped at the first refusal')"
 rm -rf "$T/pyx" "$T/pyx.log" "$T/pyx-file"
 
 # census_py_create: a name that cannot be made says its errno, and the next name is still tried
@@ -904,16 +923,17 @@ expect census_all_left_said has "$r" "^# census: left attached .*left-stuck.img"
 expect census_all_cleans test ! -e "$W/census/old.img" -a -e "$W/census/left-stuck.img"
 # a step begins only when, at its worst (the console hung: every AppleScript at its bound), it ends by
 #   PARITY_CENSUS_MIN + 11; a step whose worst is 11 or less keeps the plain cutoff
-expect census_worst_table test "$(for c in census_unicode census_busy census_spotlight census_finder census_trash_tags_case census_later census_stall stall; do census_worst_min "$c"; done | tr '\n' ' ')" = '13 17 24 24 13 5 11 11 '
+expect census_worst_default test "$(census_worst_min zzz)" -eq 11
+expect census_worst_table test "$(for c in census_unicode census_busy census_spotlight census_finder census_trash_tags_case census_later census_stall stall; do census_worst_min "$c"; done | tr '\n' ' ')" = '13 17 24 24 13 5 60 60 '
 r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=20; census_due census_finder ext4 2>&1); rc=$?
 expect census_due_worst_skips test "$rc" -ne 0
 expect census_due_worst_said has "$r" "^# census: census_finder may take 24 min, past the census's end (31 min), skipped: census_finder ext4$"
 r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=24; census_due census_finder ext4 2>&1)
 expect census_due_worst_fits test -z "$r"
-r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=11; census_due census_stall 2>&1)
+r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=11; census_due census_later 2>&1)
 expect census_due_plain_cutoff test -z "$r"
-r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=10; census_due census_stall 2>&1)
-expect census_due_plain_cutoff_said has "$r" "^# census: out of time (10 min), skipped: census_stall$"
+r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=10; census_due census_later 2>&1)
+expect census_due_plain_cutoff_said has "$r" "^# census: out of time (10 min), skipped: census_later$"
 : > "$ran"
 r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=20; census_finder() { echo finder >> "$ran"; }; census_on ext4 census_finder ext4 2>&1)
 expect census_on_worst_skips test ! -s "$ran"
@@ -953,7 +973,7 @@ expect census_all_room_ok grep -q '^# census: df -k .* KiB free, floor 1 KiB' "$
 : > "$ran"
 r=$(PARITY_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=9; census_stall() { echo stall >> "$ran"; }; census_later() { echo later >> "$ran"; }; parity_census_all 2>&1)
 expect census_all_from_smoke_start test ! -s "$ran"
-r=$(PARITY_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=11; census_stall() { echo stall >> "$ran"; }; census_later() { echo later >> "$ran"; }; parity_census_all 2>&1)
+r=$(PARITY_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=$(($(census_worst_min census_stall) + 5)); census_stall() { echo stall >> "$ran"; }; census_later() { echo later >> "$ran"; }; parity_census_all 2>&1)
 expect census_all_within test "$(head -n 1 "$ran")" = stall
 # NTFSTakeover is put back as it was, not deleted
 echo 0 > "$S/takeover"
@@ -983,9 +1003,8 @@ expect smoke_runs_census ascending "$(first_line '^ *parity_census_all$')" "$bl"
 expect smoke_before_login_census ascending "$bl" "$(first_line 'census_before_login "\$mp"')"
 expect workflow_parity_upload grep -q '^ *images-after/parity/\*\*$' "$wf"
 expect workflow_guest_timeout awk '/^  guest:/ { g = 1 } /^  fsck:/ { g = 0 } g && /^    timeout-minutes: 180$/ { f = 1 } END { exit !f }' "$wf"
-# push B's census runs without item 3's loop (it waits for push C)
-expect smoke_stall_off ascending "$(first_line '^ *PARITY_STALL_N=0$')" "$(first_line '^ *parity_census_all$')"
-
+# push C's census runs item 3's loop, 50 iterations, before the census
+expect smoke_stall_on ascending "$(first_line '^ *PARITY_STALL_N=50$')" "$(first_line '^ *parity_census_all$')"
 # item 2 in the smoke: the six names exactly, never the macfuse_ prefix as a family, and no bundle under its old linuxfs name left
 # smoke_fn NAME: the smoke's definition of the function NAME (one line, or up to its closing brace)
 smoke_fn() { awk -v n="$1() " 'index($0, n) == 1 { p = 1; print; if ($0 !~ /[{] *(#.*)?$/) exit; next } p { print } p && /^}/ { exit }' "$sm"; }
@@ -1065,5 +1084,37 @@ for f in "$S"/nodes/*; do case $f in *.m) ;; *) test -f "$f" || continue; case $
 rm -f "$W/img/flaky5.img"
 expect census_waits_bounded test ! -s "$unbounded"
 test ! -s "$unbounded" || sed 's/^/# /' "$unbounded"
+
+# da_attach_retry (tests/lib/attach-retry.sh): a plain attach that stalls with "no mountable file systems" is tried once more,
+#   printed and recorded; any other failure, and a second stall, are not retried again
+. "$here/lib/attach-retry.sh"
+image_disk() { census_image_disk "$1"; }
+echo ar > "$W/img/retry-once.img"; echo ar > "$W/img/retry-always.img"; echo ar > "$W/img/plain-ar.img"
+rm -f "$P/attach-retries.txt"
+r=$(da_attach_retry "$W/img/plain-ar.img" 2>&1); rc=$?
+expect attach_retry_none_rc test "$rc" -eq 0
+expect attach_retry_none_quiet hasnt "$r" "retrying"
+expect attach_retry_none_unrecorded test ! -e "$P/attach-retries.txt"
+r=$(da_attach_retry "$W/img/retry-once.img" 2>&1); rc=$?
+expect attach_retry_once_rc test "$rc" -eq 0
+expect attach_retry_once_said has "$r" "^# retrying hdiutil attach: hdiutil: attach failed - no mountable file systems$"
+expect attach_retry_once_recorded grep -q "retry-once.img: no mountable file systems$" "$P/attach-retries.txt"
+r=$(da_attach_retry "$W/img/retry-always.img" 2>&1); rc=$?
+expect attach_retry_always_fails test "$rc" -ne 0
+expect attach_retry_always_once test "$(printf '%s\n' "$r" | grep -c '^# retrying hdiutil attach')" -eq 1
+expect attach_retry_always_recorded test "$(grep -c "retry-always.img" "$P/attach-retries.txt")" -eq 1
+expect attach_retry_counted test "$(attach_retries)" -eq 2
+# any other failure is not retried: no retry line, no record
+echo ar > "$W/img/other-fail.img"
+mkdir -p "$T/bin2"; printf '#!/bin/sh\necho "hdiutil: attach failed - Resource temporarily unavailable" >&2; exit 1\n' > "$T/bin2/hdiutil"; chmod +x "$T/bin2/hdiutil"
+r=$(PATH=$T/bin2:$PATH; da_attach_retry "$W/img/other-fail.img" 2>&1); rc=$?
+expect attach_retry_other_fails test "$rc" -ne 0
+expect attach_retry_other_quiet hasnt "$r" "retrying"
+expect attach_retry_other_unrecorded test "$(attach_retries)" -eq 2
+rm -f "$W/img/other-fail.img"; rm -rf "$T/bin2"
+# the census counts stalls, so it never retries one; the smoke's finish says the count
+expect attach_retry_not_in_census test "$(grep -c 'da_attach_retry' "$here/lib/parity.sh")" -eq 0
+expect attach_retry_count_said grep -q '^  ar=$(attach_retries' "$here/smoke-mavericks.sh"
+rm -f "$W/img"/retry-*.img "$W/img/plain-ar.img"
 
 test "$fails" -eq 0
