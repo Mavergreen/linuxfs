@@ -110,6 +110,23 @@ expect timeout_both_notok has "$r" "^not ok - parity hang.both"
 expect timeout_both_message has "$r" "hang.both timed out"
 unset PARITY_BOUND PARITY_MODE_HANG
 
+# expect_ok: equal failures on both sides are parity (error parity), but not for a step that must work on HFS+
+#   (parity_ok): there the control's failing is not ok, said, whatever the other side did
+reset; pair
+PARITY_MODE_EOK=check; export PARITY_MODE_EOK
+r=$(parity eok.plain sh -c 'echo no; exit 3' 2>&1)
+expect error_parity_ok test "$r" = "ok - parity eok.plain"
+r=$(parity_ok eok.fails sh -c 'echo no; exit 3' 2>&1)
+expect expect_ok_status_notok has "$r" "^not ok - parity eok.fails"
+expect expect_ok_status_said has "$r" "^parity: eok.fails failed on the HFS+ control (status 3), so it proves nothing$"
+r=$(parity_ok eok.errno sh -c 'echo 636166c3a9 errno 2; echo 6e61 ok 6e61' 2>&1)
+expect expect_ok_errno_notok has "$r" "^parity: eok.errno failed on the HFS+ control (1 names failed), so it proves nothing$"
+r=$(parity_ok eok.fine sh -c 'echo 636166c3a9 ok 63' 2>&1)
+expect expect_ok_fine test "$r" = "ok - parity eok.fine"
+r=$(parity eok.after sh -c 'exit 3' 2>&1)
+expect expect_ok_resets test "$r" = "ok - parity eok.after"
+unset PARITY_MODE_EOK
+
 # stdin: a command reading stdin gets end of file, not the caller's input
 reset; pair
 r=$(echo typed | parity stdin.cat cat 2>&1)
@@ -239,12 +256,25 @@ with open(sys.argv[1], "r+b") as f:
     f.write(lfn_pair(u"uni-fat32", b"UNI-FA~1   ", 0x10, 3))
     f.seek(data + (3 - 2) * spc * bps)
     f.write(lfn_pair(u"cafe\u0301", b"CAFE~1  TXT", 0x20, 0))
+    f.write(lfn_pair(u"na\u00efve", b"NAVE~1  TXT", 0x20, 0))
 EOF
   python3 -I "$here/lib/gpt-wrap.py" "$T/fat.img" "$T/gpt-fat.img" EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
   r=$(python3 -I "$here/lib/check-names.py" fat "$T/gpt-fat.img" 2>&1)
   expect fat_names_root test "$r" = 756e692d6661743332
   r=$(python3 -I "$here/lib/check-names.py" fat "$T/gpt-fat.img" uni-fat32 2>&1)
-  expect fat_names test "$r" = 63616665cc81
+  expect fat_names test "$r" = "$(printf '%s\n' 63616665cc81 6e61c3af7665)"
+  # fat --nfc: what the smoke wrote (either form) is on the FAT32 control as its NFC, or a clear not ok
+  uf=756e692d6661743332
+  r=$(python3 -I "$here/lib/check-names.py" fat "$T/gpt-fat.img" --nfc "${uf}2f6e6169cc887665" 2>&1); rc=$?
+  expect fat_nfc_ok test "$rc" -eq 0 -a "$(printf '%s\n' "$r" | grep -c '^ok - ')" -eq 1
+  r=$(python3 -I "$here/lib/check-names.py" fat "$T/gpt-fat.img" --nfc "${uf}2f636166c3a9" 2>&1); rc=$?
+  expect fat_nfc_nfd_notok test "$rc" -eq 1
+  expect fat_nfc_nfd_says has "$r" "^not ok - .* is on disk as 63616665cc81, not as its NFC 636166c3a9"
+  r=$(python3 -I "$here/lib/check-names.py" fat "$T/gpt-fat.img" --nfc "${uf}2f78" 2>&1); rc=$?
+  expect fat_nfc_missing test "$rc" -eq 1 -a -n "$(printf '%s\n' "$r" | grep '^not ok - .*no entry')"
+  # an image check-names cannot read (no GPT) fails with no "is on disk as" line, which the fsck job blames on msdosfs
+  r=$(python3 -I "$here/lib/check-names.py" fat "$T/fat.img" --nfc "${uf}2f636166c3a9" 2>&1); rc=$?
+  expect fat_nfc_unreadable test "$rc" -ne 0 -a -z "$(printf '%s\n' "$r" | grep 'is on disk as')"
   r=$(python3 -I "$here/lib/check-names.py" fat "$T/gpt-fat.img" nowhere 2>&1); rc=$?
   expect fat_names_no_dir test "$rc" -ne 0 -a -n "$r"
   python3 -I "$here/lib/gpt-wrap.py" "$T/fat.img" "$T/gpt-linux.img" 0FC63DAF-8483-4772-8E79-3D69D8477DE4
@@ -254,7 +284,7 @@ EOF
 else echo "ok - fat_names # SKIP needs Linux, mkfs.vfat and python3"; fi
 
 # unicode_image: unicode-images.sh's ext4-names.img holds both byte forms of one name in /pair, each file holding its name
-if test "$(uname -s)" = Linux && command -v mkfs.ext4 > /dev/null 2>&1 && command -v debugfs > /dev/null 2>&1; then
+if test "$(uname -s)" = Linux && command -v mkfs.ext4 > /dev/null 2>&1 && command -v debugfs > /dev/null 2>&1 && command -v python3 > /dev/null 2>&1; then
   sh "$here/lib/unicode-images.sh" "$T/uni" > /dev/null 2>&1
   r=$(debugfs -R 'ls -p /pair' "$T/uni/ext4-names.img" 2> /dev/null)
   expect unicode_image_nfc has "$r" "/$(printf 'caf\303\251')/"
@@ -263,8 +293,26 @@ if test "$(uname -s)" = Linux && command -v mkfs.ext4 > /dev/null 2>&1 && comman
   expect unicode_image_root has "$r" "/$(printf 'nai\314\210ve')/"
   r=$(debugfs -R "cat /pair/$(printf 'cafe\314\201')" "$T/uni/ext4-names.img" 2> /dev/null)
   expect unicode_image_content test "$r" = "$(printf 'cafe\314\201')"
+  # check-names.py ext4: a name the smoke wrote, in either form, is on disk as its NFC, and only so; --kept: exactly these
+  #   bytes are still there (the Linux-made NFD name, and pair/'s two forms)
+  i=$T/uni/ext4-names.img
+  r=$(python3 -I "$here/lib/check-names.py" ext4 "$i" 636166c3a9 63616665cc81 2>&1); rc=$?
+  expect check_names_ext4_nfc test "$rc" -eq 0 -a "$(printf '%s\n' "$r" | grep -c '^ok - .* is on disk as its NFC 636166c3a9$')" -eq 2
+  r=$(python3 -I "$here/lib/check-names.py" ext4 "$i" 6e6169cc887665 2>&1); rc=$?
+  expect check_names_ext4_nfd_notok test "$rc" -eq 1
+  expect check_names_ext4_nfd_says has "$r" "^not ok - .* is on disk as 6e6169cc887665, not as its NFC 6e61c3af7665 only"
+  r=$(python3 -I "$here/lib/check-names.py" ext4 "$i" 706169722f636166c3a9 2>&1); rc=$?
+  expect check_names_ext4_both_forms_notok test "$rc" -eq 1
+  r=$(python3 -I "$here/lib/check-names.py" ext4 "$i" --kept 6e6169cc887665 --kept 706169722f636166c3a9 --kept 706169722f63616665cc81 636166c3a9 2>&1); rc=$?
+  expect check_names_ext4_kept test "$rc" -eq 0 -a "$(printf '%s\n' "$r" | grep -c '^ok - ')" -eq 4
+  r=$(python3 -I "$here/lib/check-names.py" ext4 "$i" --kept 6e61c3af7665 2>&1); rc=$?
+  expect check_names_ext4_kept_notok test "$rc" -eq 1
+  r=$(python3 -I "$here/lib/check-names.py" ext4 "$i" 6e6f77686572652f78 2>&1); rc=$?
+  expect check_names_ext4_no_dir test "$rc" -eq 1 -a -n "$(printf '%s\n' "$r" | grep '^not ok - .*no directory /nowhere')"
+  r=$(python3 -I "$here/lib/check-names.py" ext4 "$i" 78 2>&1); rc=$?
+  expect check_names_ext4_missing test "$rc" -eq 1 -a -n "$(printf '%s\n' "$r" | grep '^not ok - .*no entry')"
   rm -rf "$T/uni"
-else echo "ok - unicode_image # SKIP needs Linux, mkfs.ext4 and debugfs"; fi
+else echo "ok - unicode_image # SKIP needs Linux, mkfs.ext4, debugfs and python3"; fi
 
 # census_dry: each census function against stub diskutil, hdiutil, osascript, guest-macosx-aqua, sudo, sysctl and linuxfs,
 #   with directories for volumes. The stub bounded marks what runs under it, and a stub sleep outside it is a failure.
@@ -279,6 +327,15 @@ cat > "$T/bin/stub" <<'EOF'
 #!/bin/sh
 # census_dry's stub of the Mac's disk tools: a node file per attached disk node (img, vol, mp, uuid, disk), .m when mounted
 me=${0##*/}
+# ps -ax: the host's processes, less any lklfuse (or a "not ok" in some other run's command line), and one fixed
+#   lklfuse line; the rest (ps -p) as it is
+if test "$me" = ps; then
+  case "$*" in
+  *-ax*) /bin/ps "$@" | grep -v 'lklfuse\|not ok'; echo "stubuser 4242 1 Mon Nov 25 10:00:00 2026 /stub/lklfuse -f stub-lklfuse-line" ;;
+  *) exec /bin/ps "$@" ;;
+  esac
+  exit 0
+fi
 printf '%s\n' "$me $*" | tee -a "$STUB/calls.all" >> "$STUB/calls"
 N=$STUB/nodes
 field() { sed -n "s/^$2=//p" "$N/$1" 2> /dev/null; }
@@ -317,6 +374,7 @@ hdiutil)
     case $b in *nouuid*) sed -i.x '/^uuid=/d' "$N/$nd"; rm -f "$N/$nd.x" ;; esac
     # flaky (a linuxfs image): only its first attach mounts; after its first eject, ejects and detaches fail
     case $b in *hfs*) ;; *flaky*) if test -f "$STUB/flaky-attached"; then b=nevermount-$b; else : > "$STUB/flaky-attached"; fi ;; esac
+    case $b in *names*) test ! -f "$STUB/names-nomount" || b=nevermount-$b ;; *hfs*) ;; *nomnt*) b=nevermount-$b ;; esac
     case $b:$nomount in *nevermount*:) echo "/dev/$nd          	Stub" ;; *swept*:1 | *:) : > "$N/$nd.m"; echo "/dev/$nd          	Stub	$mp" ;;
     *) echo "/dev/$nd          	Stub" ;; esac ;;
   detach)
@@ -398,6 +456,7 @@ guest-macosx-aqua)
     case "$*" in
     *ejectable*) echo "true|true|false|1.34217728E+8|1.0E+8|Mac OS Extended format" ;;
     *"count items"*) echo 1 ;;
+    *"with properties"*) test ! -f "$STUB/finder-fails" || { echo "Finder got an error: stub"; exit 1; } ;;
     *"get warns before emptying"*) echo true ;;
     esac ;;
   esac ;;
@@ -405,7 +464,7 @@ esac
 exit 0
 EOF
 chmod +x "$T/bin/stub"
-for c in hdiutil diskutil osascript sudo sysctl mkfile linuxfs mdutil mdfind tmutil defaults xattr df; do ln -sf stub "$T/bin/$c"; done
+for c in hdiutil diskutil osascript sudo sysctl mkfile linuxfs mdutil mdfind tmutil defaults xattr df ps; do ln -sf stub "$T/bin/$c"; done
 rm -f "$T/aqua/guest-macosx-aqua"; ln -sf ../bin/stub "$T/aqua/guest-macosx-aqua"
 expect census_aqua_off_path not command -v guest-macosx-aqua
 L=$T/bin/linuxfs; IN=$T/in
@@ -449,29 +508,126 @@ bounded() { ( PARITY_TEST_BOUNDED=1; shift; "$@" ); }
 sleep() { test -n "${PARITY_TEST_BOUNDED:-}" || { echo "sleep $* outside bounded" >> "$unbounded"; return 1; }; }
 attached() { ls "$S/nodes" | grep -v '\.m$' | tr '\n' ' '; }
 
-# census_unicode: the shell's and Finder's names on the pair, the FAT32 control once, the Linux-made names image for ext4
+# platform: the stub volumes are plain directories, and only a Mac's (HFS+) finds a name by its other form, which the
+#   checked steps need on the HFS+ side; elsewhere the census's Python gets that lookup (both sides alike) from a
+#   sitecustomize: a missing name under $T/vols opens the entry of the same NFD, as HFS+ (and lklfuse) would
+if test "$(uname -s)" != Darwin; then
+  mkdir -p "$T/hfsfold"
+  cat > "$T/hfsfold/sitecustomize.py" <<'EOF2'
+import builtins, os, unicodedata
+_root, _open = os.environ.get("PARITY_TEST_VOLS", "").encode(), builtins.open
+def _fold(p):
+    if not _root or not isinstance(p, bytes) or not os.path.normpath(p).startswith(_root) or os.path.lexists(p):
+        return p
+    d, n = os.path.split(p)
+    try:
+        want = unicodedata.normalize("NFD", n.decode())
+        for e in os.listdir(d):
+            if unicodedata.normalize("NFD", e.decode()) == want:
+                return os.path.join(d, e)
+    except (OSError, UnicodeDecodeError):
+        pass
+    return p
+builtins.open = lambda p, *a, **k: _open(_fold(p), *a, **k)
+EOF2
+  PYTHONPATH=$T/hfsfold PARITY_TEST_VOLS=$T/vols; export PYTHONPATH PARITY_TEST_VOLS
+fi
+# census_unicode: item 1 is checked (PARITY_MODE_UNICODE defaults to check): the shell's and Finder's names on the
+#   pair, created then opened by both forms; ext4's on its da-ext4 image (returned by the smoke), whose names it lists
+#   for the fsck job; the Linux-made names image, attached as da-ext4-names.img, its root's names opened by both forms
+#   (checked) and pair/ recorded (HFS+ cannot hold both forms); the FAT32 control once, recorded
+r=$(unset PARITY_MODE_UNICODE; . "$here/lib/parity.sh"; echo "$PARITY_MODE_UNICODE")
+expect census_unicode_checked test "$r" = check
+PARITY_MODE_UNICODE=check
+echo "da-ext4 image" > "$W/img/da-ext4.img"
+mkdir -p "$T/vols/da-ext4-names"   # the stub's volume: the Linux-made names, as the census makes them on HFS+
+"$PARITY_PYTHON" -c "$census_py_create" "$T/vols/da-ext4-names" 636166c3a9 6e6169cc887665 > /dev/null 2>&1
 r=$(census_unicode ext4 2>&1)
 P=$OUT/parity
-for s in shell-create shell-listdir shell-open-other finder-newfolder finder-rename finder-listdir; do
+for s in shell-create shell-listdir shell-open-both finder-newfolder finder-rename finder-listdir; do
   expect "census_unicode_$s" test -s "$P/unicode.ext4.$s.hfs.txt" -a -s "$P/unicode.ext4.$s.ext4.txt"
-  expect "census_unicode_fat32_$s" test -s "$P/unicode.fat32.$s.hfs.txt" -a -s "$P/unicode.fat32.$s.fat32.txt"
+  expect "census_unicode_${s}_ok" has "$r" "^ok - parity unicode.ext4.$s\$"
+  expect "census_unicode_fat32_$s" test -s "$P/unicode-ctl.fat32.$s.hfs.txt" -a -s "$P/unicode-ctl.fat32.$s.fat32.txt"
+  expect "census_unicode_fat32_${s}_recorded" has "$r" "^# recorded unicode-ctl.fat32.$s\$"
 done
-for s in listdir-pair open-both; do expect "census_unicode_names_$s" test -s "$P/unicode.names.$s.ext4.txt"; done
+expect census_unicode_names_open_both has "$r" "^ok - parity unicode.names.open-both\$"
+expect census_unicode_names_open_both_root test "$(grep -c '^[0-9a-f]* \(ok\|errno\)' "$P/unicode.names.open-both.ext4.txt")" -eq 4
+for s in listdir open-both; do expect "census_unicode_pair_$s" has "$r" "^# recorded unicode-pair.names.$s\$"; done
 expect census_unicode_listdir_bytes test "$(grep -c '^[0-9a-f][0-9a-f]*$' "$P/unicode.ext4.shell-listdir.ext4.txt")" -eq 2
-expect census_unicode_open_other grep -Eq '^63616665cc81 (ok 636166c3a9|errno 2)$' "$P/unicode.ext4.shell-open-other.ext4.txt"
+for h in 636166c3a9 63616665cc81 6e6169cc887665 6e61c3af7665; do
+  expect "census_unicode_open_both_$h" grep -Eq "^$h (ok [0-9a-f]+|errno 2)\$" "$P/unicode.ext4.shell-open-both.ext4.txt"
+done
+expect census_unicode_on_da_ext4 grep -q '^hdiutil attach -imagekey diskimage-class=CRawDiskImage .*/img/da-ext4.img$' "$S/calls"
+expect census_unicode_names_da grep -q '^hdiutil attach -imagekey diskimage-class=CRawDiskImage .*/img/da-ext4-names.img$' "$S/calls"
+expect census_unicode_names_returned test -s "$W/img/da-ext4-names.img"
+uni=756e692d65787434
+expect census_unicode_da_list test "$(cat "$OUT/da-ext4.names")" = "$(printf '%s\n' "${uni}2f636166c3a9" "${uni}2f6e6169cc887665" "${uni}2f636166c3a92d66696e646572" "${uni}2f6e61c3af76652d66696e646572")"
+expect census_unicode_names_list test "$(cat "$OUT/da-ext4-names.names")" = "$(printf '%s\n' 636166c3a9 '--kept 6e6169cc887665' '--kept 706169722f636166c3a9' '--kept 706169722f63616665cc81')"
 expect census_unicode_finder grep -q 'character id 233' "$S/calls"
 expect census_unicode_shots test "$(grep -c 'screencapture -x .*-names.png' "$S/calls")" -eq 2
 expect census_unicode_fat32_out test -s "$OUT/ctl-fat32.img.gz"
 expect census_unicode_fat32_copy grep -q '^hdiutil attach -imagekey diskimage-class=CRawDiskImage .*/census/ctl-fat32.img$' "$S/calls"
 expect census_unicode_fat32_control_kept not grep -q '^hdiutil attach -imagekey diskimage-class=CRawDiskImage .*/ctl/fat32.img$' "$S/calls"
 expect census_unicode_sysctl grep -q 'vfs.generic.macfuse' "$P/unicode-ext4.sysctl.txt"
-expect census_unicode_recorded has "$r" "^# recorded unicode.ext4.shell-create"
 expect census_unicode_quiet hasnt "$r" "not ok"
 expect census_unicode_detached test -z "$(attached)"
 : > "$S/calls"
-census_unicode btrfs > /dev/null 2>&1
+r=$(census_unicode btrfs 2>&1)
+expect census_unicode_btrfs_ok has "$r" "^ok - parity unicode.btrfs.shell-open-both\$"
+expect census_unicode_btrfs_copy grep -q '^hdiutil attach -imagekey diskimage-class=CRawDiskImage .*/census/unicode-btrfs.img$' "$S/calls"
 expect census_unicode_fat32_once not grep -q 'fat32' "$S/calls"
-expect census_unicode_names_ext4_only not test -e "$P/unicode.names.listdir-pair.btrfs.txt"
+expect census_unicode_names_ext4_only not grep -q 'names' "$S/calls"
+# Finder failing on both sides: equal records, but the HFS+ control failed, so not ok; the fsck job is not given the
+#   Finder names (the smoke's not ok says why)
+: > "$S/finder-fails"
+r=$(census_unicode ext4 2>&1)
+expect census_unicode_finder_fails_notok has "$r" "^not ok - parity unicode.ext4.finder-newfolder$"
+expect census_unicode_finder_fails_said has "$r" "^parity: unicode.ext4.finder-newfolder failed on the HFS+ control (status 1), so it proves nothing$"
+expect census_unicode_finder_fails_list test "$(cat "$OUT/da-ext4.names")" = "$(printf '%s\n' "${uni}2f636166c3a9" "${uni}2f6e6169cc887665" "${uni}2f6e61c3af76652d66696e646572")"
+rm -f "$S/finder-fails"
+# the names image not mounted: not ok, and no da-ext4-names.names (an untouched image must not pass the fsck job)
+: > "$S/names-nomount"
+r=$(census_unicode ext4 2>&1)
+expect census_unicode_names_nomount_notok has "$r" "^not ok - parity unicode.names: not run (da-ext4-names.img not attached and mounted)$"
+expect census_unicode_names_nomount_list test ! -e "$OUT/da-ext4-names.names"
+expect census_unicode_names_nomount_detached test -z "$(attached)"
+rm -f "$S/names-nomount"
+# no ext4-names.img.gz: not ok
+mv "$IN/ext4-names.img.gz" "$T/names.gz"
+r=$(census_unicode ext4 2>&1)
+expect census_unicode_names_none_notok has "$r" "^not ok - parity unicode.names: not run (no .*/ext4-names.img.gz"
+mv "$T/names.gz" "$IN/ext4-names.img.gz"
+# no da-ext4 image (the DiskArbitration section made none): not ok, and no ext4 names are listed for the fsck job
+rm -f "$W/img/da-ext4.img"
+r=$(census_unicode ext4 2>&1)
+expect census_unicode_no_da_said has "$r" "^not ok - parity unicode.ext4: not run (no .*/img/da-ext4.img"
+expect census_unicode_no_da_list test ! -e "$OUT/da-ext4.names"
+expect census_unicode_no_da_detached test -z "$(attached)"
+rm -f "$W/img/da-ext4-names.img"
+# a filesystem whose image is not mounted (its HFS+ control is): not ok, naming why
+echo "nomnt image" > "$W/img/nomnt.img"
+r=$(census_unicode nomnt 2>&1)
+expect census_unicode_nomount_notok has "$r" "^not ok - parity unicode.nomnt: not run (unicode-nomnt.img not attached and mounted)$"
+expect census_unicode_nomount_detached test -z "$(attached)"
+rm -f "$W/img/nomnt.img"
+# census_on's skips (time, room, no image) of census_unicode are not ok; of a recording census, only said
+r=$(CA_T0=$(($(date +%s) - 120)); PARITY_CENSUS_MIN=1; census_on btrfs census_unicode btrfs 2>&1)
+expect census_on_unicode_time_notok has "$r" "^not ok - parity unicode.btrfs: not run (out of time (1 min))$"
+r=$(PARITY_START_FLOOR_KB=999999999999; census_on btrfs census_unicode btrfs 2>&1)
+expect census_on_unicode_room_notok has "$r" "^not ok - parity unicode.btrfs: not run (no room on "
+r=$(census_on nosuchfs census_unicode nosuchfs 2>&1)
+expect census_on_unicode_noimg_notok has "$r" "^not ok - parity unicode.nosuchfs: not run (no nosuchfs.img)$"
+r=$(CA_T0=$(($(date +%s) - 120)); PARITY_CENSUS_MIN=1; census_on btrfs census_finder btrfs 2>&1)
+expect census_on_other_time_quiet hasnt "$r" "not ok"
+# recorded (item 1 not checked), a skip is only said
+r=$(PARITY_MODE_UNICODE=record; CA_T0=$(($(date +%s) - 120)); PARITY_CENSUS_MIN=1; census_on btrfs census_unicode btrfs 2>&1)
+expect census_on_unicode_record_said has "$r" "^# census: census_unicode btrfs not run: out of time (1 min)$"
+expect census_on_unicode_record_quiet hasnt "$r" "not ok"
+# census_left_attached names census_unicode's own $W/img images when one is left attached
+r=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage "$W/img/da-ext4.img" 2>&1)
+census_left_attached > /dev/null 2>&1
+expect census_left_da_ext4 grep -q "^/dev/disk[0-9]* $W/img/da-ext4.img\$" "$P/census-left-attached.txt"
+for f in "$S"/nodes/*; do case $f in *.m) ;; *) test -f "$f" || continue; case $(sed -n 's/^vol=//p' "$f") in da-ext4) rm -f "$f" "$f.m" ;; esac ;; esac; done
 
 # census_stall: not run at 0; at 2, both loops on both volumes, counted, with probe times and Fisher's p
 : > "$S/calls"
@@ -532,8 +688,9 @@ expect census_busy_recorded has "$r" "^# recorded busy.ext4.cycles: hfs 0 of 20,
 expect census_busy_quiet hasnt "$r" "not ok"
 expect census_busy_sysctl test -s "$P/busy-ext4.sysctl.txt"
 expect census_busy_detached test -z "$(attached)"
-# census_finder_ask dismisses the console's alerts before osascript starts, never between it and its shot
-ask_dismissed_first() { awk '/killall UserNotificationCenter$/ { if (a) bad = 1; d = 1; next } /osascript .*eject disk/ { if (!d) bad = 1; a = 1; d = 0 } /screencapture -x .*busy-eject.png$/ { a = 0 } END { exit bad }' "$S/calls"; }
+# census_finder_ask dismisses the console's alerts before osascript starts, never between it and its shot (osascript
+#   runs in the background, so its line and the shot's come in either order: a dismissal finds both or neither)
+ask_dismissed_first() { awk '/killall UserNotificationCenter$/ { if (o != s) bad = 1; o = 0; s = 0; d = 1; next } /osascript .*eject disk/ { if (!d || o) bad = 1; o = 1; d = 0 } /screencapture -x .*busy-eject.png$/ { if (s) bad = 1; s = 1 } END { exit bad || o != s }' "$S/calls"; }
 expect census_busy_finder_dismissed_first ask_dismissed_first
 expect census_busy_eject_failed_record grep -q '^#   COMMAND PID USER (stub lsof lsof .*/vols/busy-ext4)' "$P/eject-failed.txt"
 # a linuxfs disk whose eject fails is recorded (lsof on its device, the lklfuse processes) and left attached, not
@@ -546,6 +703,7 @@ done
 for s in force-unmount force-eject; do expect "census_busy_stuck_$s" test -s "$P/busy.stuck6.$s.hfs.txt"; done
 expect census_busy_stuck_lsof_dev grep -q '^#   COMMAND PID USER (stub lsof lsof /dev/disk[0-9]* /dev/rdisk[0-9]*)$' "$P/eject-failed.txt"
 expect census_busy_stuck_lklfuse grep -q '^# census: lklfuse processes' "$P/eject-failed.txt"
+expect census_busy_stuck_ps_stub grep -q '^#   stubuser 4242 1 .*stub-lklfuse-line$' "$P/eject-failed.txt"
 expect census_busy_stuck_fresh has "$r" "^# census_busy stuck6: .* left attached; the steps go on with a fresh copy"
 expect census_busy_stuck_quiet hasnt "$r" "not ok"
 expect census_busy_stuck_df grep -q '^# census: df -k .*: [0-9]* KiB free, floor 1 KiB and [0-9]* KiB to copy' "$P/eject-failed.txt"
