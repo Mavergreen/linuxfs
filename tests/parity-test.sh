@@ -1092,6 +1092,12 @@ dismissed_first() { awk '/killall UserNotificationCenter$/ { d = 1; next } /scre
 expect census_finder_alert_dismissed dismissed_first
 expect census_finder_alert_record grep -q 'UserNotificationCenter' "$P/alerts.txt"
 for s in sidebar getinfo desktop-on desktop-off icon; do expect "census_finder_shot_$s" test "$(grep -Ec "screencapture -x .*/(hfs|ext4)-$s.png$" "$S/calls")" -eq 2; done
+# spec: item 6's amendment -- the icon pair's difference is recorded as expected, once, for the fs side only: census_volume_icon's
+#       cp puts a real .VolumeIcon.icns on the volume (it wins over the linuxfs icon), and its Finder Info flag cannot be stored
+#       until item 7 (Task 19), so Finder shows macFUSE's icon there
+expect census_finder_icon_expected test "$(grep -c '^icon ext4: differs from hfs-icon.png, as expected until item 7 (Task 19): ' "$P/shots.txt")" -eq 1
+expect census_finder_icon_expected_only_icon test "$(grep -c 'as expected until item 7' "$P/shots.txt")" -eq 1
+expect census_finder_icon_not_by_design test "$(grep -c 'by design' "$P/shots.txt")" -eq 0
 expect census_finder_props grep -q '^capacity equals df -k' "$P/finder.ext4.properties.ext4.txt"
 expect census_finder_props_ejectable grep -q '^ejectable: true$' "$P/finder.ext4.properties.hfs.txt"
 expect census_finder_raw grep -q 'Mac OS Extended format' "$P/finder.ext4.raw.txt"
@@ -1193,9 +1199,14 @@ expect census_later_quiet hasnt "$r" "not ok"
 expect census_later_detached test -z "$(attached)"
 
 # item 3 (Task 13b): census_await says how long it waited, or that it gave up (the shot is taken anyway)
+#   (Task 16c fix round 2) seen on the first try is counted in the stub's osascript calls, exactly one, not read from the
+#   clock: a whole-second date +%s around one stubbed round could say 1 s whenever the round crossed a second boundary
 rm -f "$P/shots.txt"
+aw_calls() { grep -c 'osascript -e tell application "Finder" to return (POSIX path of (target of front Finder window as alias)) is "/x/"$' "$S/calls" || :; }
+n0=$(aw_calls)
 r=$(bounded 100 census_await stepq hfs 'tell application "Finder" to return (POSIX path of (target of front Finder window as alias)) is "/x/"' 2>&1); rc=$?
-expect census_await_seen test "$rc" -eq 0 -a "$(cat "$P/shots.txt")" = "stepq hfs: seen after 0 s"
+expect census_await_seen test "$rc" -eq 0 -a "$(($(aw_calls) - n0))" -eq 1
+expect census_await_seen_said grep -Eq '^stepq hfs: seen after [0-9]+ s$' "$P/shots.txt"
 : > "$S/no-window"
 r=$(bounded 100 census_await stepr fsq 'tell application "Finder" to return (POSIX path of (target of front Finder window as alias)) is "/x/"' 2>&1); rc=$?
 rm -f "$S/no-window"
