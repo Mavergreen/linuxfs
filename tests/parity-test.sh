@@ -328,10 +328,13 @@ cat > "$T/bin/stub" <<'EOF'
 # census_dry's stub of the Mac's disk tools: a node file per attached disk node (img, vol, mp, uuid, disk), .m when mounted
 me=${0##*/}
 # ps -ax: the host's processes, less any lklfuse (or a "not ok" in some other run's command line), and one fixed
-#   lklfuse line; the rest (ps -p) as it is
+#   lklfuse line (it fails with $STUB/ps-fail); the rest (ps -p) as it is
 if test "$me" = ps; then
   case "$*" in
-  *-ax*) /bin/ps "$@" | grep -v 'lklfuse\|not ok'; echo "stubuser 4242 1 Mon Nov 25 10:00:00 2026 /stub/lklfuse -f stub-lklfuse-line" ;;
+  *-ax*) test ! -f "$STUB/ps-fail" || exit 1
+    /bin/ps "$@" | grep -v 'lklfuse\|not ok'; echo "stubuser 4242 1 Mon Nov 25 10:00:00 2026 /stub/lklfuse -f stub-lklfuse-line"
+    # an lklfuse for each disk in $STUB/lklfuse-holds, its raw device open (as one outliving its unmount would be)
+    test ! -f "$STUB/lklfuse-holds" || while read -r h; do echo "stubuser 4243 1 Mon Nov 25 10:00:00 2026 /stub/lklfuse -f -o fsname=linuxfs@r$h /dev/r$h"; done < "$STUB/lklfuse-holds" ;;
   *) exec /bin/ps "$@" ;;
   esac
   exit 0
@@ -349,6 +352,14 @@ node_of() { # a disk node, or a mount point: its node
   done
 }
 log() { echo "$(date +%H:%M:%S)   $*" >> "$PARITY_DALOG"; }
+# a linuxfs node's mount: lklfuse's own log, $STUB/lklogs/rNODE.log (the CLI's ~/Library/Logs/linuxfs/<basename of the raw
+#   device>.log, written afresh by each mount), with its names line: exact, or scanning with $STUB/names-scanning
+names_log() {
+  test "$(field "$1" disk)" = "$1" || return 0
+  mkdir -p "$STUB/lklogs"
+  if test -f "$STUB/names-scanning"; then m=scanning; else m=exact; fi
+  printf '%s\n' "lklfuse: mounting" "lklfuse: names: $m (stub)" > "$STUB/lklogs/r$1.log"
+}
 # with $STUB/da-forgets, DiskArbitration as push A saw it (item 4): a linuxfs volume's mount is named linuxfs@rdiskN, so a
 #   mount or an unmount of any other volume leaves its disk untied (.u): DiskArbitration says it is not mounted, its eject
 #   unmounts nothing and fails busy under the lklfuse still serving it; diskutil unmount of its mount point still works
@@ -394,7 +405,7 @@ hdiutil)
     # flaky (a linuxfs image): only its first attach mounts; after its first eject, ejects and detaches fail
     case $b in *hfs*) ;; *flaky*) if test -f "$STUB/flaky-attached"; then b=nevermount-$b; else : > "$STUB/flaky-attached"; fi ;; esac
     case $b in *names*) test ! -f "$STUB/names-nomount" || b=nevermount-$b ;; *hfs*) ;; *nomnt*) b=nevermount-$b ;; esac
-    case $b:$nomount in *nevermount*:) echo "/dev/$nd          	Stub" ;; *swept*:1 | *:) : > "$N/$nd.m"; untie_others "$nd"; echo "/dev/$nd          	Stub	$mp" ;;
+    case $b:$nomount in *nevermount*:) echo "/dev/$nd          	Stub" ;; *swept*:1 | *:) : > "$N/$nd.m"; names_log "$nd"; untie_others "$nd"; echo "/dev/$nd          	Stub	$mp" ;;
     *) echo "/dev/$nd          	Stub" ;; esac ;;
   detach)
     for a; do case $a in disk*|/dev/disk*) d=${a#/dev/}; case $(field "$d" vol) in *hfs*) ;; *flaky*) test ! -f "$STUB/flaky-ejected" || exit 1 ;; esac; rm -f "$N/$d" "$N/$d.m" "$N/$d.u" "$N/${d}s1" "$N/${d}s1.m" ;; esac; done ;;
@@ -418,7 +429,7 @@ diskutil)
     test -z "$(field "$nd" uuid)" || echo "   Volume UUID:              $(field "$nd" uuid)"
     printf '%s\n' "   Protocol:                 Disk Image" "   Read-Only Media:          No" "   Ejectable:                Yes" "   Internal:                 No" ;;
   mount)
-    nd=$(node_of "$2"); test -n "$nd" || exit 1; : > "$N/$nd.m"; rm -f "$N/$nd.u"; untie_others "$nd"; echo "Volume $(field "$nd" vol) on $nd mounted" ;;
+    nd=$(node_of "$2"); test -n "$nd" || exit 1; : > "$N/$nd.m"; rm -f "$N/$nd.u"; names_log "$nd"; untie_others "$nd"; echo "Volume $(field "$nd" vol) on $nd mounted" ;;
   unmount)
     t=$2; test "$t" != force || t=$3
     nd=$(node_of "$t"); test -n "$nd" || { echo "Unmount failed for $t"; exit 1; }
@@ -429,6 +440,10 @@ diskutil)
   eject)
     d=${2#/dev/}
     case $(field "$d" vol) in *stuck*) echo "Disk $d couldn't be ejected (stub stuck)"; exit 1 ;; esac
+    # with $STUB/stall-stuck, the stall's ext4 copy never ejects
+    case $(field "$d" vol) in *stall-ext4*) test ! -f "$STUB/stall-stuck" || { echo "Disk $d couldn't be ejected (stub stall-stuck)"; exit 1; } ;; esac
+    # an HFS+ image the sweep's tests name sweep-stuck-hfs-* never ejects either (its volume is the disk's s1)
+    case $(field "${d}s1" vol) in sweep-stuck-hfs-*) echo "Disk $d couldn't be ejected (stub stuck)"; exit 1 ;; esac
     case $(field "$d" vol) in *hfs*) ;; *flaky*)
       if test -f "$STUB/flaky-ejected"; then echo "Disk $d couldn't be ejected (stub flaky)"; exit 1; fi; : > "$STUB/flaky-ejected" ;;
     esac
@@ -440,6 +455,8 @@ diskutil)
     rm -f "$N/$d" "$N/$d.m" "$N/$d.u" "$N/${d}s1" "$N/${d}s1.m"; echo "Disk $d ejected" ;;
   esac ;;
 mount)
+  test ! -f "$STUB/mount-fail" || exit 1
+  echo "/dev/disk0s2 on / (hfs, local, journaled)"
   for f in "$N"/*.m; do
     test -f "$f" || continue
     nd=${f##*/}; nd=${nd%.m}
@@ -448,7 +465,7 @@ mount)
   done ;;
 linuxfs)
   case $1 in
-  ignore) d=${2#/dev/}; echo "UUID=$(field "$d" uuid) none macfuse_ext4 rw,noauto # linuxfs" >> "$PARITY_FSTAB" ;;
+  ignore) test ! -f "$STUB/ignore-fails" || exit 1; d=${2#/dev/}; echo "UUID=$(field "$d" uuid) none macfuse_ext4 rw,noauto # linuxfs" >> "$PARITY_FSTAB" ;;
   unignore) d=${2#/dev/}; grep -v "^UUID=$(field "$d" uuid) " "$PARITY_FSTAB" > "$PARITY_FSTAB.t"; cat "$PARITY_FSTAB.t" > "$PARITY_FSTAB"; rm -f "$PARITY_FSTAB.t" ;;
   esac ;;
 sudo)
@@ -456,7 +473,11 @@ sudo)
   case $1 in sh|tail|cat|wc|mdutil|tmutil) exec "$@" ;; lsof) echo "COMMAND PID USER (stub lsof $*)" ;; esac ;;
 mkfile) : > "$2" ;;
 sysctl) echo "$1.version.number: stub" ;;
-mdutil) eval "echo \"\${$#}:\""; if test "$1" = -s; then echo "	Indexing enabled."; else echo "	Indexing disabled."; fi ;;
+mdutil)
+  eval "echo \"\${$#}:\""
+  if test "$1" = -s; then echo "	Indexing enabled."
+  elif test "$1:$2" = -i:on && test -f "$STUB/mdutil-400"; then echo "Error: unable to perform operation.  (-400)"; echo "	Error: unknown indexing state."
+  else echo "	Indexing disabled."; fi ;;
 mdfind) test ! -e "$2/$4" || echo "$2/$4" ;;
 tmutil)
   case $1 in
@@ -478,10 +499,19 @@ xattr)
   case $1 in -l) echo "com.apple.FinderInfo: stub" ;; -px) echo "00 00 04 00" ;; esac ;;
 guest-macosx-aqua)
   case $1 in
-  screencapture) : > "$3" ;;
+  screencapture) if test -f "$STUB/same-shots"; then echo same > "$3"; else echo "$3" > "$3"; fi ;;
   defaults) test "$2" != read || exit 1 ;;
   osascript)
     case "$*" in
+    # census_finder_dialogs: with $STUB/no-ui, System Events refuses (no assistive access); with $STUB/dialog-force, a
+    #   dialog with neither Cancel nor OK is left up
+    *AXDialog*"click button"*)
+      if test -f "$STUB/no-ui"; then echo "System Events got an error: osascript is not allowed assistive access. (-1719)"; exit 1; fi
+      if test -f "$STUB/dialog-force"; then echo "left up (Force Eject…): The disk stub wasn't ejected."; else echo "OK: The disk “stub” was ejected."; fi ;;
+    # census_await's conditions: true, but for a dialog with $STUB/no-ui and a window with $STUB/no-window
+    *AXDialog*) test -f "$STUB/no-ui" && { echo "System Events got an error: not allowed assistive access. (-1719)"; exit 1; }; echo true ;;
+    *"target of front Finder window"* | *"is information window"*) if test -f "$STUB/no-window"; then echo false; else echo true; fi ;;
+    *"current pane"*) echo true ;;
     *ejectable*) echo "true|true|false|1.34217728E+8|1.0E+8|Mac OS Extended format" ;;
     *"count items"*) echo 1 ;;
     *"with properties"*) test ! -f "$STUB/finder-fails" || { echo "Finder got an error: stub"; exit 1; } ;;
@@ -501,6 +531,7 @@ for f in ext4 btrfs xfs ntfs apfs; do echo "$f image" > "$W/img/$f.img"; done
 echo names | gzip -c > "$IN/ext4-names.img.gz"
 unbounded=$T/unbounded; : > "$unbounded"
 PARITY_XATTR_SIZES="131072 131073 262144"; PARITY_FREE_FLOOR_KB=1 PARITY_START_FLOOR_KB=1
+PARITY_LKLOGS=$S/lklogs PARITY_AWAIT_SECS=0
 
 # census_xattr_sizes: by default the probe climbs past 10.9's XATTR_MAXSIZE-free HFS+ to a size no 128 MiB control holds
 r=$(unset PARITY_XATTR_SIZES; . "$here/lib/parity.sh"; echo "$PARITY_XATTR_SIZES")
@@ -545,7 +576,7 @@ r=$("$PARITY_PYTHON" -c "$census_py_create" "$T/uc" 66696c652f78 79 2>&1)
 expect census_py_create_goes_on test "$(printf '%s\n' "$r" | sed 's/errno [0-9]*$/errno N/')" = "$(printf '%s\n' '66696c652f78 errno N' '79 created')"
 rm -rf "$T/uc"
 bounded() { ( PARITY_TEST_BOUNDED=1; shift; "$@" ); }
-sleep() { test -n "${PARITY_TEST_BOUNDED:-}" || { echo "sleep $* outside bounded" >> "$unbounded"; return 1; }; }
+sleep() { test -n "${PARITY_TEST_BOUNDED:-}" || { echo "sleep $* outside bounded" >> "$unbounded"; return 1; }; echo "sleep $*" >> "$T/sleeps"; }
 attached() { ls "$S/nodes" | grep -v '\.[mu]$' | tr '\n' ' '; }
 
 # platform: the stub volumes are plain directories, and only a Mac's (HFS+) finds a name by its other form, which the
@@ -617,6 +648,10 @@ expect census_unicode_btrfs_ok has "$r" "^ok - parity unicode.btrfs.shell-open-b
 expect census_unicode_btrfs_copy grep -q '^hdiutil attach -imagekey diskimage-class=CRawDiskImage .*/census/unicode-btrfs.img$' "$S/calls"
 expect census_unicode_fat32_once not grep -q 'fat32' "$S/calls"
 expect census_unicode_names_ext4_only not grep -q 'names' "$S/calls"
+# item 1 (Task 13b): lklfuse's names mode for every linuxfs census mount, read from lklfuse's own log (as the smoke's CLI
+#   loop reads it) right after the mount, into names-mode.txt; an HFS+ or FAT32 mount has no line
+expect census_names_recorded grep -q '^disk[0-9]* .*/vols/unicode-btrfs: exact (stub)$' "$P/names-mode.txt"
+expect census_names_only_linuxfs not grep -q 'hfs\|fat32' "$P/names-mode.txt"
 # Finder failing on both sides: equal records, but the HFS+ control failed, so not ok; the fsck job is not given the
 #   Finder names (the smoke's not ok says why)
 : > "$S/finder-fails"
@@ -655,7 +690,7 @@ r=$(CA_T0=$(($(date +%s) - 120)); PARITY_CENSUS_MIN=1; census_on btrfs census_un
 expect census_on_unicode_time_notok has "$r" "^not ok - parity unicode.btrfs: not run (out of time (1 min))$"
 # skipped for its worst case (10 min gone, 13 at worst, the end at 11 + 11): that reason, not "out of time"
 r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=11; census_on btrfs census_unicode btrfs 2>&1)
-expect census_on_unicode_worst_notok has "$r" "^not ok - parity unicode.btrfs: not run (census_unicode may take 13 min, past the census's end (22 min))$"
+expect census_on_unicode_worst_notok has "$r" "^not ok - parity unicode.btrfs: not run (census_unicode may take 17 min, past the census's end (22 min))$"
 r=$(PARITY_START_FLOOR_KB=999999999999; census_on btrfs census_unicode btrfs 2>&1)
 expect census_on_unicode_room_notok has "$r" "^not ok - parity unicode.btrfs: not run (no room on "
 r=$(census_on nosuchfs census_unicode nosuchfs 2>&1)
@@ -696,6 +731,8 @@ expect census_stall_recorded has "$r" "^# recorded stall loop 2: hfs 0/2, ext4 2
 expect census_stall_quiet hasnt "$r" "not ok"
 expect census_stall_sysctl test -s "$P/stall.sysctl.txt"
 expect census_stall_detached test -z "$(attached)"
+expect census_names_stall grep -q '/vols/stall-ext4: exact (stub)$' "$P/names-mode.txt"
+expect census_names_stall_not_hfs not grep -q '/vols/stall-hfs' "$P/names-mode.txt"
 # past the deadline, no further iteration begins, and the counts say how many ran
 r=$(CA_T0=$(($(date +%s) - 120)); PARITY_CENSUS_MIN=1; PARITY_STALL_N=2; census_stall 2>&1)
 expect census_stall_cut grep -q '^hfs loop 1: 0 stalls, 0 automounts, 0 setup failures of 0 (stopped early, out of time: 2 asked)$' "$P/stall-summary.txt"
@@ -704,6 +741,22 @@ expect census_stall_cut_none test "$(grep -c '^[a-z0-9]*-loop' "$P/stall.txt")" 
 expect census_stall_cut_recorded has "$r" "^# recorded stall loop 1: hfs 0/0, ext4 0/0"
 expect census_stall_cut_stdout has "$r" "^# census: out of time (1 min), skipped: stall hfs loop 1 from iteration 1 of 2"
 expect census_stall_cut_detached test -z "$(attached)"
+# (fix round 3) a stall disk left attached (a linuxfs one is never detached by force) ends its volume's loops: each later
+#   attach of the same image would measure the leftover, and count it a stall. The iteration whose setup left it is a
+#   setup failure, not a stall; it is said, and Fisher's p is not computed for a loop it cut short (or kept from running)
+: > "$S/stall-stuck"; : > "$S/calls"
+r=$(PARITY_STALL_N=3 census_stall 2>&1)
+rm -f "$S/stall-stuck"
+expect census_stall_left_said grep -q '^ext4 stopped: stall-ext4.img left attached at iteration 1 of loop 1; the rest not measured$' "$P/stall-summary.txt"
+expect census_stall_left_one_attach test "$(grep -c '^hdiutil attach .*stall-ext4.img$' "$S/calls")" -eq 1
+expect census_stall_left_setup grep -q '^ext4-loop1-1: setup failed: stall-ext4.img left attached$' "$P/stall.txt"
+expect census_stall_left_loop1 grep -q '^ext4 loop 1: 0 stalls, 0 automounts, 1 setup failures of 1 (stopped: stall-ext4.img left attached)$' "$P/stall-summary.txt"
+expect census_stall_left_loop2 grep -q '^ext4 loop 2: 0 stalls, 0 automounts, 0 setup failures of 0 (not run: stall-ext4.img left attached in loop 1)$' "$P/stall-summary.txt"
+expect census_stall_left_no_stalls not grep -q '^ext4-loop[12]-[23]: ' "$P/stall.txt"
+expect census_stall_left_hfs_ran grep -q '^hfs loop 2: .* of 3$' "$P/stall-summary.txt"
+expect census_stall_left_fisher test "$(grep -c '^loop [12] .*: Fisher p not computed: ext4 stopped: stall-ext4.img left attached at iteration 1 of loop 1 ' "$P/stall-summary.txt")" -eq 2
+expect census_stall_left_recorded has "$r" "^# recorded stall loop 2: hfs 0/3, ext4 0/0, Fisher p not computed (ext4 stopped: stall-ext4.img left attached at iteration 1 of loop 1)$"
+for f in "$S"/nodes/*; do case $f in *.m | *.u) ;; *) test -f "$f" || continue; case $(sed -n "s/^vol=//p" "$f") in *stall-ext4*) rm -f "$f" "$f.m" "$f.u" ;; esac ;; esac; done   # drop_stuck, defined later
 
 # census_busy: 20 write-then-unmount cycles per volume (a busy one says who held it), the held-file cases through parity,
 #   and the forced ones on the HFS+ side only. Item 4 is checked (PARITY_MODE_BUSY defaults to check), but for the steps
@@ -720,14 +773,18 @@ expect census_busy_dissenter grep -q '^-- dissenter' "$P/busy.ext4.cycles.txt"
 for s in shell-unmount shell-eject textedit-unmount textedit-eject finder-eject; do
   expect "census_busy_$s" test -s "$P/busy.ext4.$s.hfs.txt" -a -s "$P/busy.ext4.$s.ext4.txt"
 done
-for s in force-unmount force-eject; do
-  expect "census_busy_${s}_hfs_only" test -s "$P/busy.ext4.$s.hfs.txt" -a ! -e "$P/busy.ext4.$s.ext4.txt"
-done
+expect census_busy_force-eject_hfs_only test -s "$P/busy.ext4.force-eject.hfs.txt" -a ! -e "$P/busy.ext4.force-eject.ext4.txt"
+# Task 13b (the hfs-force-eject kit: clean on a busy ext4 volume, like HFS+): diskutil unmount force runs on both, held,
+#   and is checked by its status and whether the volume went; diskutil's words are kept apart, recorded
+expect census_busy_force_unmount_both test -s "$P/busy.ext4.force-unmount.hfs.txt" -a -s "$P/busy.ext4.force-unmount.ext4.txt"
+expect census_busy_force_unmount_checked has "$r" "^ok - parity busy.ext4.force-unmount$"
+expect census_busy_force_unmount_gone grep -q '^mounted afterwards: no$' "$P/busy.ext4.force-unmount.ext4.txt"
+expect census_busy_force_unmount_wording test "$(grep -c '^== .*/vols/busy-' "$P/busy.ext4.force-unmount-wording.txt")" -eq 2
 expect census_busy_textedit grep -q 'open -a TextEdit' "$S/calls"
 expect census_busy_finder grep -q 'eject disk' "$S/calls"
 expect census_busy_shot test "$(grep -c 'screencapture -x .*-busy-eject.png' "$S/calls")" -eq 2
 expect census_busy_force_hfs grep -q '^diskutil unmount force .*/vols/busy-hfs-ext4$' "$S/calls"
-expect census_busy_no_force_fs not grep -q '^diskutil unmount force .*/vols/busy-ext4$' "$S/calls"
+expect census_busy_force_unmount_fs grep -q '^diskutil unmount force .*/vols/busy-ext4$' "$S/calls"
 expect census_busy_eject_retried grep -q '^# census: retrying diskutil eject /dev/disk' "$P/busy.ext4.cycles.txt"
 expect census_busy_eject_lsof grep -q '^#   COMMAND PID USER (stub lsof lsof .*/vols/busy-ext4)' "$P/busy.ext4.cycles.txt"
 # (a)'s bar: ext4 busy once (the stub's busy-ext4), HFS+ never: not ok, and why; the only not ok
@@ -744,6 +801,18 @@ expect census_busy_ejects_said grep -q '^ext4: eject busy 0 of 3$' "$P/busy.ext4
 expect census_busy_shell_eject_checked has "$r" "^ok - parity busy.ext4.shell-eject$"
 for s in shell-unmount textedit-unmount textedit-eject finder-eject; do expect "census_busy_${s}_recorded" has "$r" "^# recorded busy.ext4.$s$"; done
 expect census_busy_sysctl test -s "$P/busy-ext4.sysctl.txt"
+# every mount is said, census_busy_cycles' remounts too (20 of them, and the attach)
+expect census_names_busy_remounts test "$(grep -c '/vols/busy-ext4: exact' "$P/names-mode.txt")" -ge 21
+# item 2 (Task 13b): census_finder_ask dismisses what its step left up (busy-eject's dialog) before the next side's shot
+expect census_busy_dialogs grep -q '^busy-eject: OK: ' "$P/dialogs.txt"
+# item 3 (Task 13b, fix round 1): a busy-eject shot is not awaited: on 10.9 Finder's eject alerts are invisible to System
+#   Events, so a wait for one would always run out; it is taken after a fixed 3 s, and that said
+expect census_busy_eject_not_awaited not grep -q '^busy-eject ext4: seen' "$P/shots.txt"
+expect census_busy_eject_not_awaited_said grep -q '^busy-eject ext4: not awaited: Finder.s eject alerts are invisible to System Events on 10.9; photographed after 3 s (busy-eject-3s) and 15 s (busy-eject)$' "$P/shots.txt"
+# (fix round 2) push C's HFS+ alert was not up 4 s in: each side is photographed twice, at 3 s and at 15 s, both kept
+expect census_busy_eject_two_shots test "$(grep -c 'screencapture -x .*-busy-eject-3s.png' "$S/calls")" -eq 2
+expect census_busy_eject_bound test -n "$(sed -n '/^census_busy()/,/^}/p' "$here/lib/parity.sh" | grep 'census_bound 1800 census_busy_parity "$cb_m" "busy.$cb_fs.finder-eject"')"
+expect census_busy_eject_restarted grep -q '^busy-eject: restarted Finder after an eject (alerts invisible to System Events on 10.9)$' "$P/dialogs.txt"
 expect census_busy_detached test -z "$(attached)"
 # census_finder_ask dismisses the console's alerts before osascript starts, never between it and its shot (osascript
 #   runs in the background, so its line and the shot's come in either order: a dismissal finds both or neither)
@@ -839,8 +908,19 @@ drop_stuck calm; drop_stuck busy-hfs
 rm -f "$W/img/calm.img"
 
 # census_spotlight: read-write, then read-only (HFS+ attach -readonly against ext4 with ReadOnly on)
-: > "$S/calls"
+: > "$S/calls"; : > "$S/mdutil-400"
 r=$(census_spotlight ext4 2>&1)
+rm -f "$S/mdutil-400"
+# item 5 (Task 13b): mdutil -i on failing -400 on the HFS+ control (push C) is followed, there alone, by mdutil -E and -i on
+#   once more, all in index-on's record; and each pass keeps Spotlight's own state (the boot volume's, mds's job, its
+#   stores and the volumes' mount flags) in spotlight.ext4.PASS.diagnosis.txt
+for p in rw ro; do
+  expect "census_spotlight_${p}_index_on_400" grep -q '(-400)' "$P/spotlight.ext4.$p.index-on.hfs.txt"
+  expect "census_spotlight_${p}_index_on_erase" grep -q '^== sudo -n mdutil -E <MP>$' "$P/spotlight.ext4.$p.index-on.hfs.txt"
+  expect "census_spotlight_${p}_index_on_again" grep -q '^== sudo -n mdutil -i on <MP>, again$' "$P/spotlight.ext4.$p.index-on.hfs.txt"
+  expect "census_spotlight_${p}_diagnosis" grep -q '^== mdutil -s /$' "$P/spotlight.ext4.$p.diagnosis.txt"
+done
+expect census_spotlight_erase_hfs_only not grep -q '^sudo -n mdutil -E .*/vols/spotlight-ext4-' "$S/calls"
 for p in rw ro; do
   for s in mdutil mdfind dirs refusals privacy-off privacy-remount; do
     expect "census_spotlight_${p}_$s" test -s "$P/spotlight.ext4.$p.$s.hfs.txt" -a -s "$P/spotlight.ext4.$p.$s.ext4.txt"
@@ -880,6 +960,8 @@ expect census_spotlight_sysctl test -s "$P/spotlight-ext4.sysctl.txt"
 expect census_spotlight_recorded has "$r" "^# recorded spotlight.ext4.ro.mdfind"
 expect census_spotlight_quiet hasnt "$r" "not ok"
 expect census_spotlight_detached test -z "$(attached)"
+: > "$S/calls"; r=$(census_index_on "$T/a" 2>&1)
+expect census_index_on_plain not grep -q 'mdutil -E' "$S/calls"
 
 # census_finder: the screenshot pairs, Finder's properties against df -k, diskutil info's fields, a custom volume icon
 : > "$S/calls"
@@ -910,6 +992,9 @@ expect census_finder_restart_before_info restart_before_info
 expect census_finder_getinfo_format test "$(grep -c 'screencapture -x .*/ext4-getinfo-format.png$' "$S/calls")" -eq 1 -a "$(grep -c 'getinfo-format' "$S/calls")" -eq 1
 expect census_finder_quiet hasnt "$r" "not ok"
 expect census_finder_detached test -z "$(attached)"
+# item 3 (Task 13b): each view's shot waits (bounded) for its Finder window, and says so
+expect census_finder_awaits_window grep -q '^sidebar hfs: seen after [0-9]* s$' "$P/shots.txt"
+expect census_finder_awaits_info grep -q '^getinfo-format ext4: seen after [0-9]* s$' "$P/shots.txt"
 : > "$S/calls"
 census_finder btrfs > /dev/null 2>&1
 expect census_finder_hfs_shots_once test "$(grep -c 'screencapture -x .*/hfs-sidebar.png$' "$S/calls")" -eq 0 -a "$(grep -c 'screencapture -x .*/btrfs-sidebar.png$' "$S/calls")" -eq 1
@@ -962,7 +1047,7 @@ expect census_ttc_apfs_case_only test -z "$(ls "$P" | grep -E '^(trash|tags)\.ap
 expect census_ttc_apfs_detached test -z "$(attached)"
 
 # census_later: Time Machine, the exFAT control against ext4 (each beside HFS+)
-: > "$S/calls"
+: > "$S/calls"; rm -f "$P/shots.txt"
 r=$(census_later 2>&1)
 # tmutil isexcluded with no destination says [Excluded] for every volume: not asked, and said so
 expect census_later_no_isexcluded not grep -q '^tmutil isexcluded' "$S/calls"
@@ -972,8 +1057,136 @@ tm_dismissed() { awk '/killall UserNotificationCenter$/ { if (a) bad = 1; d = 1;
 expect census_later_dismissed_before_attach tm_dismissed
 expect census_later_no_destination not grep -Eq 'tmutil (setdestination|removedestination)' "$S/calls"
 expect census_later_shots test "$(grep -Ec 'screencapture -x .*/(hfs|exfat|ext4)-tm-offer.png$' "$S/calls")" -eq 3
+# (fix round 1) the offer is not awaited (it may never come for linuxfs), and each shot says so
+expect census_later_tm_not_awaited test "$(grep -Ec '^tm-offer (hfs|exfat|ext4): not awaited: .*; photographed after 5 s$' "$P/shots.txt")" -eq 3
 expect census_later_quiet hasnt "$r" "not ok"
 expect census_later_detached test -z "$(attached)"
+
+# item 3 (Task 13b): census_await says how long it waited, or that it gave up (the shot is taken anyway)
+rm -f "$P/shots.txt"
+r=$(bounded 100 census_await stepq hfs 'tell application "Finder" to return (POSIX path of (target of front Finder window as alias)) is "/x/"' 2>&1); rc=$?
+expect census_await_seen test "$rc" -eq 0 -a "$(cat "$P/shots.txt")" = "stepq hfs: seen after 0 s"
+: > "$S/no-window"
+r=$(bounded 100 census_await stepr fsq 'tell application "Finder" to return (POSIX path of (target of front Finder window as alias)) is "/x/"' 2>&1); rc=$?
+rm -f "$S/no-window"
+expect census_await_not_seen test "$rc" -ne 0
+expect census_await_not_seen_said grep -q '^stepr fsq: not seen within 0 s (photographed anyway): false$' "$P/shots.txt"
+# a pair of byte-identical shots is no pair: the filesystem's is removed and that said; the one-screen shots (the Desktop,
+#   the Privacy pane, which show every volume) are not pairs, and stay
+parity_pair disk2s1 "$T/a" CTL fsq disk3s1 "$T/b" FSQ
+rm -f "${OUT:?}"/*-pairq.png "${OUT:?}"/*-pairr.png "${OUT:?}"/*-desktop-on.png; : > "$S/same-shots"
+census_shot pairq hfs nodismiss; census_shot pairq fs nodismiss
+expect census_shot_identical_refused test -f "$OUT/hfs-pairq.png" -a ! -e "$OUT/fsq-pairq.png"
+expect census_shot_identical_said grep -q '^pairq fsq: byte-identical to hfs-pairq.png: no verdict: identical shots$' "$P/shots.txt"
+census_shot desktop-on hfs nodismiss; census_shot desktop-on fs nodismiss
+expect census_shot_one_screen_kept test -f "$OUT/fsq-desktop-on.png"
+rm -f "$S/same-shots"
+census_shot pairr hfs nodismiss; census_shot pairr fs nodismiss
+expect census_shot_distinct_kept test -f "$OUT/hfs-pairr.png" -a -f "$OUT/fsq-pairr.png"
+rm -f "${OUT:?}"/*-pairq.png "${OUT:?}"/*-pairr.png "${OUT:?}"/*-desktop-on.png
+
+# item 2 (Task 13b): Finder's own dialogs dismissed between census steps: Cancel, else OK, never the default button (Force
+#   Eject, on a busy eject's); what each said in dialogs.txt; when System Events cannot (no assistive access), or a
+#   dialog has neither button, Finder is restarted, which closes its dialogs
+rm -f "$P/dialogs.txt"; : > "$S/calls"
+census_finder_dialogs step-x > /dev/null 2>&1
+expect census_dialogs_said grep -q '^step-x: OK: The disk “stub” was ejected\.$' "$P/dialogs.txt"
+expect census_dialogs_no_restart not grep -q 'killall Finder' "$S/calls"
+expect census_dialogs_never_default test -z "$(grep -n 'AXDefaultButton\|key code 36' "$here/lib/parity.sh" | grep -v '^[0-9]*: *#')"
+: > "$S/no-ui"; : > "$S/calls"
+census_finder_dialogs step-y > /dev/null 2>&1
+rm -f "$S/no-ui"
+expect census_dialogs_no_ui grep -q '^step-y: System Events could not (.*assistive access.*): Finder restarted$' "$P/dialogs.txt"
+expect census_dialogs_no_ui_restart grep -q '^guest-macosx-aqua killall Finder$' "$S/calls"
+: > "$S/dialog-force"; : > "$S/calls"
+census_finder_dialogs step-z > /dev/null 2>&1
+rm -f "$S/dialog-force"
+expect census_dialogs_force_left grep -q '^step-z: left up (Force Eject…): .*: Finder restarted$' "$P/dialogs.txt"
+expect census_dialogs_force_restart grep -q '^guest-macosx-aqua killall Finder$' "$S/calls"
+# (fix round 1) on 10.9 Finder's eject alerts are invisible to System Events, so after Finder was asked to eject (in a
+#   subshell, as bounded runs it) the next dismissal restarts Finder whatever System Events says, says so, and only once;
+#   a Finder step that ejects nothing leaves no restart; the eject's shot is not awaited (no System Events wait), but
+#   taken after 3 s; nothing presses a key (Force Eject can never be pressed)
+rm -f "$P/dialogs.txt" "$P/shots.txt"; : > "$S/calls"; : > "$T/sleeps"
+bounded 1800 census_finder_eject "$T/b" FSQ > /dev/null 2>&1
+expect census_eject_shot_not_awaited not grep -q 'return exists (first window' "$S/calls"
+expect census_eject_shot_said grep -q '^busy-eject fsq: not awaited: Finder.s eject alerts are invisible to System Events on 10.9; photographed after 3 s (busy-eject-3s) and 15 s (busy-eject)$' "$P/shots.txt"
+expect census_eject_shots_order ascending "$(grep -n 'screencapture -x .*/fsq-busy-eject-3s.png$' "$S/calls" | cut -d: -f1)" "$(grep -n 'screencapture -x .*/fsq-busy-eject.png$' "$S/calls" | cut -d: -f1)"
+expect census_eject_shots_kept test -f "$OUT/fsq-busy-eject-3s.png" -a -f "$OUT/fsq-busy-eject.png"
+expect census_eject_late_pause grep -q '^sleep 1[0-5]$' "$T/sleeps"
+: > "$S/calls"; census_finder_dialogs step-e > /dev/null 2>&1
+expect census_eject_restarts grep -q '^guest-macosx-aqua killall Finder$' "$S/calls"
+expect census_eject_restart_said grep -q '^step-e: restarted Finder after an eject (alerts invisible to System Events on 10.9)$' "$P/dialogs.txt"
+: > "$S/calls"; census_finder_dialogs step-f > /dev/null 2>&1
+expect census_eject_restart_once not grep -q 'killall Finder' "$S/calls"
+bounded 1800 census_finder_eject "$T/b" FSQ > /dev/null 2>&1; bounded 1800 census_finder_eject "$T/a" CTL > /dev/null 2>&1
+expect census_eject_restart_between_sides test "$(grep -c 'killall Finder' "$S/calls")" -eq 1
+census_finder_dialogs step-h > /dev/null 2>&1
+bounded 1600 census_finder_ask trash-delete "$T/b" 'tell application "Finder" to delete (POSIX file "/x" as alias)' > /dev/null 2>&1
+: > "$S/calls"; census_finder_dialogs step-g > /dev/null 2>&1
+expect census_no_eject_no_restart not grep -q 'killall Finder' "$S/calls"
+expect census_no_keystrokes test -z "$(grep -n 'keystroke\|key code' "$here/lib/parity.sh" | grep -v '^[0-9]*: *#')"
+: > "$S/calls"; r=$(census_on ext4 true 2>&1)
+expect census_on_dismisses grep -q 'click button "Cancel"' "$S/calls"
+expect census_on_dialogs_said grep -q '^after true ext4: OK: ' "$P/dialogs.txt"
+
+# item 4 (Task 13b): after each census step, every disk it attached and left is freed: a linuxfs volume still mounted
+#   (its disk untied by DiskArbitration) is unmounted by its mount point, its lklfuse waited for, then the disk ejected,
+#   never by force; Apple's are ejected; each said in census-sweep.txt, a disk that stays attached too. A disk attached
+#   before the step is not the step's
+for c in calm hfs stuck pre; do echo "sweep $c" > "$W/census/sweep-$c.img"; done
+census_attach "$W/census/sweep-pre.img" > /dev/null 2>&1; pre=disk$(cat "$S/disks")
+leave() { for c in calm hfs stuck; do census_attach "$W/census/sweep-$c.img" > /dev/null 2>&1; done; return 0; }
+: > "$S/da-forgets"; rm -f "$P/census-sweep.txt"; : > "$S/calls"
+r=$(census_on ext4 leave 2>&1)
+rm -f "$S/da-forgets"
+calm_d=$(sed -n 's,^after leave ext4: /dev/\(disk[0-9]*\) .*/sweep-calm.img: .*,\1,p' "$P/census-sweep.txt")
+expect census_sweep_linuxfs grep -q "^after leave ext4: /dev/$calm_d .*/sweep-calm.img: linuxfs at .*/vols/sweep-calm: unmounted by its mount point, then ejected$" "$P/census-sweep.txt"
+expect census_sweep_unmount_first ascending "$(grep -n '^diskutil unmount .*/vols/sweep-calm$' "$S/calls" | tail -n 1 | cut -d: -f1)" "$(grep -n "^diskutil eject /dev/$calm_d\$" "$S/calls" | tail -n 1 | cut -d: -f1)"
+expect census_sweep_apple grep -q '^after leave ext4: /dev/disk[0-9]* .*/sweep-hfs.img: ejected$' "$P/census-sweep.txt"
+expect census_sweep_stuck grep -q '^after leave ext4: /dev/disk[0-9]* .*/sweep-stuck.img: linuxfs at .*/vols/sweep-stuck: unmounted by its mount point; left attached$' "$P/census-sweep.txt"
+expect census_sweep_not_pre not grep -q 'sweep-pre' "$P/census-sweep.txt"
+expect census_sweep_left test "$(attached | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ')" = "$(printf '%s\n' "$pre" $(stuck_disks sweep-stuck) | sort | tr '\n' ' ')"
+drop_stuck sweep-stuck
+for c in calm hfs stuck; do echo "sweep $c" > "$W/census/sweep-$c.img"; done   # census_on's census_clean took the ejected copies
+# the sweep's time is bounded (PARITY_SWEEP_SECS, checked before each disk): what it had no time for is said, and left
+rm -f "$P/census-sweep.txt"
+r=$(PARITY_SWEEP_SECS=0; census_on ext4 leave 2>&1)
+expect census_sweep_no_time test "$(grep -c '^after leave ext4: /dev/disk[0-9]* .*: not tried: the sweep.s 0 s are up$' "$P/census-sweep.txt")" -eq 3
+drop_stuck sweep-; rm -f "${W:?}"/census/sweep-*.img
+# (fix round 1) the sweep never detaches by force a disk a live lklfuse may hold: with mount unreadable it tries nothing;
+#   with no mount line, a disk an lklfuse names (/dev/rdiskN), or a linuxfs image's, or any when ps cannot say, is ejected
+#   (census_detach fs), never detached by force; only a disk of Apple's image, no lklfuse on it, is
+sw_one() { hdiutil attach -nomount "$W/census/sweep-$1.img" > /dev/null 2>&1; echo "disk$(cat "$S/disks")"; }
+for c in stuck-hfs-held stuck-hfs-psless stuck-hfs-plain stuck-ext4; do echo "sweep $c" > "$W/census/sweep-$c.img"; done
+: > "$S/calls"
+d=$(sw_one stuck-hfs-held); echo "$d" > "$S/lklfuse-holds"
+r=$(census_sweep_disk "/dev/$d" "$W/census/sweep-stuck-hfs-held.img")
+rm -f "$S/lklfuse-holds"
+expect census_sweep_held_said test "$r" = "no mount line, but an lklfuse names /dev/r$d: its eject failed; left attached (never detached by force)"
+expect census_sweep_held_not_forced not grep -q 'detach -force' "$S/calls"
+expect census_sweep_held_tried grep -q "^diskutil eject /dev/$d\$" "$S/calls"
+d=$(sw_one stuck-hfs-psless); : > "$S/ps-fail"
+r=$(census_sweep_disk "/dev/$d" "$W/census/sweep-stuck-hfs-psless.img")
+rm -f "$S/ps-fail"
+expect census_sweep_psless_said test "$r" = "no mount line, but ps could not say whether an lklfuse holds it: its eject failed; left attached (never detached by force)"
+expect census_sweep_psless_not_forced not grep -q 'detach -force' "$S/calls"
+d=$(sw_one stuck-ext4)
+rm -f "$P/census-sweep.txt"; census_sweep stepq "$(census_attached | grep -v sweep-stuck-ext4)"
+expect census_sweep_fs_image grep -q "^stepq: /dev/$d .*/sweep-stuck-ext4.img: no mount line, but a linuxfs image: its eject failed; left attached (never detached by force)\$" "$P/census-sweep.txt"
+expect census_sweep_fs_image_not_forced not grep -q 'detach -force' "$S/calls"
+: > "$S/mount-fail"; : > "$S/calls"
+r=$(census_sweep_disk "/dev/$d" "$W/census/sweep-stuck-ext4.img")
+rm -f "$S/mount-fail"
+expect census_sweep_mount_unreadable test "$r" = "mount unreadable; not tried"
+expect census_sweep_mount_unreadable_untouched not grep -q '^diskutil \(eject\|unmount\)\|^hdiutil detach' "$S/calls"
+d=$(sw_one stuck-hfs-plain); : > "$S/calls"
+r=$(census_sweep_disk "/dev/$d" "$W/census/sweep-stuck-hfs-plain.img")
+expect census_sweep_apple_forced test "$r" = "nothing mounted, no lklfuse on it, an image of Apple's: detached"
+expect census_sweep_apple_forced_call grep -q "^hdiutil detach -force /dev/$d\$" "$S/calls"
+drop_stuck sweep-; rm -f "${W:?}"/census/sweep-*.img
+expect census_sweep_after_stall test -n "$(sed -n '/^parity_census_all()/,/^}/p' "$here/lib/parity.sh" | grep 'census_after census_stall')"
+expect census_sweep_after_later test -n "$(sed -n '/^parity_census_all()/,/^}/p' "$here/lib/parity.sh" | grep 'census_after census_later')"
 
 # census_before_login: mdutil -s and .fseventsd only
 mkdir -p "$T/bl/.fseventsd"
@@ -1004,6 +1217,7 @@ want=$(printf '%s\n' "stall 0 50" "unicode ext4 off" "unicode btrfs off" "unicod
   "spotlight ext4 off" "finder ext4 off" "finder btrfs off" "finder xfs off" "finder ntfs on" "finder apfs off" \
   "trash_tags_case ext4 off" "trash_tags_case btrfs off" "trash_tags_case xfs off" "trash_tags_case ntfs on" "trash_tags_case apfs off" "later 0")
 expect census_all_order test "$(cat "$ran")" = "$want"
+expect census_all_names_bar has "$r" "^# recorded census names: "
 expect census_all_missing has "$r" "^# census: no .*/img/f2fs.img, so no census_finder f2fs"
 expect census_all_controls test -f "$W/ctl/hfs.img" -a -f "$W/ctl/hfsx.img" -a -f "$W/ctl/fat32.img" -a -f "$W/ctl/exfat.img"
 expect census_all_takeover_off test ! -f "$S/takeover"
@@ -1013,11 +1227,11 @@ expect census_all_cleans test ! -e "$W/census/old.img" -a -e "$W/census/left-stu
 # a step begins only when, at its worst (the console hung: every AppleScript at its bound), it ends by
 #   PARITY_CENSUS_MIN + 11; a step whose worst is 11 or less keeps the plain cutoff
 expect census_worst_default test "$(census_worst_min zzz)" -eq 11
-expect census_worst_table test "$(for c in census_unicode census_busy census_spotlight census_finder census_trash_tags_case census_later census_stall stall; do census_worst_min "$c"; done | tr '\n' ' ')" = '13 23 24 24 13 5 60 60 '
+expect census_worst_table test "$(for c in census_unicode census_busy census_spotlight census_finder census_trash_tags_case census_later census_stall stall; do census_worst_min "$c"; done | tr '\n' ' ')" = '17 31 31 30 21 9 63 63 '
 r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=20; census_due census_finder ext4 2>&1); rc=$?
 expect census_due_worst_skips test "$rc" -ne 0
-expect census_due_worst_said has "$r" "^# census: census_finder may take 24 min, past the census's end (31 min), skipped: census_finder ext4$"
-r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=24; census_due census_finder ext4 2>&1)
+expect census_due_worst_said has "$r" "^# census: census_finder may take 30 min, past the census's end (31 min), skipped: census_finder ext4$"
+r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=29; census_due census_finder ext4 2>&1)
 expect census_due_worst_fits test -z "$r"
 r=$(CA_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=11; census_due census_later 2>&1)
 expect census_due_plain_cutoff test -z "$r"
@@ -1058,6 +1272,27 @@ expect census_all_step_room_controls test -f "$W/ctl/hfs.img"
 : > "$ran"
 r=$(census_stall() { echo stall >> "$ran"; }; census_later() { echo later >> "$ran"; }; PARITY_CENSUS_MIN=0; parity_census_all 2>&1)
 expect census_all_room_ok grep -q '^# census: df -k .* KiB free, floor 1 KiB' "$P/census-room.txt"
+# item 1 (Task 13b): census_names_bar, from names-mode.txt: with PARITY_NAMES_WANT (the smoke's exact when macFUSE is
+#   5.5.0-mavericks.5 or later, else scanning), not ok when a mount ran the other mode, or none ran the wanted one (it
+#   would prove nothing); a mount whose log had no names line is counted, not failed; with no PARITY_NAMES_WANT, recorded
+nb() { printf '%s\n' "$@" > "$P/names-mode.txt"; census_names_bar 2>&1; }
+r=$(PARITY_NAMES_WANT=exact; nb 'disk3 /Volumes/a: exact (x)' 'disk5 /Volumes/c: none (no names line in L)')
+expect census_names_bar_ok test "$r" = "ok - census names: no linuxfs census mount ran scanning (1 exact, 0 scanning, 1 with no names line, of 2)"
+r=$(PARITY_NAMES_WANT=exact; nb 'disk3 /Volumes/a: exact (x)' 'disk4 /Volumes/b b: scanning (y)')
+expect census_names_bar_scanning_notok has "$r" "^not ok - census names: 1 ran scanning, though PARITY_NAMES_WANT is exact (1 exact, 1 scanning, 0 with no names line, of 2)$"
+expect census_names_bar_scanning_said has "$r" "^census names: ran scanning: disk4 /Volumes/b b$"
+r=$(PARITY_NAMES_WANT=exact; nb 'disk5 /Volumes/c: none (no names line in L)')
+expect census_names_bar_none_notok has "$r" "^not ok - census names: none ran exact, so this proves nothing (0 exact, 0 scanning, 1 with no names line, of 1)$"
+expect census_names_bar_none_said hasnt "$r" "no linuxfs census mount ran"
+rm -f "$P/names-mode.txt"; r=$(PARITY_NAMES_WANT=exact; census_names_bar 2>&1)
+expect census_names_bar_nofile_notok has "$r" "^not ok - census names: none ran exact, so this proves nothing (0 exact, 0 scanning, 0 with no names line, of 0)$"
+r=$(PARITY_NAMES_WANT=scanning; nb 'disk4 /Volumes/b: scanning (y)')
+expect census_names_bar_older test "$r" = "ok - census names: no linuxfs census mount ran exact (0 exact, 1 scanning, 0 with no names line, of 1)"
+r=$(unset PARITY_NAMES_WANT; nb 'disk4 /Volumes/b: scanning (y)')
+expect census_names_bar_record test "$r" = "# recorded census names: (0 exact, 1 scanning, 0 with no names line, of 1)"
+r=$(PARITY_NAMES_WANT=exacT; nb 'disk4 /Volumes/b: exact (y)')
+expect census_names_bar_bad_want has "$r" "^not ok - census names$"
+rm -f "$P/names-mode.txt"
 # the deadline counts from the smoke's start, PARITY_T0
 : > "$ran"
 r=$(PARITY_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=9; census_stall() { echo stall >> "$ran"; }; census_later() { echo later >> "$ran"; }; parity_census_all 2>&1)
@@ -1142,6 +1377,39 @@ expect smoke_type_cli test "$(grep -c 'mount_type_is "$m" "$(type_of "$fs")"' "$
 expect smoke_type_cli_apfs test "$(grep -c 'mount_type_is "$m" macfuse_apfs' "$sm")" -eq 1
 expect smoke_type_before_login ascending "$bl" "$(first_line 'mount_type_is "$mp" macfuse_ext4')"
 
+# item 1 (Task 13b): the smoke tells the census which names mode its macFUSE means, before the census
+expect smoke_names_want ascending "$(first_line 'PARITY_NAMES_WANT=exact')" "$(first_line '^ *parity_census_all$')"
+expect smoke_names_want_by_macfuse grep -q 'if macfuse_at_least 5 5 0 5; then PARITY_NAMES_WANT=exact; else PARITY_NAMES_WANT=scanning; fi' "$sm"
+# item 5 (Task 13b): the smoke returns system.log from its own start (the census's window in it), not its last 3000 lines;
+#   across a turnover (the first line differs), the rest of the rotated file FIRST began, those after it, then the new one
+printf '%s\n' first a b > "$T/sl"
+r=$(eval "$(smoke_fn syslog_rotated; smoke_fn syslog_since)"; printf '%s\n' c d >> "$T/sl"; syslog_since 3 first "$T/sl")
+expect smoke_syslog_since test "$r" = "$(printf '%s\n' c d)"
+# (fix round 1) 10.9's aslmanager rotates system.log by size, gzipped, as system.log.0.gz (newest) to .N.gz: the walk goes
+#   back (bounded) to the file FIRST began; newsyslog's .bz2 is read when there is no .gz
+printf '%s\n' first a b c | gzip > "$T/sl.0.gz"; printf '%s\n' new e > "$T/sl"
+r=$(eval "$(smoke_fn syslog_rotated; smoke_fn syslog_since)"; syslog_since 3 first "$T/sl")
+expect smoke_syslog_rotated test "$r" = "$(printf '%s\n' c new e)"
+printf '%s\n' first a b c | gzip > "$T/sl.1.gz"; printf '%s\n' x y | gzip > "$T/sl.0.gz"
+r=$(eval "$(smoke_fn syslog_rotated; smoke_fn syslog_since)"; syslog_since 3 first "$T/sl")
+expect smoke_syslog_rotated_twice test "$r" = "$(printf '%s\n' c x y new e)"
+printf '%s\n' other | gzip > "$T/sl.1.gz"
+r=$(eval "$(smoke_fn syslog_rotated; smoke_fn syslog_since)"; syslog_since 3 first "$T/sl")
+expect smoke_syslog_lost_said has "$r" "^# syslog_since: "
+expect smoke_syslog_lost_rest has "$r" "^x$"
+expect smoke_syslog_lost_new test "$(printf '%s\n' "$r" | tail -n 2)" = "$(printf '%s\n' new e)"
+expect smoke_syslog_walk_bounded test -n "$(smoke_fn syslog_since | grep -e '-lt 20')"
+rm -f "$T"/sl.*.gz
+if command -v bzip2 > /dev/null 2>&1; then
+  printf '%s\n' first a b c | bzip2 > "$T/sl.0.bz2"
+  r=$(eval "$(smoke_fn syslog_rotated; smoke_fn syslog_since)"; syslog_since 3 first "$T/sl")
+  expect smoke_syslog_rotated_bz2 test "$r" = "$(printf '%s\n' c new e)"
+else echo "ok - smoke_syslog_rotated_bz2 # SKIP no bzip2"; fi
+rm -f "$T/sl" "$T/sl.0.bz2"
+expect smoke_syslog_not_tail test -z "$(grep -n 'tail -n 3000' "$sm")"
+expect smoke_syslog_mark ascending "$(first_line '^PARITY_T0=')" "$(first_line '^LOG0=')" "$(first_line '^installed=')"
+expect smoke_syslog_in_finish test -n "$(smoke_fn finish | grep 'syslog_since "$LOG0" "$LOGHEAD"')"
+
 # da_unmount and da_eject (item 4, Step 2): who holds the volume is sudo -n lsof on its mount point (every user's files,
 #   root's too), never lsof +D as the user; an eject's failure also says DiskArbitration's view, mount's line and who has
 #   the disk's devices open; the one retry stays (preflight F13), printed
@@ -1180,20 +1448,45 @@ for d in $(sort -u "$S/fsdisks"); do
   grep -Eq "^(hdiutil detach -force|diskutil unmountDisk force|diskutil unmount force) (/dev/)?$d(s1)?\$" "$S/calls.all" && forced="$forced $d"
 done
 expect census_no_force_on_fs test -z "$forced" -a -s "$S/fsdisks"
-# a disk that never mounted may be detached by force when its eject fails; a mounted linuxfs disk never is:
-#   census_attach's "not mounted within 60 s", a stalled plain attach in fl_iter, and fl_iter's no-UUID path (swept or not)
+# (fix round 2) a linuxfs disk is never detached by force, mounted or not: census_attach's "not mounted within 60 s"
+#   (a slow DiskArbitration mount: its lklfuse may be starting), a stalled plain attach in fl_iter, and fl_iter's no-UUID
+#   path (swept or not) are ejected, and the eject retried, as census_detach fs does
 forced_on() { grep -q "^hdiutil detach -force $1\$" "$S/calls.all"; }
 for c in nevermount-stuck-a nevermount-stuck-b nouuid-stuck nouuid-swept-stuck; do echo "$c" > "$W/census/$c.img"; done
 census_attach "$W/census/nevermount-stuck-a.img" > /dev/null 2>&1; d=$(cat "$S/disks")
-expect never_mounted_attach_forced forced_on "/dev/disk$d"
+expect never_mounted_attach_not_forced not forced_on "/dev/disk$d"
+expect never_mounted_attach_retried test "$(grep -c "^diskutil eject /dev/disk$d\$" "$S/calls.all")" -ge 2
 fl_iter ext4 2 1 "$W/census/nevermount-stuck-b.img" > /dev/null 2>&1; d=$(cat "$S/disks")
-expect never_mounted_stall_forced forced_on "/dev/disk$d"
+expect never_mounted_stall_not_forced not forced_on "/dev/disk$d"
+expect never_mounted_stall_retried test "$(grep -c "^diskutil eject /dev/disk$d\$" "$S/calls.all")" -ge 2
 fl_iter ext4 1 1 "$W/census/nouuid-stuck.img" > /dev/null 2>&1; d=$(cat "$S/disks")
-expect never_mounted_nouuid_forced forced_on "/dev/disk$d"
+expect never_mounted_nouuid_not_forced not forced_on "/dev/disk$d"
+expect never_mounted_nouuid_retried test "$(grep -c "^diskutil eject /dev/disk$d\$" "$S/calls.all")" -ge 2
+# (fix round 4) fl_iter's "no noauto entry" setup failure (linuxfs ignore wrote none) on a disk never mounted: ejected,
+#   retried, never forced
+echo noentry-stuck > "$W/census/noentry-stuck.img"; : > "$S/ignore-fails"
+fl_iter ext4 1 1 "$W/census/noentry-stuck.img" > /dev/null 2>&1; d=$(cat "$S/disks")
+rm -f "$S/ignore-fails"
+expect never_mounted_noentry_said grep -q '^ext4-loop1-1: setup failed: no noauto entry for UUID UUID-noentry-stuck$' "$P/stall.txt"
+expect never_mounted_noentry_not_forced not forced_on "/dev/disk$d"
+expect never_mounted_noentry_retried test "$(grep -c "^diskutil eject /dev/disk$d\$" "$S/calls.all")" -ge 2
 fl_iter ext4 1 1 "$W/census/nouuid-swept-stuck.img" > /dev/null 2>&1; d=$(cat "$S/disks")
 expect swept_nouuid_not_forced not forced_on "/dev/disk$d"
 expect swept_nouuid_retried test "$(grep -c "^diskutil eject /dev/disk$d\$" "$S/calls.all")" -ge 2
 rm -f "$S/nodes/disk$d" "$S/nodes/disk$d.m"   # the leftover goes without a stub call, so no forced detach is logged
+drop_stuck nevermount-stuck; drop_stuck nouuid-stuck; drop_stuck noentry-stuck; rm -f "${W:?}/census/noentry-stuck.img"
+# (fix round 2) census_detach_checked's Apple side (nothing mounted) is detached by force only when no lklfuse names
+#   the disk: with one on it, or ps unable to say, it is ejected only
+for c in held plain; do echo "$c" > "$W/census/sweep-stuck-hfs-$c.img"; done
+hdiutil attach -nomount "$W/census/sweep-stuck-hfs-held.img" > /dev/null 2>&1; d=disk$(cat "$S/disks")
+echo "$d" > "$S/lklfuse-holds"; census_detach_checked "/dev/$d" apple > /dev/null 2>&1; rm -f "$S/lklfuse-holds"
+expect census_detach_checked_held_not_forced not forced_on "/dev/$d"
+: > "$S/ps-fail"; census_detach_checked "/dev/$d" apple > /dev/null 2>&1; rm -f "$S/ps-fail"
+expect census_detach_checked_psless_not_forced not forced_on "/dev/$d"
+hdiutil attach -nomount "$W/census/sweep-stuck-hfs-plain.img" > /dev/null 2>&1; d=disk$(cat "$S/disks")
+census_detach_checked "/dev/$d" apple > /dev/null 2>&1
+expect census_detach_checked_apple_forced forced_on "/dev/$d"
+drop_stuck sweep-stuck-hfs; rm -f "${W:?}"/census/sweep-stuck-hfs-*.img
 # item 7's recovery: the remount's linuxfs attach never mounts and cannot be detached: the case step is skipped, said,
 #   and the stale disk is not ejected again
 echo flaky5 > "$W/img/flaky5.img"; first=disk$(($(cat "$S/disks") + 2))
