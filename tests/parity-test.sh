@@ -1095,6 +1095,20 @@ for s in sidebar getinfo desktop-on desktop-off icon; do expect "census_finder_s
 expect census_finder_props grep -q '^capacity equals df -k' "$P/finder.ext4.properties.ext4.txt"
 expect census_finder_props_ejectable grep -q '^ejectable: true$' "$P/finder.ext4.properties.hfs.txt"
 expect census_finder_raw grep -q 'Mac OS Extended format' "$P/finder.ext4.raw.txt"
+# the 20 MiB Finder's free space lacks on ext4 and xfs (item 6): df -k before and after Finder's query and beside the
+#   Get Info shot, and du -sk of what Spotlight and fseventsd keep on the volume, on both sides, recorded only
+for w in "before Finder's query" "after Finder's query" "beside Get Info"; do
+  expect "census_finder_space_df_$w" test "$(grep -c "^-- $w: df -k (size, used, available): [0-9]* [0-9]* [0-9]*$" "$P/finder.ext4.raw.txt")" -eq 2
+  for d in .Spotlight-V100 .fseventsd; do
+    expect "census_finder_space_du_${w}_$d" test "$(grep -c "^-- $w: du -sk $d: " "$P/finder.ext4.raw.txt")" -eq 2
+  done
+done
+# (the stub logs the two-line script as two lines: sudo's, then the du loop's, ending in the volume)
+expect census_finder_space_du_root sh -c 'grep -q "^sudo -n sh -c df -P -k" "$1" && grep -q "du -sk .* _ .*/vols/finder-ext4\$" "$1"' _ "$S/calls"
+# one sudo of df and du, bounded at 5 s: census_finder's worst stays 30 min (29.2 + 6 x 5 s), so the census still ends by 143
+expect census_finder_space_bounded grep -qF '_cs_o=$(bounded 50 sudo -n sh -c ' "$here/lib/parity.sh"
+expect census_finder_space_order awk '/^-- before Finder.s query: df/ && !b { b = NR } /^Finder \(/ && !f { f = NR } /^-- beside Get Info: df/ && !g { g = NR } END { exit !(b && b < f && f < g) }' "$P/finder.ext4.raw.txt"
+expect census_finder_space_not_compared hasnt "$(cat "$P/finder.ext4.properties.ext4.txt")" "^-- "
 expect census_finder_icon_flag grep -q '^xattr -wx com.apple.FinderInfo 0000000000000000040000000000000000000000000000000000000000000000 .*/vols/finder-ext4$' "$S/calls"
 expect census_finder_icns test -s "$T/vols/finder-ext4/.VolumeIcon.icns"
 expect census_finder_desktop_on grep -q '^guest-macosx-aqua defaults write com.apple.finder ShowExternalHardDrivesOnDesktop -bool true$' "$S/calls"
@@ -1783,5 +1797,36 @@ rm -f "$W/img/other-fail.img"; rm -rf "$T/bin2"
 expect attach_retry_not_in_census test "$(grep -c 'da_attach_retry' "$here/lib/parity.sh")" -eq 0
 expect attach_retry_count_said grep -q '^  ar=$(attach_retries' "$here/smoke-mavericks.sh"
 rm -f "$W/img"/retry-*.img "$W/img/plain-ar.img"
+
+# owners_fstab_add and owners_fstab_gone (tests/lib/owners-fstab.sh): the smoke's owners line goes on a line of its own
+#   even when /etc/fstab ends without a newline, and taking it away leaves every other entry as it was
+. "$here/lib/owners-fstab.sh"
+OF=$T/owners-fstab OT='# linuxfs-smoke-owners'
+r=$(sudo() { test "$1" != -n || shift; "$@"; }
+  printf 'UUID=A none hfs rw,noauto' > "$OF"
+  owners_fstab_add "$OF" "UUID=B none macfuse_ext4 rw,owners $OT"; echo "add $?"
+  awk '{ print NR ": " $0 }' "$OF"
+  owners_fstab_gone "$OF" "$OT"; echo "gone $?"
+  awk '{ print "after " NR ": " $0 }' "$OF")
+expect owners_fstab_add_ok has "$r" "^add 0$"
+expect owners_fstab_add_own_line has "$r" "^2: UUID=B none macfuse_ext4 rw,owners $OT$"
+expect owners_fstab_add_keeps_last has "$r" "^1: UUID=A none hfs rw,noauto$"
+expect owners_fstab_gone_ok has "$r" "^gone 0$"
+expect owners_fstab_gone_keeps test "$(printf '%s\n' "$r" | grep -c '^after ')" -eq 1 -a -n "$(printf '%s\n' "$r" | grep -x 'after 1: UUID=A none hfs rw,noauto')"
+r=$(sudo() { test "$1" != -n || shift; "$@"; }
+  printf 'UUID=A none hfs rw,noauto\n' > "$OF"; owners_fstab_add "$OF" "UUID=B none macfuse_ext4 rw,owners $OT"; wc -l < "$OF" | tr -d ' ')
+expect owners_fstab_add_no_blank test "$r" = 2
+r=$(sudo() { test "$1" != -n || shift; "$@"; }; rm -f "$OF"; owners_fstab_add "$OF" "x $OT"; cat "$OF")
+expect owners_fstab_add_new_file test "$r" = "x $OT"
+r=$(sudo() { return 1; }; printf 'x %s\n' "$OT" > "$OF"; owners_fstab_gone "$OF" "$OT"; echo "gone $?")
+expect owners_fstab_gone_says_left has "$r" "^gone 1$"
+# the copy is written back only when it was written whole: a temp path that cannot be written (here a directory) leaves
+#   FSTAB as it was, and says the line is still there
+r=$(sudo() { test "$1" != -n || shift; "$@"; }; printf 'UUID=A none hfs rw,noauto\nx %s\n' "$OT" > "$OF"; mkdir "$OF.owners-tmp"
+  owners_fstab_gone "$OF" "$OT"; echo "gone $?"; awk '{ print "kept " NR ": " $0 }' "$OF"; rmdir "$OF.owners-tmp")
+expect owners_fstab_gone_tmp_fails has "$r" "^gone 1$"
+expect owners_fstab_gone_tmp_fails_intact test "$(printf '%s\n' "$r" | grep -c '^kept ')" -eq 2 -a -n "$(printf '%s\n' "$r" | grep -x 'kept 1: UUID=A none hfs rw,noauto')"
+expect owners_fstab_in_smoke grep -q '^\. "$tests_dir/lib/owners-fstab.sh"' "$here/smoke-mavericks.sh"
+rm -f "$OF"
 
 test "$fails" -eq 0

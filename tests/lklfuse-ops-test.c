@@ -5,7 +5,9 @@
  * usage: lklfuse-ops-test EXT4-IMAGE
  */
 #define main lklfuse_main
+#define fuse_get_context test_fuse_get_context	/* the FUSE caller, which a test sets (owner=caller) */
 #include "lklfuse.c"
+#undef fuse_get_context
 #undef main
 #include <sys/xattr.h>
 #include <limits.h>
@@ -42,6 +44,15 @@ static void owned(const char *path, uid_t uid, gid_t gid, const char *what)
 	owner_of(path, &u, &g);
 	is((int)u, (int)uid, what);
 	is((int)g, (int)gid, what);
+}
+
+/* no FUSE request here: the caller is whatever the test says, or none */
+static struct fuse_context test_ctx;
+static int test_ctx_set;
+
+struct fuse_context *test_fuse_get_context(void)
+{
+	return test_ctx_set ? &test_ctx : NULL;
 }
 
 #ifdef ENOATTR
@@ -691,6 +702,107 @@ static void shown_tests(void)
 	lklfuse_nf_exact = 0;
 }
 
+static mode_t mode_of(const char *path)
+{
+	struct stat st;
+
+	return lklfuse_getattr(path, &st, NULL) == 0 ? st.st_mode : 0;
+}
+
+/*
+ * owner=caller (spec: item 6, "Ignore ownership" off, the CLI's --owners): what a Mac user creates is that user's, by the
+ * FUSE request's uid, and its group is the directory's it is made in, as on HFS+ (BSD's rule, which also keeps a Linux
+ * setgid directory's group); never LKL's root. Linux's chown drops a setuid or setgid bit a create asked for
+ * (ATTR_KILL_SUID); one the owner sets afterwards stays, the owner's own.
+ */
+static void caller_owner_tests(void)
+{
+	struct fuse_file_info fi = { .flags = O_WRONLY };
+	uid_t ru;
+	gid_t rg;
+
+	lklfuse.owner = "caller";
+	is(lklfuse_set_owner(), 0, "owner=caller is taken");
+	test_ctx.uid = 501;
+	test_ctx.gid = 20;
+	test_ctx_set = 1;
+	owner_of("/", &ru, &rg);
+	is(lklfuse_mkdir("/c", 0755), 0, "owner=caller: mkdir by uid 501");
+	owned("/c", 501, rg, "owner=caller: a new directory is the caller's, its group /'s, not the caller's 20");
+	lkl_sys_chown("/c", 501, 20);
+	is(lklfuse_create("/c/f", 0644, &fi), 0, "owner=caller: create by uid 501");
+	lklfuse_release("/c/f", &fi);
+	owned("/c/f", 501, 20, "owner=caller: a file created by uid 501 is 501:20");
+	is(lklfuse_symlink("f", "/c/l"), 0, "owner=caller: symlink");
+	owned("/c/l", 501, 20, "owner=caller: a new symlink itself is the caller's");
+	is(lklfuse_mknod("/c/p", S_IFIFO | 0644, 0), 0, "owner=caller: mknod");
+	owned("/c/p", 501, 20, "owner=caller: a new fifo is the caller's");
+	fi.flags = O_WRONLY;
+	is(lklfuse_create("/c/s", 04755, &fi), 0, "owner=caller: create mode 4755 by uid 501");
+	lklfuse_release("/c/s", &fi);
+	owned("/c/s", 501, 20, "owner=caller: a 4755 create by a non-root caller is the caller's, not root's");
+	is(!!(mode_of("/c/s") & (S_ISUID | S_ISGID)), 0, "and its setuid bit is gone (Linux's chown drops it)");
+	is(lklfuse_chmod("/c/s", 04755, NULL), 0, "the owner sets the setuid bit afterwards");
+	is(!!(mode_of("/c/s") & S_ISUID), 1, "it stays, on a file the owner owns (as on HFS+)");
+	owned("/c/s", 501, 20, "and the file is still the owner's");
+	test_ctx.uid = 502;
+	test_ctx.gid = 12;
+	fi.flags = O_WRONLY;
+	is(lklfuse_create("/c/f", 0644, &fi), 0, "owner=caller: create of an existing file by another caller");
+	lklfuse_release("/c/f", &fi);
+	owned("/c/f", 501, 20, "does not change its owner");
+	/* the directory's group, not the caller's: a setgid one (Linux's inheritance) and a plain one (BSD's rule) */
+	test_ctx.uid = 501;
+	test_ctx.gid = 20;
+	lkl_sys_mkdir("/c/sg", 0777);
+	lkl_sys_chown("/c/sg", 0, 77);
+	lkl_sys_chmod("/c/sg", 02777);
+	lkl_sys_mkdir("/c/g", 0777);
+	lkl_sys_chown("/c/g", 0, 78);
+	lkl_sys_chmod("/c/g", 0777);
+	fi.flags = O_WRONLY;
+	is(lklfuse_create("/c/sg/f", 0644, &fi), 0, "owner=caller: create in a setgid directory of group 77");
+	lklfuse_release("/c/sg/f", &fi);
+	owned("/c/sg/f", 501, 77, "the file is the caller's, its group the directory's (77)");
+	is(lklfuse_mkdir("/c/sg/d", 0755), 0, "owner=caller: mkdir in it");
+	owned("/c/sg/d", 501, 77, "the directory is the caller's, group 77");
+	is(!!(mode_of("/c/sg/d") & S_ISGID), 1, "and it keeps the setgid bit Linux gave it, so its own files are 77's too");
+	is(lklfuse_symlink("f", "/c/sg/l"), 0, "owner=caller: symlink in it");
+	owned("/c/sg/l", 501, 77, "the symlink is the caller's, group 77");
+	fi.flags = O_WRONLY;
+	is(lklfuse_create("/c/g/f", 0644, &fi), 0, "owner=caller: create in a plain directory of group 78");
+	lklfuse_release("/c/g/f", &fi);
+	owned("/c/g/f", 501, 78, "the file's group is the directory's (78), as on HFS+");
+	is(lklfuse_mknod("/c/g/p", S_IFIFO | 0644, 0), 0, "owner=caller: mknod in it");
+	owned("/c/g/p", 501, 78, "the fifo's group is the directory's (78)");
+	/* a by-name chown takes only the node just made: one LKL made (its uid 0) and, unless a directory, the only link */
+	lkl_sys_mknod("/c/h1", S_IFREG | 0644, 0);
+	lkl_sys_link("/c/h1", "/c/h2");
+	is(lklfuse_chown_new("/c/h2", 501, 20), 0, "a name with a second hard link is not chowned");
+	owned("/c/h1", 0, 0, "and the file it names keeps its owner");
+	lkl_sys_mknod("/c/o", S_IFREG | 0644, 0);
+	lkl_sys_chown("/c/o", 42, 43);
+	is(lklfuse_chown_new("/c/o", 501, 20), 0, "a name someone already owns is not chowned");
+	owned("/c/o", 42, 43, "and keeps its owner");
+	lkl_sys_mknod("/c/n", S_IFREG | 0644, 0);
+	is(lklfuse_chown_new("/c/n", 501, 20), 1, "a new name LKL made, with one link, is chowned");
+	owned("/c/n", 501, 20, "to the ids given");
+	{	/* a parent that cannot be stat'ed (gone): still the caller's, in the caller's own group, never LKL's 0:0 */
+		unsigned int u = 0, g = 0;
+
+		test_ctx.uid = 501;
+		test_ctx.gid = 20;
+		is(lklfuse_owner_ids("/c/gone/x", &u, &g), 1, "owner=caller, the parent's stat failing: still chowned");
+		is((int)u, 501, "to the caller's uid");
+		is((int)g, 20, "and, with no directory to take it from, the caller's gid");
+	}
+	test_ctx_set = 0;
+	is(lklfuse_mkdir("/c/none", 0755), 0, "owner=caller with no FUSE caller: mkdir");
+	owned("/c/none", 0, 0, "keeps LKL's own ids");
+	lklfuse.owner = NULL;
+	lklfuse_set_owner();
+}
+
 static void unicode_tests(void)
 {
 	unicode_conv_tests();
@@ -884,7 +996,25 @@ int main(int argc, char **argv)
 		lklfuse.file = file;
 		close(n);
 	}
+	{
+		/* spec: item 6 (capacity) -- statfs as Linux has it: macFUSE takes frsize for the block size, and Finder and df
+		 * read the same counts (an ext4 image keeps 5% for root, so bfree and bavail differ) */
+		struct lkl_statfs l;
+		struct statvfs v;
+
+		memset(&v, 0, sizeof(v));
+		is(lkl_sys_statfs("/", &l) == 0 && lklfuse_statfs("/", &v) == 0, 1, "statfs: LKL's and lklfuse's");
+		is((unsigned long long)v.f_frsize == (unsigned long long)l.f_frsize && v.f_frsize > 0, 1, "statfs: f_frsize is LKL's");
+		is((unsigned long long)v.f_blocks * v.f_frsize == (unsigned long long)l.f_blocks * l.f_frsize, 1,
+		   "statfs: f_blocks*f_frsize is LKL's size");
+		is((unsigned long long)v.f_bavail * v.f_frsize == (unsigned long long)l.f_bavail * l.f_frsize, 1,
+		   "statfs: f_bavail*f_frsize is LKL's available");
+		is((unsigned long long)v.f_bfree * v.f_frsize == (unsigned long long)l.f_bfree * l.f_frsize, 1,
+		   "statfs: f_bfree*f_frsize is LKL's free");
+		is(v.f_bavail < v.f_bfree, 1, "statfs: available is below free (root's reserve), not swapped with it");
+	}
 #ifdef __APPLE__
+	caller_owner_tests();
 	unicode_tests();
 	destroy_tests(argv[1]);
 #endif

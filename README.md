@@ -52,6 +52,33 @@ A volume you mount (a disk after login, or `linuxfs mount IMAGE`) is open to roo
 macFUSE lets you share it: you are an admin (in macFUSE's `admin_group`, 80 by default), or its `allow_other` tunable is
 1. Then linuxfs passes macFUSE's `allow_root` option (and only that), so root's processes can reach the volume and Spotlight and fsevents work, as on an HFS+ disk. Non-admin users mount with no Spotlight or fsevents unless the `allow_other` tunable is 1, which lets them use `allow_root` too. That tunable also lets any user mount with `allow_other`, which opens a volume to every local user, as an HFS+ disk with "Ignore ownership" does; linuxfs does that only for a disk mounted for all users (`LINUXFS_ALL_USERS`).
 
+### Ownership
+
+A disk's files appear to be yours, as on an external HFS+ disk with "Ignore ownership on this volume" checked, which is
+how the Mac mounts every external disk until told otherwise. To see Linux's own owners instead, with the Mac checking
+permissions against them, give the volume an `/etc/fstab` line with `owners` (edit it with `sudo vifs`; the type is the
+volume's bundle, and the volume is named by `diskutil info`'s Volume UUID, or by `LABEL=` and its name when it has no
+UUID, as an NTFS volume has none):
+
+```
+UUID=6A698689-F3F0-4B3A-92EF-0C25FD2D3496 none macfuse_ext4 rw,owners
+```
+
+It takes effect at the next mount. What you then create on the volume is yours: your Mac user id, and the group of the
+folder it is in, as on HFS+ (which also keeps a Linux setgid folder's group). Ids are matched by number only: a Mac user
+or group whose id is a Linux user's or group's (the Mac's group 20, `staff`, is `dialout` on many Linux systems) gets
+that user's or group's access.
+
+The Mac uses only the first `/etc/fstab` line that names the volume. If the volume is also ignored (`linuxfs ignore`),
+add `owners` to linuxfs's line instead of writing a second one, so it reads `rw,noauto,owners # linuxfs`; keep the
+`# linuxfs` at its end, by which linuxfs knows the volume is ignored. `linuxfs ignore` and `linuxfs unignore` rewrite
+or remove that line, and `owners` with it.
+
+Get Info's "Ignore ownership on this volume" checkbox and `diskutil enableOwnership` do not work on a linuxfs volume,
+and Finder reports ownership as not ignored even when it is. These are limits of Mac OS X 10.9 and macFUSE, not
+choices: the Mac keeps that setting by a volume ID that only HFS+ stores, it changes a mounted volume in place
+(`mount -u`), which macFUSE refuses, and macFUSE has no mount option for the flag Finder reads.
+
 ### Preferences
 
 `linuxfs prefs` shows them; `linuxfs prefs KEY on|off` sets one for you. Keys: `ReadOnly`, `NTFSTakeover` and
