@@ -292,7 +292,8 @@ cmd_mount() {
     [ "$type" = apfs ] || die "--password-stdin is for encrypted APFS volumes, and $target is $type"
     IFS= read -r password || [ -n "${password:-}" ] || die "no password on stdin"
   fi
-  case $extra in *type=*) type=$(printf '%s\n' "$extra" | tr ',' '\n' | sed -n 's/^type=//p' | tail -n 1) ;; esac
+  # (only an option named exactly type=, not fstype...=)
+  case $extra in *type=*) t=$(printf '%s\n' "$extra" | tr ',' '\n' | sed -n 's/^type=//p' | tail -n 1); [ -z "$t" ] || type=$t ;; esac
   # read-only or not by the root mount program's own rule (tools/fsrules.h fsrules_access, through linuxfs-probe --access):
   # asked, an encrypted volume, an APFS Fusion container, APFS unless the user opted in (APFSWrite: linux-apfs-rw's write
   # support is experimental, so read-write through its readwrite option, with a warning), a dirty NTFS volume
@@ -337,13 +338,20 @@ cmd_mount() {
   lockopt=$lockfile; [ -z "$fusechan" ] || lockopt=/dev/fd/7
   opts="type=$type,lock=$lockopt"
   # the mount's own options (the kernel's): root gave them to mount_macfuse when it made the mount lklfuse serves
-  [ -n "$fusefd" ] || opts="$opts,local,volname=$name,fsname=linuxfs@$(safe_name "$(basename "$src")"),noappledouble"
+  if [ -z "$fusefd" ]; then
+    opts="$opts,local,volname=$name,fsname=linuxfs@$(safe_name "$(basename "$src")"),noappledouble"
+    ft=$(fstype_opts "$type"); [ -z "$ft" ] || opts="$opts,$ft"
+  fi
   if [ -n "$ids" ]; then :
   elif [ "${LINUXFS_ALL_USERS:-}" = 1 ]; then [ -n "$fusefd" ] || opts="$opts,allow_other"; opts="$opts,uid=99,gid=99"
   else opts="$opts,uid=$(id -u),gid=$(id -g),owner=root"; fi
   [ -z "$ro" ] || opts="$opts,ro"
   [ -z "$apfs_rw" ] || opts="$opts,opts=readwrite"
   [ -z "$tier2opt" ] || opts="$opts,$tier2opt"
+  # our fstypename/fssubtype (or root's, with its channel) win: a user's -o of either would only repeat them
+  if [ -n "$fusefd" ] || [ -n "$ft" ]; then
+    extra=$(printf '%s\n' "$extra" | tr ',' '\n' | grep -v '^fs\(typename\|subtype\)=' | paste -sd, -)
+  fi
   [ -z "$extra" ] || opts="$opts,$extra"
   [ -z "$fusechan" ] || [ -n "$open_dev" ] || die "LINUXFS_FUSE_CHAN needs the opener (the device inherited): root's device cannot reach lklfuse otherwise"
   mkdir -p "$STATE" "$LOGS" "$LOCKS" && chmod 700 "$LOCKS"
@@ -537,7 +545,12 @@ uuid_dev() {
   else "$OPENER" --uuid "$1" 2>/dev/null < /dev/null; fi | tr a-f A-F
 }
 # The bundle that mounts what the probe calls TYPE; fails for what the Mac mounts itself (FAT, exFAT).
-bundle_of() { case $1 in ext4|btrfs|xfs|f2fs|apfs) echo "linuxfs_$1" ;; ntfs3) echo linuxfs_ntfs ;; *) return 1 ;; esac; }
+# macfuse_<fs>, as tools/fsrules.c's table (tests/cli-test.sh checks them against fsrules-test --names).
+bundle_of() { case $1 in ext4|btrfs|xfs|f2fs|apfs) echo "macfuse_$1" ;; ntfs3) echo macfuse_ntfs ;; *) return 1 ;; esac; }
+# The kernel options that name the volume's type to macFUSE (Get Info's Format, mount's "(macfuse_ext4, ...)"): the table's
+# fstypename and fssubtype for what the probe calls TYPE; nothing for the filesystems the Mac mounts itself.
+fstype_opts() { case $1 in ext4) echo fstypename=ext4,fssubtype=7 ;; ntfs3) echo fstypename=ntfs,fssubtype=8 ;; btrfs) echo fstypename=btrfs,fssubtype=9 ;;
+  xfs) echo fstypename=xfs,fssubtype=10 ;; f2fs) echo fstypename=f2fs,fssubtype=11 ;; apfs) echo fstypename=apfs,fssubtype=12 ;; esac; }
 # A device's type, UUID and name (the volume name DiskArbitration sees: the bundle's util prints the label's safe name,
 # so a LABEL= entry must spell that, not the raw label). A label that leaves no safe name (empty, not UTF-8) gives no name:
 # DiskArbitration would call it Linux, as it calls every such volume. Sets type, uuid and name.
