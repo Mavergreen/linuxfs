@@ -43,6 +43,7 @@
 #                                         and fseventsd, Finder's refresh (read-write only), mdutil -i off kept across
 #                                         a remount
 #   census_finder FS                      item 6: screenshots (sidebar, getinfo, desktop-on, desktop-off, icon),
+#                                         and item 2's FS-only getinfo-format (Finder restarted just before),
 #                                         Finder's disk properties against df -k, diskutil info's fields (by mount
 #                                         point and by device), a custom .VolumeIcon.icns
 #   census_trash_tags_case FS             item 7: Finder's delete, .Trashes/<uid> and empty trash; a tag and a label
@@ -808,14 +809,16 @@ PARITY_SYSLOG=${PARITY_SYSLOG:-/var/log/system.log}
 PARITY_SPOT_SECS=${PARITY_SPOT_SECS:-120}   # census_mdfind: once a second; the tests wait less
 PARITY_ICNS=${PARITY_ICNS:-/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/AlertStopIcon.icns}
 # The guest job has 180 min. Before the smoke: the VM's boot and the installs, about 5. The census begins nothing after
-#   PARITY_CENSUS_MIN = 135 min from the smoke's start (PARITY_T0, which the smoke sets first): then at most the census
-#   step already begun (about 11: spotlight's 120 s mdfind waits, remounts, Finder's refresh and the Privacy shots; a
-#   busy census with Finder's eject, about 5, or about 9 with a stuck disk at each of its six re-attaches: two ejects,
-#   two census_holders, a copy of up to 320 MiB, an attach, about 30 s each; one trash/tags/case census, about 3, the
-#   xattr probe bounded at 2 of it; one stall iteration, under 1), before login (about 5) and the copyback and
-#   uploads (about 5) remain: 5 + 135 + 11 + 5 + 5 = 161, leaving 19 to spare. Push A's census, its Finder steps not
+#   PARITY_CENSUS_MIN = 135 min from the smoke's start (PARITY_T0, which the smoke sets first), and begins a step only if
+#   at its worst (census_worst_min: the console hung, spotlight and census_finder 24 min) it ends by 135 + 11 = 146:
+#   census_finder and spotlight begin by 122, busy by 129, unicode and trash/tags/case by 133. Then before login
+#   (about 5) and the copyback and uploads (about 5) remain: 5 + 146 + 5 + 5 = 161, leaving 19 to spare. Typical
+#   steps are shorter: spotlight about 11 (its 120 s mdfind waits, remounts, Finder's refresh, the Privacy shots); a
+#   busy census about 5, or about 9 with a stuck disk at each of its six re-attaches; one trash/tags/case census about
+#   3; one stall iteration under 1. Push A's census, its Finder steps not
 #   run, took 50 min (the stall 30 of them); with them, and stuck disks in both busy censuses, about 90 are expected,
-#   well inside 135.
+#   well inside 135. Push B's smoke sets PARITY_STALL_N=0 (item 3's loop waits for push C): about 60, plus item 2's
+#   Finder restart and getinfo-format shot in each census_finder (about 15 s typical, 2.5 of census_finder's 24 at worst).
 PARITY_CENSUS_MIN=${PARITY_CENSUS_MIN:-135}
 
 # census_pair_up CTL-IMAGE FS-IMAGE FS [readonly]: attaches both (the control -readonly when readonly) and makes them
@@ -1032,7 +1035,8 @@ census_desktop() {
   census_shot "$2" hfs; census_shot "$2" fs
 }
 
-# census_finder FS: item 6 on the HFS+ control against FS: the sidebar and Get Info, photographed for each; Finder's
+# census_finder FS: item 6 on the HFS+ control against FS: the sidebar and Get Info, photographed for each (and item 2's
+#   Get Info of FS alone, getinfo-format, after a Finder restart); Finder's
 #   properties against df -k (raw values in finder.FS.raw.txt); diskutil info's fields by mount point and by device (the
 #   whole of it in finder.FS.diskutil-info-raw.txt); a custom .VolumeIcon.icns
 #   (Get Info photographed as icon); the Desktop with external disks shown and hidden. ShowExternalHardDrivesOnDesktop
@@ -1050,6 +1054,10 @@ census_finder() {
   parity "finder.$cf_fs.diskutil-info" census_du_fields @MP@
   parity "finder.$cf_fs.diskutil-info-dev" census_du_fields_dev @MP@
   census_du_raw "$OUT/parity/finder.$cf_fs.diskutil-info-raw.txt"
+  # spec: docs/superpowers/specs/2026-11-25-hfs-parity-design.md item 2 -- Finder, restarted first (it reads the bundles'
+  #       FSNames when it starts), shows FS's Get Info: its Format line must be the FSName, which proves the fssubtype
+  census_finder_restart
+  census_finder_view fs getinfo-format info
   for cf_s in hfs fs; do census_finder_view "$cf_s" getinfo info; done
   parity "finder.$cf_fs.volumeicon" census_volume_icon @MP@
   census_desktop true desktop-on
@@ -1228,13 +1236,37 @@ census_later() {
 }
 
 # ---- all of it ----
-# census_due WHAT...: true while within PARITY_CENSUS_MIN minutes of CA_T0 (the smoke's start; with no CA_T0, always);
-#   else it says it skips WHAT. A census step is never cut short: the guest job's timeout would lose every record, the
-#   smoke's too.
+# census_worst_min CMD: the minutes census step CMD may take at its worst, with the console hung (every AppleScript, aqua
+#   call and screenshot at its bound; disks attaching and ejecting as usual). Counted from each function's bounds:
+#   census_unicode, ext4's (two Finder steps of 60 s a side on ext4 and on FAT32, the pair window and its shots), 13;
+#   census_busy (a stuck disk at each re-attach, about 9, and TextEdit, Finder's eject and seven quits), 17;
+#   census_spotlight (two passes' mdfind at 160 s a side, the refresh at 150 s a side, two Privacy panes), 24;
+#   census_finder (seven Get Info and window views of about 113 s, two Desktop passes, three restarts), 24;
+#   census_trash_tags_case (Finder's delete and empty trash, two restarts, the label, the xattr climb), 13;
+#   census_later (three dismissals and shots), 5; anything else, the stall's iterations among them, 11
+census_worst_min() {
+  case $1 in
+  census_spotlight | census_finder) echo 24 ;;
+  census_busy) echo 17 ;;
+  census_unicode | census_trash_tags_case) echo 13 ;;
+  census_later) echo 5 ;;
+  *) echo 11 ;;
+  esac
+}
+# census_due WHAT...: true while within PARITY_CENSUS_MIN minutes of CA_T0 (the smoke's start; with no CA_T0, always),
+#   and while WHAT's first word, at its worst (census_worst_min), would end by PARITY_CENSUS_MIN + 11; else it says it
+#   skips WHAT, and why, which it also leaves in CD_WHY. A census step is never cut short: the guest job's timeout would
+#   lose every record, the smoke's too.
 census_due() {
+  CD_WHY=
   test -n "${CA_T0:-}" || return 0
-  test $(($(date +%s) - CA_T0)) -lt $((PARITY_CENSUS_MIN * 60)) && return 0
-  echo "# census: out of time ($PARITY_CENSUS_MIN min), skipped: $*"; return 1
+  _cdu_e=$(($(date +%s) - CA_T0)) _cdu_w=$(census_worst_min "$1") _cdu_end=$((PARITY_CENSUS_MIN + 11))
+  if test "$_cdu_e" -ge $((PARITY_CENSUS_MIN * 60)); then
+    CD_WHY="out of time ($PARITY_CENSUS_MIN min)"
+  elif test $((_cdu_e + _cdu_w * 60)) -gt $((_cdu_end * 60)); then
+    CD_WHY="$1 may take $_cdu_w min, past the census's end ($_cdu_end min)"
+  else return 0; fi
+  echo "# census: $CD_WHY, skipped: $*"; return 1
 }
 # census_on FS CMD...: CMD, when there is time and FS's image ($W/img/FS.img); NTFS with NTFSTakeover on, so linuxfs
 #   mounts it rather than Apple's ntfs, and put back as it was after
@@ -1247,7 +1279,7 @@ census_step_room() {
   echo "# census: $CR_SAID, skipped: $*" | tee -a "$OUT/parity/census-room.txt"; return 1
 }
 census_on() {
-  census_due "$2" "$1" || { census_not_run "$2" "$1" "out of time ($PARITY_CENSUS_MIN min)"; return 1; }
+  census_due "$2" "$1" || { census_not_run "$2" "$1" "$CD_WHY"; return 1; }
   test -f "$W/img/$1.img" || { echo "# census: no $W/img/$1.img, so no $2 $1"; census_not_run "$2" "$1" "no $1.img"; return 1; }
   census_step_room "$W/img/$1.img" "$2" "$1" || { census_not_run "$2" "$1" "no room on $W"; return 1; }
   _con_fs=$1; shift
