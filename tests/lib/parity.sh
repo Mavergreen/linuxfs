@@ -1354,6 +1354,13 @@ census_busy() {
     eject) census_busy_parity "$cb_m" "busy.$cb_fs.$cb_how-eject" diskutil eject @DISK@ ;;
     finder-eject)
       census_bound 1800 census_busy_parity "$cb_m" "busy.$cb_fs.finder-eject" census_finder_eject @MP@ @VOL@   # census_finder_ask's eject worst, 173 s (see it)
+      # Task 19b: Finder's refused eject leaves UnmountAssistantAgent (the console user's, not Finder's) trying the
+      #   unmount and eject again every ~3 s for about 30 s, Finder restarted or not (push F2: the control's from 00:35:47
+      #   to 00:36:16, ten tries, then it gave up). ext4's, begun 23 s later, was still trying when census_busy_release
+      #   let the holder go, and took ext4's disk away a second later, after census_busy_up had found it mounted, so
+      #   force-unmount's hold found no volume. The same agent on both sides; only its start differs. It is stopped
+      #   before the holder is let go, however long the step took.
+      bounded 100 "$AQUA" killall UnmountAssistantAgent >/dev/null 2>&1 </dev/null
       bounded 300 "$AQUA" killall Finder >/dev/null 2>&1 </dev/null; census_pause 6 ;;
     esac
     census_busy_release
@@ -1482,7 +1489,8 @@ syslog_since() {  # LINES FIRST [LOG]
 }
 census_log_lines() { wc -l <"$PARITY_SYSLOG" 2>/dev/null | tr -d ' '; }
 # census_log_pos: system.log's position now, "LINES|FIRST" (its length and its first line), for census_log_since
-census_log_pos() { echo "$(census_log_lines)|$(head -n 1 "$PARITY_SYSLOG" 2>/dev/null)"; }
+#   (Task 19b: printf, never echo, whose xpg_echo on 10.9's /bin/sh rewrites a backslash in that first line)
+census_log_pos() { printf '%s|%s\n' "$(census_log_lines)" "$(head -n 1 "$PARITY_SYSLOG" 2>/dev/null)"; }
 # census_log_since POS: system.log after POS (census_log_pos's), read through any turnover since by syslog_since; a bare
 #   line count (no |) is read in the current file alone
 census_log_since() {
@@ -2234,6 +2242,8 @@ census_later() {
 #   under its census_bound, and the copy's reads), 2 x 160; and (fix round 1) a Finder restart after them, 38: 418, 20.8 + 418
 #   / 60 = 27.8, 28. trash/tags/case now begins by 115; census_finder's GPT image (census_unpack) at its 60 s bound: 29.9 + 1
 #   = 30.9, still 31;
+#   Task 19b adds to census_busy the killall of UnmountAssistantAgent after Finder's eject step, bounded at 10 s: 31.5 + 10 /
+#   60 = 31.7, still 32, so 164 of 180 stays;
 #   census_later 5 + 205 / 60 = 8.4, 9;
 #   a stall iteration 60 + 137 / 60 = 62.3, 63 (counted on each, though only the last is followed by the sweep);
 #   anything else 11

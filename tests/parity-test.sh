@@ -896,6 +896,12 @@ expect census_busy_finder grep -q 'eject disk' "$S/calls"
 expect census_busy_shot test "$(grep -c 'screencapture -x .*-busy-eject.png' "$S/calls")" -eq 2
 expect census_busy_force_hfs grep -q '^diskutil unmount force .*/vols/busy-hfs-ext4$' "$S/calls"
 expect census_busy_force_unmount_fs grep -q '^diskutil unmount force .*/vols/busy-ext4$' "$S/calls"
+# (Task 19b) Finder's refused eject leaves UnmountAssistantAgent retrying it every ~3 s for about 30 s: it is stopped
+#   after finder-eject's step (after each side's eject), before census_busy_release lets the holder go (its TextEdit quit
+#   is the first thing release asks), and so before force-unmount (push F2: it ejected ext4's disk first)
+uaa_stopped() { awk '/osascript .*eject disk/ { e = 1; k = 0 } /^guest-macosx-aqua killall UnmountAssistantAgent$/ { if (e) k = 1 }
+  e && /TextEdit.*quit saving no/ { f = 1; ok = k; exit } END { exit !(f && ok) }' "$S/calls"; }
+expect census_busy_unmount_assistant_stopped uaa_stopped
 expect census_busy_eject_retried grep -q '^# census: retrying diskutil eject /dev/disk' "$P/busy.ext4.cycles.txt"
 expect census_busy_eject_lsof grep -q '^#   COMMAND PID USER (stub lsof lsof .*/vols/busy-ext4)' "$P/busy.ext4.cycles.txt"
 # (a)'s bar: ext4 busy once (the stub's busy-ext4), HFS+ never: not ok, and why; the only not ok
@@ -1679,6 +1685,14 @@ r=$(rb '2|head line')
 expect census_refusals_bar_rotated has "$r" "^not ok - spotlight: no refusals for linuxfs volumes (2 lines, 1 linuxfs mount points searched"
 r=$( (PARITY_SYSLOG=$T/rb.log; census_log_pos) )
 expect census_log_pos test "$r" = "5|new head"
+# (Task 19b) a first line with a backslash (sudo's COMMAND= lines carry printf "%s\n") is kept as it is: 10.9's /bin/sh is
+#   bash 3.2 in POSIX mode with xpg_echo, whose echo turns \n into a newline, so a position echo made never matched again
+printf '%s\n' 'Nov 26 sudo[1]: COMMAND=/bin/sh -c printf "%s\n" "$2" >> "$1"' 'one' > "$T/bs.log"
+r=$( (PARITY_SYSLOG=$T/bs.log; census_log_pos) )
+expect census_log_pos_backslash test "$r" = "2|$(head -n 1 "$T/bs.log")"
+r=$( (PARITY_SYSLOG=$T/bs.log; p=$(census_log_pos); echo two >> "$T/bs.log"; census_log_since "$p") )
+expect census_log_since_backslash test "$r" = two
+rm -f "$T/bs.log"
 rm -f "$T/rb.log.0.gz"
 # (fix round 1, m3) only fseventsd's, mds's and mdworker's access refusals count; mds_stores's, mdflagwriter's and any
 #   tagging one (item 7's) are recorded in refusals-linuxfs-other.txt, not counted
@@ -2031,6 +2045,35 @@ rm -f "$T/sl" "$T/sl.0.bz2"
 expect smoke_syslog_not_tail test -z "$(grep -n 'tail -n 3000' "$sm")"
 expect smoke_syslog_mark ascending "$(first_line '^PARITY_T0=')" "$(first_line '^LOG0=')" "$(first_line '^installed=')"
 expect smoke_syslog_in_finish test -n "$(smoke_fn finish | grep 'syslog_since "$LOG0" "$LOGHEAD"')"
+# (Task 19b) the smoke's log_pos keeps a first line's backslashes, as census_log_pos does: read back through log_since,
+#   only what came after
+lp_l=$T/lp.log
+printf '%s\n' 'Nov 26 sudo[1]: COMMAND=/bin/sh -c printf "%s\n" "$2" >> "$1"' 'one' > "$lp_l"
+lpfn() { (eval "$(smoke_fn log_pos | sed "s|/var/log/system.log|$lp_l|g")"; eval "$(smoke_fn log_since)"; "$@"); }
+expect smoke_log_pos_backslash test "$(lpfn log_pos)" = "2|$(head -n 1 "$lp_l")"
+r=$( (PARITY_SYSLOG=$lp_l; lpfn eval 'p=$(log_pos); echo two >> "$PARITY_SYSLOG"; log_since "$p"') )
+expect smoke_log_since_backslash test "$r" = two
+rm -f "$lp_l"
+# (Task 19b) the before-login held-lock case holds the lock the CLI takes for $dev (cli/linuxfs image_lock: a disk hdiutil
+#   attached from an image takes the image file's lock, -sN for a partition), never the first file in _linuxfs's lock
+#   directory, which every root mount since login now fills
+ll_d=/private/var/db/linuxfs/Library/Caches/dev.mavergreen.linuxfs/locks
+if test "$(uname -s)" = Darwin; then   # platform: stat -f %d is BSD stat's device number
+  : > "$T/ll.img"
+  # (fix round 1) the CLI's own lines name the expected lock: image_lock, and cmd_mount's whole-disk and -sN derivation
+  #   (cli/linuxfs: whole=${blk%s[0-9]*}, then lockname=...-s${blk##*s} for a partition), image_of standing in for hdiutil
+  cli_lock() { (blk=$1; eval "$(grep '^image_lock()' "$here/../cli/linuxfs")"; image_of() { echo "$T/ll.img"; }
+    eval "$(grep -E '^ *whole=\$\{blk%s\[0-9\]\*\}; img=\$\(image_of "\$whole"\)$' "$here/../cli/linuxfs")"
+    eval "$(grep -E '^ *lockname=\$\(image_lock "\$img"\); \[ "\$whole" = "\$blk" \] \|\| lockname=' "$here/../cli/linuxfs")"
+    echo "$lockname"); }
+  ll() { (eval "$(smoke_fn login_lock)"; login_lock "$@"); }
+  expect smoke_login_lock_cli_lines test "$(cli_lock /dev/disk2s1)" != "$(cli_lock /dev/disk2)" -a -n "$(cli_lock /dev/disk2)"
+  expect smoke_login_lock_whole test "$(ll "$T/ll.img" /dev/disk2)" = "$ll_d/linuxfs-$(cli_lock /dev/disk2).lock"
+  expect smoke_login_lock_partition test "$(ll "$T/ll.img" /dev/disk2s1)" = "$ll_d/linuxfs-$(cli_lock /dev/disk2s1).lock"
+  rm -f "$T/ll.img"
+else for t in smoke_login_lock_cli_lines smoke_login_lock_whole smoke_login_lock_partition; do echo "ok - $t # SKIP not a Mac"; done; fi
+expect smoke_login_lock_used test -n "$(grep 'lk=$(login_lock "$W/img/login-ext4.img" "$dev")' "$sm")"
+expect smoke_login_lock_not_first test -z "$(grep -e '/\*\.lock' "$sm")"
 
 # da_unmount and da_eject (item 4, Step 2): who holds the volume is sudo -n lsof on its mount point (every user's files,
 #   root's too), never lsof +D as the user; an eject's failure also says DiskArbitration's view, mount's line and who has
