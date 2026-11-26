@@ -6,6 +6,7 @@
  *        XATTR-IMAGE-DIR (Darwin): tests/lib/xattr-images.sh's four images, for the Mac xattr schemes (patch 0013)
  */
 #define main lklfuse_main
+#define LKLFUSE_OPS_TEST	/* lklfuse.c's test hooks: the image lock's flock, which a test stubs (patch 0019) */
 #define fuse_get_context test_fuse_get_context	/* the FUSE caller, which a test sets (owner=caller) */
 #ifdef __APPLE__	/* libfuse's own, which this test does not link: what lklfuse_init asks of macFUSE (nocase) */
 #define fuse_darwin_set_feature_flag test_fuse_darwin_set_feature_flag
@@ -859,6 +860,19 @@ static int lists(const char *path, const char *name)
 	return 0;
 }
 
+#ifdef __APPLE__
+/* final review r1 N1: flock as a file system that cannot lock answers (stub_flock_err) */
+static int stub_flock_err;
+
+static int stub_flock(int fd, int op)
+{
+	(void)fd;
+	(void)op;
+	errno = stub_flock_err;
+	return -1;
+}
+#endif
+
 /* how many times listxattr of PATH has NAME; or, with PREFIX set, names starting with NAME */
 static int listed(const char *path, const char *name, int prefix)
 {
@@ -1290,6 +1304,11 @@ static void xa_ours_tests(void)
 	is(fi_is("/f", fi_planted), 1, "ours: getxattr FinderInfo reads user.com.apple.FinderInfo");
 	is(listed("/f", XFI, 0) + listed("/f", XTAGS, 0), 2, "ours: listxattr shows FinderInfo and the tag");
 	is(listed("/f", "user.", 1), 0, "ours: and no user. name");
+	/* final review r1 N2: a resource fork rsync -X brought from a Mac (user.com.apple.ResourceFork) is not listed either */
+	lkl_sys_setxattr("/f", "user.com.apple.ResourceFork", "rsrc", 4, 0);
+	is(listed("/f", "com.apple.ResourceFork", 0), 0, "ours: user.com.apple.ResourceFork lists no com.apple.ResourceFork");
+	is(listed("/f", XFI, 0) + listed("/f", XTAGS, 0), 2, "ours: beside it, the rest are still listed");
+	lkl_sys_removexattr("/f", "user.com.apple.ResourceFork");
 	is(lklfuse_setxattr("/f", XFI, fi_new, 32, 0), 0, "ours round trip: set FinderInfo");
 	is(fi_is("/f", fi_new), 1, "ours round trip: get it back");
 	is(raw_is("/f", "user.com.apple.FinderInfo", fi_new, 32), 1, "ours round trip: stored as user.com.apple.FinderInfo");
@@ -1328,6 +1347,11 @@ static void xa_netatalk_tests(void)
 	is(listed("/f", XFI, 0), 1, "listxattr_hides: the netatalk file shows com.apple.FinderInfo");
 	is(listed("/f", "org.netatalk.Metadata", 0) + listed("/f", XMETA, 0), 0, "listxattr_hides: never org.netatalk.Metadata");
 	is(listed("/f", XTAGS, 0), 1, "netatalk: and its tag (user.N, as netatalk stores other xattrs)");
+	/* final review r1 N2: netatalk's resource fork is never listed: libfuse refuses every get of com.apple.ResourceFork */
+	lkl_sys_setxattr("/f", "user.org.netatalk.ResourceFork", "rsrc", 4, 0);
+	is(listed("/f", "com.apple.ResourceFork", 0), 0, "netatalk: user.org.netatalk.ResourceFork lists no com.apple.ResourceFork");
+	is(listed("/f", XFI, 0) + listed("/f", XTAGS, 0), 2, "netatalk: beside it, the rest are still listed");
+	lkl_sys_removexattr("/f", "user.org.netatalk.ResourceFork");
 	is(fi_is("/f", fi_planted), 1, "netatalk: getxattr FinderInfo reads the blob's (offset 122)");
 	n = lkl_sys_getxattr("/f", XMETA, before, sizeof(before));
 	is((int)n, 402, "netatalk: the blob is 402 bytes");
@@ -1442,8 +1466,9 @@ static void carrier_tests(void)
 	lkl_sys_setxattr("/g", "user.DosStream.com.apple.FinderInfo:$DATA", afp, 61, 0);
 	is(listed("/g", XFI, 0), 0, "carriers: a stream named com.apple.FinderInfo, AfpInfo-shaped, is not listed");
 	is(lklfuse_getxattr("/g", XFI, b, sizeof(b)), -HOST_ENOATTR, "carriers: (getxattr does not read it)");
-	is(listed("/f", "com.apple.ResourceFork", 0) + listed("/f", "k", 0) + listed("/f", "a:b", 0), 3,
-	   "carriers: and lists the rest by their Mac names");
+	is(listed("/f", "k", 0) + listed("/f", "a:b", 0), 2, "carriers: and lists the rest by their Mac names");
+	/* final review r1 N2: but not com.apple.ResourceFork, which macFUSE's libfuse never gets for lklfuse (ENOTSUP) */
+	is(listed("/f", "com.apple.ResourceFork", 0), 0, "carriers: the AFP_Resource stream is not listed (libfuse cannot serve it)");
 	lkl_sys_removexattr("/f", "user.DosStream.DosStream.x:$DATA");
 	lkl_sys_removexattr("/f", "user.DosStream.org.netatalk.Metadata:$DATA");
 	lkl_sys_removexattr("/f", "user.DosStream.y:$DATA:$DATA");
@@ -1824,6 +1849,104 @@ int main(int argc, char **argv)
 		return 1;
 
 	is(!!(fcntl(lklfuse.disk.fd, F_GETFD) & FD_CLOEXEC), 1, "the image is opened close-on-exec, so mount helpers do not inherit it");
+#ifdef __APPLE__
+	/* final review r0 I1 (patch 0019): an image file is locked exclusive, so one image is never served twice: not beside another
+	 * lklfuse, nor beside hdiutil's attach of it (whose disk root mounts), whoever runs either */
+	{
+		char path[PATH_MAX];
+		const char *tmp = getenv("TMPDIR"), *att = getenv("LKLFUSE_OPS_ATTACHED");
+		int a, b, c, d, n1, n2, e;
+
+		snprintf(path, sizeof(path), "%s/lklfuse-ops-lock.XXXXXX", tmp && *tmp ? tmp : "/tmp");
+		a = mkstemp(path);
+		b = open(path, O_RDWR);
+		is(lklfuse_lock_image(a), 0, "image lock: a regular file is locked");
+		errno = 0;
+		e = lklfuse_lock_image(b);
+		is(e == -1 && errno == EWOULDBLOCK, 1, "image lock: a second lklfuse of the same image is refused (EWOULDBLOCK)");
+		lklfuse_let_go(&a);
+		is(lklfuse_lock_image(b), 0, "image lock: let go of at unmount (lklfuse_let_go), the image is free for the next");
+		close(b);
+		c = open(path, O_RDONLY);
+		d = open(path, O_RDWR);
+		flock(c, LOCK_SH);	/* what hdiutil's read-only attach holds */
+		is(lklfuse_lock_image(d), -1, "image lock: refused while another holds a shared lock (an image hdiutil attached read-only)");
+		close(c);
+		close(d);
+		if (a >= 0)
+			close(a);
+		unlink(path);
+		n1 = open("/dev/null", O_RDWR);
+		n2 = open("/dev/null", O_RDWR);
+		is(lklfuse_lock_image(n1) == 0 && lklfuse_lock_image(n2) == 0, 1, "image lock: a device is not locked (two opens of /dev/null)");
+		close(n1);
+		close(n2);
+		/* final review r1 N1: only another holder (EWOULDBLOCK) refuses; a file system that cannot flock (an NFS share with
+		 * no lockd: ENOLCK; a FUSE volume: ENOTSUP) serves the image unlocked, with a note that is not the CLI's
+		 * "already mounted" ("unable to exclusively lock") */
+		{
+			static const int errs[] = { ENOTSUP, ENOLCK, EOPNOTSUPP, EINVAL };
+			char what[160], note[512];
+			size_t k;
+			int saved = dup(2), lf;
+			FILE *nf;
+
+			snprintf(path, sizeof(path), "%s/lklfuse-ops-lock.XXXXXX", tmp && *tmp ? tmp : "/tmp");
+			a = mkstemp(path);
+			for (k = 0; k < sizeof(errs) / sizeof(errs[0]); k++) {
+				stub_flock_err = errs[k], lklfuse_image_flock = stub_flock;
+				snprintf(what, sizeof(what), "image lock: flock failing with %s is not a refusal", strerror(errs[k]));
+				is(lklfuse_lock_image(a), 1, what);
+			}
+			stub_flock_err = EWOULDBLOCK, lklfuse_image_flock = stub_flock;
+			errno = 0;
+			e = lklfuse_lock_image(a);
+			is(e == -1 && errno == EWOULDBLOCK, 1, "image lock: a stubbed EWOULDBLOCK still refuses");
+			stub_flock_err = ENOTSUP, lklfuse_image_flock = stub_flock;
+			lf = open(path, O_RDWR | O_TRUNC);
+			fflush(stderr);
+			dup2(lf, 2);
+			e = lklfuse_lock_image_said(a, "/nfs/data.img");
+			fflush(stderr);
+			dup2(saved, 2);
+			close(saved);
+			close(lf);
+			is(e, 0, "image lock: so lklfuse goes on (lklfuse_lock_image_said 0)");
+			note[0] = 0;
+			if ((nf = fopen(path, "r"))) {
+				size_t got = fread(note, 1, sizeof(note) - 1, nf);
+
+				note[got] = 0;
+				fclose(nf);
+			}
+			is(strstr(note, "/nfs/data.img") != NULL && strstr(note, "unable to exclusively lock") == NULL, 1,
+			   "image lock: and says so, in words the CLI does not read as already mounted");
+			stub_flock_err = EWOULDBLOCK, lklfuse_image_flock = stub_flock;
+			fflush(stderr);
+			lf = open("/dev/null", O_WRONLY);
+			saved = dup(2);
+			dup2(lf, 2);
+			e = lklfuse_lock_image_said(a, "/x.img");
+			dup2(saved, 2);
+			close(saved);
+			close(lf);
+			is(e, -1, "image lock: lklfuse_lock_image_said refuses another holder");
+			lklfuse_image_flock = flock;
+			close(a);
+			unlink(path);
+		}
+		if (att && *att) {
+			a = open(att, O_RDWR);
+			errno = 0;
+			e = lklfuse_lock_image(a);
+			is(a >= 0 && e == -1 && errno == EWOULDBLOCK, 1, "image lock: an image hdiutil attached (read-write, -nomount) is refused");
+			if (a >= 0)
+				close(a);
+		} else {
+			is(0, 1, "image lock: LKLFUSE_OPS_ATTACHED names an image hdiutil attached (lklfuse-ops-darwin.sh sets it)");
+		}
+	}
+#endif
 	is(lklfuse_getattr("/missing", &(struct stat){ 0 }, NULL), -ENOENT, "getattr on a missing file: ENOENT");
 	is(lklfuse_getxattr("/", "user.none", NULL, 0), -HOST_ENOATTR, "getxattr of a missing xattr: ENOATTR");
 #ifdef __APPLE__
