@@ -56,7 +56,8 @@ check() {
   if "$@" > "$W/step-$((n + 1)).log" 2>&1; then ok "$what"; return 0; fi
   notok "$what (log follows)"; sed 's/^/# /' "$W/step-$n.log"; return 1
 }
-die() { notok "$1"; finish; }
+# a die before finish can run (finish_ready: W made afresh and CRASH0 taken) only says why and exits
+die() { notok "$1"; test -n "${finish_ready:-}" || exit 1; finish; }
 # spec: tests/smoke-mavericks.sh header -- a hang fails: every wait is bounded, in tenths of a second
 bounded() {
   t=$1; shift
@@ -77,6 +78,11 @@ crashes() { ls "$HOME"/Library/Logs/DiagnosticReports/lklfuse_* /Library/Logs/Di
 mountpoint_of() { "$L" status | awk -F"$tab" -v s="$1" '$2 == s { print $3; exit }'; }
 pid_of() { "$L" status | awk -F"$tab" -v s="$1" '$2 == s { print $1; exit }'; }
 finish() {
+  # a signal during finish does not start it again
+  trap - INT TERM HUP
+  # spec: tests/lib/parity.sh census_fsu_abort -- Task 16e-fix round 1: a census_busy_cycles fs_usage (root's) left by a signal
+  #       or a die is stopped first
+  test -z "${parity_lib:-}" || census_fsu_abort
   test -z "${na_made:-}" || nonadmin_remove > /dev/null 2>&1
   test -z "${OWNERS_TAG:-}" || owners_line_gone > /dev/null 2>&1
   for m in "$W"/mnt/*; do mount | grep -qF " on $m (" && { umount -f "$m" || diskutil unmount force "$m"; } > /dev/null 2>&1; done
@@ -96,6 +102,10 @@ finish() {
 [ "$(id -u)" != 0 ] || { echo "run this as the guest's user, not root: volumes are mounted by users" >&2; exit 1; }
 rm -rf "$W"; mkdir -p "$W/img" "$W/mnt" || exit 1
 CRASH0=$(crashes)
+# a signalled smoke (the job cancelled or timed out, ssh dropped) still runs finish: its cleanup, fs_usage's stop, the
+#   copyback; set only now, with what finish reads in place (finish takes it away first)
+finish_ready=1
+trap 'notok "the smoke was signalled"; finish' INT TERM HUP
 
 installed=$(awk '/<key>version<\/key>/ { getline; gsub(/.*<string>|<\/string>.*/, ""); print; exit }' "$P/mavergreen.plist")
 [ "$installed" = "$VERSION" ] && ok "the installed manifest is $VERSION" || die "the installed manifest is '$installed', not $VERSION"
@@ -693,6 +703,9 @@ if test -n "$parity_lib"; then
   PARITY_STALL_N=50
   # spec: tests/lib/parity.sh census_names_bar -- item 1: every linuxfs census mount runs the names mode this macFUSE means
   if macfuse_at_least 5 5 0 5; then PARITY_NAMES_WANT=exact; else PARITY_NAMES_WANT=scanning; fi
+  # spec: tests/lib/parity.sh census_busy -- Task 16e-fix: the HFS+ control carries the custom volume icon linuxfs serves,
+  #       each bundle's linuxfs.icns (%s standing for the fs)
+  PARITY_VOLICON_OF=$(volicon_of %s)
   parity_census_all
   check "no lklfuse runs as root, after the census" no_root_lklfuse
 else notok "no $tests_dir/lib/parity.sh: the census cannot run"; fi
