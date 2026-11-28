@@ -43,7 +43,7 @@ want exfat.img "exfat${T}CARD" 0
 want vfat.img "vfat${T}STICK" 0
 want fat32.img "vfat${T}BIG32" 0
 want f2fs.img "f2fs${T}flash" 0
-# spec: item 7, case-sensitivity -- the fourth field says nocase for an APFS volume case-insensitive as a whole (its superblock's
+# spec: tools/probe.c apfs_label -- the fourth field says nocase for an APFS volume case-insensitive as a whole (its superblock's
 #       APFS_INCOMPAT_CASE_INSENSITIVE), mkapfs's default; never for a case-sensitive one (mkapfs -s), nor for any other filesystem
 want apfs.img "apfs${T}Time Machine${T}${T}nocase" 0
 want apfs-cs.img "apfs${T}Sensitive" 0
@@ -57,7 +57,7 @@ gunzip -c "$ROOT/tests/fixtures/apfs/enc.img.gz" > "$D/enc.img"
 n=$((n + 1)); got=$("$D/probe" "$D/enc.img"); rc=$?
 case $got in "apfs${T}"*"${T}${T}encrypted nocase") test $rc -eq 0 ;; *) false ;; esac
 if test $? -eq 0; then echo "ok $n - enc.img: an encrypted APFS volume says so, and that macOS made it case-insensitive ($got)"; else echo "not ok $n - enc.img: got '$got' ($rc)"; bad=1; fi
-# spec: item 7, case-sensitivity -- no other filesystem's probe says nocase (their case-folding, where there is any, is per directory)
+# spec: tools/probe.c apfs_label -- no other filesystem's probe says nocase (their case-folding, where there is any, is per directory)
 n=$((n + 1)); cs=
 for i in ext4 btrfs xfs ntfs ntfs-dirty f2fs exfat vfat fat32 apfs-cs fusion-hdd apfs-magic; do
   case $("$D/probe" "$D/$i.img") in *nocase*) cs="$cs $i" ;; esac
@@ -72,7 +72,7 @@ want ext-bogus.img unknown 1
 n=$((n + 1)); "$D/probe" "$D/missing" > /dev/null 2>&1; rc=$?
 if [ $rc -eq 2 ]; then echo "ok $n - an unreadable path exits 2"; else echo "not ok $n - missing file exit $rc, want 2"; bad=1; fi
 # spec: tools/probe.c linuxfs_probe_uuid -- filesystem UUIDs (-k): equal to blkid's, case-insensitively; none for ntfs, vfat, exfat
-#       (item 6: f2fs reports its own, as every other filesystem a bundle claims does, so DiskArbitration knows it by one)
+#       (f2fs reports its own, as every other filesystem a bundle claims does, so DiskArbitration knows it by one)
 uuid() { # IMAGE: the expected UUID, from blkid on Linux
   if [ "$(uname -s)" = Linux ]; then blkid -s UUID -o value "$D/$1"; else sh "$ROOT/build/linux-host.sh" blkid -s UUID -o value "$D/$1"; fi
 }
@@ -133,7 +133,7 @@ if [ $rc -eq 2 ]; then echo "ok $n - --access with an unknown word is misuse (2)
 n=$((n + 1)); "$D/probe" --access ext4 "" > /dev/null 2>&1; rc=$?
 if [ $rc -eq 2 ]; then echo "ok $n - --access without FLAGS is misuse (2)"; else echo "not ok $n - --access short: exit $rc, want 2"; bad=1; fi
 # spec: tools/probe.c main -- linuxfs-probe --groups: the process's own groups (the kernel's getgroups), decimal, on one line; the CLI's
-#       share_opt reads them, never id -G, which asks the directory (push-d-debug.md)
+#       share_opt reads them, never id -G, which asks the directory
 n=$((n + 1)); got=$("$D/probe" --groups 2>&1); rc=$?
 if [ $rc -eq 0 ] && [ "$(printf '%s\n' "$got" | wc -l | tr -d ' ')" = 1 ] && printf '%s\n' "$got" | grep -qE '^[0-9]+( [0-9]+)*$' &&
    case " $got " in *" $(id -g) "*) true ;; *) false ;; esac; then echo "ok $n - groups_format: --groups prints one line of decimal ids, with $(id -g) ($got)"
@@ -144,7 +144,7 @@ if [ "$(uname -s)" = Darwin ]; then
   if printf '%s\n' "$u" | grep -qx '_getgroups' && ! printf '%s\n' "$u" | grep -qF 'getgroups$DARWIN_EXTSN'; then echo "ok $n - groups_kernel: linuxfs-probe imports _getgroups, not _getgroups\$DARWIN_EXTSN"
   else echo "not ok $n - groups_kernel: nm -u: $(printf '%s\n' "$u" | grep getgroups | tr '\n' ' ')"; bad=1; fi
 fi
-# spec: tools/probe.h linuxfs_probe_stop (task-16j-findings-r0.md m5) -- a read the probe's caller's SIGTERM interrupts (EINTR) gives up only
+# spec: tools/probe.h linuxfs_probe_stop -- a read the probe's caller's SIGTERM interrupts (EINTR) gives up only
 #       once the flag it points at is set; unset, or a flag of 0, and the probe reads on (tests/lib/probe-eintr.c injects one EINTR)
 eintr() { # MODE WANT WHAT
   n=$((n + 1)); got=$("$D/probe-eintr" "$D/ext4.img" "$1" 2>&1 | tr '\n' ' ')

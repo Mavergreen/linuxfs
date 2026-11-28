@@ -78,7 +78,7 @@ if [ "${3:-/}" = / ]; then
     launchctl bsexec "$lw" sudo -u "$user" launchctl load -S Aqua /Library/LaunchAgents/dev.mavergreen.linuxfs.agent.plist || :
   fi
 fi
-# linuxfs: each bundle's volume icon (spec: item 6's amendment): this Mac's own external-disk icon with Tux in its corner, made here
+# linuxfs: each bundle's volume icon (README.md, Volume icon): this Mac's own external-disk icon with Tux in its corner, made here
 # so no Apple artwork is shipped; linuxfs hands it to lklfuse as volicon=. One that cannot be made is said (install.log) and skipped:
 # its volumes show macFUSE's icon, as before. Only on the running system.
 if [ "${3:-/}" = / ]; then

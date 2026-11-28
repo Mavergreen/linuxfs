@@ -206,7 +206,7 @@ static void unicode_conv_tests(void)
 	is(lklfuse_nfmode_for("ntfs3"), NF_STORE_NFC, "ntfs3 stores NFC");
 	is(lklfuse_nfmode_for("apfs"), NF_AS_GIVEN, "apfs stores names as given");
 	/* vfat_mode_nfc: `linuxfs mount` mounts FAT and exFAT images, which take the form Apple's msdosfs writes (NFC;
-	 * the census's FAT32 control checks it, item-1-findings.md) */
+	 * the census's FAT32 control checks it) */
 	is(lklfuse_nfmode_for("vfat"), NF_STORE_NFC, "vfat_mode_nfc: vfat stores NFC, as Apple's msdosfs does");
 	is(lklfuse_nfmode_for("exfat"), NF_STORE_NFC, "vfat_mode_nfc: exfat stores NFC, as Apple's msdosfs does");
 	is(lklfuse_nfmode_for("msdos"), NF_OFF, "a type with no mode: off");
@@ -226,7 +226,7 @@ static void unicode_conv_tests(void)
 	conv(lklfuse_nfd_hfs, "\xf0\xaf\xa0\x80", NULL, PATH_MAX, "HFS+ NFD leaves U+2F800 (U+2F800-U+2FAFF)");
 	conv(lklfuse_nfd_hfs, NFC_CAFE "\xf0\xaf\xa0\x80\xc3\xa9", NFD_CAFE "\xf0\xaf\xa0\x80" "e\xcc\x81", PATH_MAX,
 	     "HFS+ NFD decomposes around a kept U+2F800");
-	/* controller ruling (fix round 1): NFC keeps HFS+'s excluded ranges too, so singletons are stored as given */
+	/* NFC keeps HFS+'s excluded ranges too, so singletons are stored as given */
 	conv(lklfuse_nfc, "\xe2\x84\xa6", NULL, PATH_MAX, "NFC leaves U+2126 (OHM SIGN) as given");
 	conv(lklfuse_nfc, "\xe2\x84\xab", NULL, PATH_MAX, "NFC leaves U+212B (ANGSTROM SIGN) as given");
 	conv(lklfuse_nfc, "\xef\xa4\x80", NULL, PATH_MAX, "NFC leaves U+F900 as given");
@@ -234,9 +234,9 @@ static void unicode_conv_tests(void)
 	conv(lklfuse_nfc, NFD_CAFE "\xe2\x84\xab" "e\xcc\x81", NFC_CAFE "\xe2\x84\xab\xc3\xa9", PATH_MAX,
 	     "NFC composes around a kept U+212B");
 	conv(lklfuse_nfd_hfs, "\xe2\x84\xab", NULL, PATH_MAX, "HFS+ NFD leaves U+212B");
-	/* review N1: a kept character is not composed with the mark after it (full NFC would give U+219A) */
+	/* a kept character is not composed with the mark after it (full NFC would give U+219A) */
 	conv(lklfuse_nfc, "\xe2\x86\x90\xcc\xb8", NULL, PATH_MAX, "NFC leaves U+2190 U+0338 as given");
-	/* review I1: CoreFoundation drops a leading U+FEFF; the conversions keep it */
+	/* CoreFoundation drops a leading U+FEFF; the conversions keep it */
 	conv(lklfuse_nfc, "\xef\xbb\xbf" NFD_CAFE, "\xef\xbb\xbf" NFC_CAFE, PATH_MAX, "NFC keeps a leading U+FEFF");
 	conv(lklfuse_nfd_hfs, "\xef\xbb\xbf" NFC_CAFE, "\xef\xbb\xbf" NFD_CAFE, PATH_MAX, "NFD keeps a leading U+FEFF");
 	conv(lklfuse_nfc, "\xef\xbb\xbf" "abc", NULL, PATH_MAX, "NFC of U+FEFF abc is the input itself");
@@ -283,7 +283,7 @@ static void resolver_tests(int exact)
 	is(opens("/u1/" NFD_CAFE), 0, "open_both_forms: open by NFD");
 
 	/*
-	 * enxio_sequence (census, push A): macFUSE's libfuse creates with the name as the kernel gave it (NFC), then
+	 * enxio_sequence (the census on CI): macFUSE's libfuse creates with the name as the kernel gave it (NFC), then
 	 * names the node NFD in its table, so every later call on it (getattr, open) comes with an NFD path. Without the
 	 * resolver that getattr was ENOENT on the NFC file just created, and the create failed with ENXIO.
 	 */
@@ -428,7 +428,7 @@ static void resolver_tests(int exact)
 	is(names_in("/u1", "r" NFC_CAFE), 1, "rename: the new name lands NFC");
 	is(names_in("/u1", NULL), 2, "rename: the old name is gone");
 
-	/* review M2: opendir, readlink and symlink's link path by non-ASCII paths */
+	/* opendir, readlink and symlink's link path by non-ASCII paths */
 	is(readdir_of("/e\xcc\x81", &s), 0, "opendir by an NFD path");
 	is(s.n == 1 && strcmp(s.names[0], "f") == 0, 1, "and readdir lists the NFC directory");
 	is(lkl_sys_mkdir("/u8", 0755), 0, "mkdir /u8");
@@ -437,7 +437,7 @@ static void resolver_tests(int exact)
 	is(lklfuse_readlink("/u8/l" NFD_CAFE, buf, sizeof(buf)), 0, "readlink by an NFD path");
 	is_str(buf, "x", "readlink by an NFD path: the target");
 
-	/* review I1: a U+FEFF-led name is its own name, never its sibling without the U+FEFF */
+	/* a U+FEFF-led name is its own name, never its sibling without the U+FEFF */
 	is(lkl_sys_mkdir("/b", 0755), 0, "mkdir /b");
 	plant("/b/\xef\xbb\xbf\xc3\xa9", "bom");
 	plant("/b/\xc3\xa9", "plain");
@@ -455,7 +455,7 @@ static void resolver_tests(int exact)
 	is(names_in("/b", "\xef\xbb\xbf\xc3\xa9"), 1, "bom: create keeps the U+FEFF (and stores NFC)");
 	is(names_in("/b", NULL), 2, "bom: two entries");
 
-	/* controller ruling: singletons are stored as given, and still found by libfuse's ICU NFD spelling */
+	/* singletons are stored as given, and still found by libfuse's ICU NFD spelling */
 	is(lkl_sys_mkdir("/u9", 0755), 0, "mkdir /u9");
 	f = (struct fuse_file_info){ .flags = O_WRONLY };
 	is(lklfuse_create("/u9/\xe2\x84\xa6", 0644, &f), 0, "create U+2126");
@@ -481,7 +481,7 @@ static void resolver_tests(int exact)
 		is(opens("/u9/\xc3\x85"), 0, "and by U+00C5");
 		scans = lklfuse_nf_scans;
 		is_str(content_of("/u9/\xe2\x86\x90\xcc\xb8", buf, sizeof(buf)), "arrow",
-		       "a Linux-made U+219A opens by U+2190 U+0338 (review N1)");
+		       "a Linux-made U+219A opens by U+2190 U+0338");
 		is((int)(lklfuse_nf_scans - scans), 1, "through the scan");
 	}
 	is(readdir_of("/u9", &s), 0, "singletons: readdir");
@@ -490,7 +490,7 @@ static void resolver_tests(int exact)
 			break;
 	is(s.n == 3 && i == 3, 1, "singletons: listed as stored");
 
-	/* review M1: a non-ASCII path over Darwin's PATH_MAX (1024), within LKL's (4096) */
+	/* a non-ASCII path over Darwin's PATH_MAX (1024), within LKL's (4096) */
 	{
 		char nfcp[4096] = "", nfdp[4096] = "", comp[256];
 		int d;
@@ -625,7 +625,7 @@ static void names_mode_tests(void)
 	is(lklfuse_macfuse_exact(path, getuid(), ver, sizeof(ver)), 0, "names_mode: no manifest: scanning");
 	is(ver[0], 0, "names_mode: and no version");
 
-	/* what lklfuse hands libfuse, the mode that runs, and what it says (review M1: only once fuse_new took it) */
+	/* what lklfuse hands libfuse, the mode that runs, and what it says (only once fuse_new took it) */
 	{
 		static const struct {
 			const char *version;
@@ -720,7 +720,7 @@ static mode_t mode_of(const char *path)
 }
 
 /*
- * owner=caller (spec: item 6, "Ignore ownership" off, the CLI's --owners): what a Mac user creates is that user's, by the
+ * owner=caller (README.md, Ownership: "Ignore ownership" off, the CLI's --owners): what a Mac user creates is that user's, by the
  * FUSE request's uid, and its group is the directory's it is made in, as on HFS+ (BSD's rule, which also keeps a Linux
  * setgid directory's group); never LKL's root. Linux's chown drops a setuid or setgid bit a create asked for
  * (ATTR_KILL_SUID); one the owner sets afterwards stays, the owner's own.
@@ -823,7 +823,7 @@ static void unicode_tests(void)
 }
 
 /*
- * The volume icon (patch 0017, spec: item 6 amendment, -o volicon=PATH): with no /.VolumeIcon.icns of the volume's own,
+ * The volume icon (patch 0017, README.md Volume icon, -o volicon=PATH): with no /.VolumeIcon.icns of the volume's own,
  * lookup and getattr answer a read-only file whose bytes are PATH's, the root's com.apple.FinderInfo says it has a custom
  * icon, readdir does not list it, nothing can change it, and nothing reaches the disk. A real one wins, at once.
  */
@@ -861,7 +861,7 @@ static int lists(const char *path, const char *name)
 }
 
 #ifdef __APPLE__
-/* final review r1 N1: flock as a file system that cannot lock answers (stub_flock_err) */
+/* flock as a file system that cannot lock answers (stub_flock_err) */
 static int stub_flock_err;
 
 static int stub_flock(int fd, int op)
@@ -936,7 +936,7 @@ static void volicon_tests(void)
 	is(lklfuse_release(NULL, &fi), 0, "volicon: release");
 	is_str(content_of(V, b, 8), "\x03\x0a\x11\x18\x1f\x26\x2d", "volicon: content_of reads it too");
 	/* the icon's own bytes and attributes cannot be changed, nor the icon moved, linked or removed */
-	/* (fix round 2) unlink of the icon alone: ENOENT, the name is free on the disk, so unlink-then-create replacers
+	/* unlink of the icon alone: ENOENT, the name is free on the disk, so unlink-then-create replacers
 	 * (install, ln -sf, cp -f, rsync) go on */
 	is(lklfuse_unlink(V), -ENOENT, "volicon: unlink of the icon alone: ENOENT, nothing of that name on the disk");
 	is(lklfuse_getattr(V, &st, NULL) == 0 && st.st_ino == LKLFUSE_VOLICON_INO, 1, "volicon: and the icon is still shown");
@@ -957,7 +957,7 @@ static void volicon_tests(void)
 	is(lklfuse_statfs(V, &vfs), 0, "volicon: statfs through it is the volume's");
 	is(names_in("/", ".VolumeIcon.icns"), 0, "volicon: after all that, nothing of that name is on the disk");
 	is(names_in("/", "vi-moved") + names_in("/", "vi-link"), 0, "volicon: and nothing was moved or linked");
-	/* the user's own icon (controller ruling, fix round 1): making a file under the name acts on the disk as if the name
+	/* the user's own icon: making a file under the name acts on the disk as if the name
 	 * were free, so a real /.VolumeIcon.icns is made, and it wins at once */
 	fi.flags = O_WRONLY | O_TRUNC;
 	is(lklfuse_open(V, &fi), 0, "volicon: cp's open (O_WRONLY|O_TRUNC) over the icon makes a real file");
@@ -968,7 +968,7 @@ static void volicon_tests(void)
 	is(lklfuse_getattr(V, &st, NULL) == 0 && st.st_size == 4 && st.st_ino != LKLFUSE_VOLICON_INO, 1, "volicon: its attributes too");
 	is(lklfuse_unlink(V), 0, "volicon: the real one can be removed");
 	is(lklfuse_getattr(V, &st, NULL) == 0 && (int)st.st_size == (int)sizeof(icon), 1, "volicon: and the icon is back");
-	/* (fix round 2) a write-open without O_TRUNC edits the icon in place: the real file made starts as the icon's bytes */
+	/* a write-open without O_TRUNC edits the icon in place: the real file made starts as the icon's bytes */
 	fi.flags = O_RDWR;
 	is(lklfuse_open(V, &fi), 0, "volicon: a read-write open (no O_TRUNC) makes a real file");
 	is(lklfuse_write(NULL, "\xff", 1, 5, &fi), 1, "volicon: a 1-byte patch at offset 5");
@@ -1052,7 +1052,7 @@ static void volicon_tests(void)
 	n = lklfuse_listxattr("/", NULL, 0);
 	is(n, lklfuse_listxattr("/", b, sizeof(b)), "volicon: listxattr's size query is its length");
 	is(lklfuse_listxattr("/", b, (size_t)n - 1), -ERANGE, "volicon: and one byte short: ERANGE");
-	/* item 7 (patch 0013): the root's own FinderInfo is stored, and the flag is merged into it while the icon is shown */
+	/* patch 0013: the root's own FinderInfo is stored, and the flag is merged into it while the icon is shown */
 	memset(b, 0, 32);
 	b[9] = 0x0c;
 	is(lklfuse_setxattr("/", FI, b, 32, 0), 0, "volicon: setting the root's FinderInfo stores the volume's own (item 7)");
@@ -1122,7 +1122,7 @@ static void volicon_tests(void)
 }
 
 /*
- * Mac xattrs (patch 0013, spec: item 7). A Mac name N is the Linux name user.N, always; Linux's other namespaces and
+ * Mac xattrs (patch 0013). A Mac name N is the Linux name user.N, always; Linux's other namespaces and
  * the carriers of netatalk's and Samba's schemes are never shown under their own names. A file's attribute is read
  * where it already is, changed there, and a new one goes in the volume's scheme. The four images
  * are tests/lib/xattr-images.sh's (one per scheme, and one that mixes them), each mounted in turn beside the test
@@ -1205,7 +1205,7 @@ static int fi_is(const char *path, const char *fi)
 	return lklfuse_getxattr(path, XFI, b, sizeof(b)) == 32 && memcmp(b, fi, 32) == 0;
 }
 
-/* what the smoke does (Task 19), left on the image for tests/lib/check-xattrs.sh to read back on Linux: a label, a tag */
+/* what the smoke does, left on the image for tests/lib/check-xattrs.sh to read back on Linux: a label, a tag */
 static void xa_tag(const char *path)
 {
 	char what[96];
@@ -1304,7 +1304,7 @@ static void xa_ours_tests(void)
 	is(fi_is("/f", fi_planted), 1, "ours: getxattr FinderInfo reads user.com.apple.FinderInfo");
 	is(listed("/f", XFI, 0) + listed("/f", XTAGS, 0), 2, "ours: listxattr shows FinderInfo and the tag");
 	is(listed("/f", "user.", 1), 0, "ours: and no user. name");
-	/* final review r1 N2: a resource fork rsync -X brought from a Mac (user.com.apple.ResourceFork) is not listed either */
+	/* a resource fork rsync -X brought from a Mac (user.com.apple.ResourceFork) is not listed either */
 	lkl_sys_setxattr("/f", "user.com.apple.ResourceFork", "rsrc", 4, 0);
 	is(listed("/f", "com.apple.ResourceFork", 0), 0, "ours: user.com.apple.ResourceFork lists no com.apple.ResourceFork");
 	is(listed("/f", XFI, 0) + listed("/f", XTAGS, 0), 2, "ours: beside it, the rest are still listed");
@@ -1347,7 +1347,7 @@ static void xa_netatalk_tests(void)
 	is(listed("/f", XFI, 0), 1, "listxattr_hides: the netatalk file shows com.apple.FinderInfo");
 	is(listed("/f", "org.netatalk.Metadata", 0) + listed("/f", XMETA, 0), 0, "listxattr_hides: never org.netatalk.Metadata");
 	is(listed("/f", XTAGS, 0), 1, "netatalk: and its tag (user.N, as netatalk stores other xattrs)");
-	/* final review r1 N2: netatalk's resource fork is never listed: libfuse refuses every get of com.apple.ResourceFork */
+	/* netatalk's resource fork is never listed: libfuse refuses every get of com.apple.ResourceFork */
 	lkl_sys_setxattr("/f", "user.org.netatalk.ResourceFork", "rsrc", 4, 0);
 	is(listed("/f", "com.apple.ResourceFork", 0), 0, "netatalk: user.org.netatalk.ResourceFork lists no com.apple.ResourceFork");
 	is(listed("/f", XFI, 0) + listed("/f", XTAGS, 0), 2, "netatalk: beside it, the rest are still listed");
@@ -1467,7 +1467,7 @@ static void carrier_tests(void)
 	is(listed("/g", XFI, 0), 0, "carriers: a stream named com.apple.FinderInfo, AfpInfo-shaped, is not listed");
 	is(lklfuse_getxattr("/g", XFI, b, sizeof(b)), -HOST_ENOATTR, "carriers: (getxattr does not read it)");
 	is(listed("/f", "k", 0) + listed("/f", "a:b", 0), 2, "carriers: and lists the rest by their Mac names");
-	/* final review r1 N2: but not com.apple.ResourceFork, which macFUSE's libfuse never gets for lklfuse (ENOTSUP) */
+	/* but not com.apple.ResourceFork, which macFUSE's libfuse never gets for lklfuse (ENOTSUP) */
 	is(listed("/f", "com.apple.ResourceFork", 0), 0, "carriers: the AFP_Resource stream is not listed (libfuse cannot serve it)");
 	lkl_sys_removexattr("/f", "user.DosStream.DosStream.x:$DATA");
 	lkl_sys_removexattr("/f", "user.DosStream.org.netatalk.Metadata:$DATA");
@@ -1638,7 +1638,7 @@ static void xattr_tests(const char *dir)
 
 	xname_tests();
 	volume_scheme_tests();
-	/* the oversized write: HFS+ refused only with ENOSPC (item-7-findings.md, push C), so lklfuse says that too */
+	/* the oversized write: HFS+ refused only with ENOSPC, so lklfuse says that too */
 	big = calloc(1, 131072);
 	is(big && lklfuse_setxattr("/", "big", big, 131072, 0) == -ENOSPC, 1, "oversized: a 128 KiB setxattr: ENOSPC, HFS+'s refusal");
 	free(big);
@@ -1655,7 +1655,7 @@ static void xattr_tests(const char *dir)
 /*
  * FUSE_DESTROY (patch 0015). macFUSE's unmount sends it after vflush and waits for the answer, and libfuse answers only
  * once lklfuse's destroy returns: so the disk and the lock let go of there are free before unmount(2) returns and
- * DiskArbitration ejects (the hfs-fsname kit's residual 0x10).
+ * DiskArbitration ejects.
  */
 static int same_file(int fd, const struct stat *st)
 {
@@ -1720,7 +1720,7 @@ void test_fuse_darwin_unset_feature_flag(struct fuse_conn_info *conn, uint64_t f
 }
 
 /*
- * spec: item 7, case-sensitivity (patch 0014) -- macFUSE's libfuse, with the Darwin extensions off (lklfuse's portable
+ * case-sensitivity (patch 0014): macFUSE's libfuse, with the Darwin extensions off (lklfuse's portable
  * signatures), asks for FUSE_DARWIN_CAP_CASE_INSENSITIVE by default before init (do_init), so every volume read
  * case-insensitive (census: pathconf 0 on all six). lklfuse_init keeps it only with nocase, the CLI's for an APFS volume
  * case-insensitive as a whole. conn starts as do_init leaves it: the kernel's flags offered, libfuse's defaults wanted.
@@ -1850,7 +1850,7 @@ int main(int argc, char **argv)
 
 	is(!!(fcntl(lklfuse.disk.fd, F_GETFD) & FD_CLOEXEC), 1, "the image is opened close-on-exec, so mount helpers do not inherit it");
 #ifdef __APPLE__
-	/* final review r0 I1 (patch 0019): an image file is locked exclusive, so one image is never served twice: not beside another
+	/* an image file is locked exclusive, so one image is never served twice: not beside another
 	 * lklfuse, nor beside hdiutil's attach of it (whose disk root mounts), whoever runs either */
 	{
 		char path[PATH_MAX];
@@ -1881,7 +1881,7 @@ int main(int argc, char **argv)
 		is(lklfuse_lock_image(n1) == 0 && lklfuse_lock_image(n2) == 0, 1, "image lock: a device is not locked (two opens of /dev/null)");
 		close(n1);
 		close(n2);
-		/* final review r1 N1: only another holder (EWOULDBLOCK) refuses; a file system that cannot flock (an NFS share with
+		/* only another holder (EWOULDBLOCK) refuses; a file system that cannot flock (an NFS share with
 		 * no lockd: ENOLCK; a FUSE volume: ENOTSUP) serves the image unlocked, with a note that is not the CLI's
 		 * "already mounted" ("unable to exclusively lock") */
 		{
@@ -2000,13 +2000,13 @@ int main(int argc, char **argv)
 	is(lklfuse_create("/d/f", 0644, &fi), 0, "create of an existing file");
 	lklfuse_release("/d/f", &fi);
 	owned("/d/f", 0, 0, "create of an existing file does not change its owner");
-	/* review M4: when O_EXCL finds a name but a plain open does not (unlinked meanwhile; here, a dangling
+	/* when O_EXCL finds a name but a plain open does not (unlinked meanwhile; here, a dangling
 	 * symlink, which shows it every time), the file create then makes must still take owner= */
 	is(lklfuse_symlink("made", "/o1/dangle"), 0, "a dangling symlink");
 	fi.flags = O_WRONLY;
 	is(lklfuse_create("/o1/dangle", 0644, &fi), 0, "create through a dangling symlink");
 	lklfuse_release("/o1/dangle", &fi);
-	owned("/o1/made", 1234, 5678, "the file it made takes owner= (M4)");
+	owned("/o1/made", 1234, 5678, "the file it made takes owner=");
 	lklfuse.owner = "42:43";
 	is(lklfuse_set_owner(), 0, "owner=42:43");
 	is(lklfuse_mkdir("/o2", 0755), 0, "mkdir with owner=42:43");
@@ -2027,7 +2027,7 @@ int main(int argc, char **argv)
 		close(n);
 	}
 	{
-		/* spec: item 6 (capacity) -- statfs as Linux has it: macFUSE takes frsize for the block size, and Finder and df
+		/* capacity: statfs as Linux has it: macFUSE takes frsize for the block size, and Finder and df
 		 * read the same counts (an ext4 image keeps 5% for root, so bfree and bavail differ) */
 		struct lkl_statfs l;
 		struct statvfs v;
@@ -2044,13 +2044,13 @@ int main(int argc, char **argv)
 		is(v.f_bavail < v.f_bfree, 1, "statfs: available is below free (root's reserve), not swapped with it");
 	}
 	{
-		/* Task 19b: a readdir lists the whole directory each time it is called, on a handle already read to its end:
+		/* a readdir lists the whole directory each time it is called, on a handle already read to its end:
 		 * libfuse calls again for every read at offset 0 (SUS's rewinddir), and macFUSE hands every opener of a directory
-		 * the one FUSE handle it has open, so ls beside mds (push F2) read from offset 0 on a spent handle and saw nothing */
+		 * the one FUSE handle it has open, so ls beside mds read from offset 0 on a spent handle and saw nothing */
 		struct fuse_file_info f = { 0 };
 		int first, again, third;
 
-		/* (fix round 1) with no handle, the reads would crash the run (lkl_rewinddir of NULL): each is said not ok instead */
+		/* with no handle, the reads would crash the run (lkl_rewinddir of NULL): each is said not ok instead */
 		int opened = lklfuse_opendir("/", &f) == 0;
 
 		is(opened, 1, "readdir again: opendir /");

@@ -3,7 +3,7 @@
 #   usage: fisher.py A B C D
 #          Prints the two-sided Fisher's exact p for the 2x2 table [[A, B], [C, D]] to 4 places: the sum of the
 #          probabilities of every table with the same margins that is no likelier than this one. census_stall's
-#          decision rule (spec item 3): the stall counts differ when p < 0.05.
+#          decision rule (tests/lib/parity.sh census_stall): the stall counts differ when p < 0.05.
 import sys
 
 

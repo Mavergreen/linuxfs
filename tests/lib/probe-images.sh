@@ -15,10 +15,10 @@ truncate -s 64M vfat.img; mkfs.vfat -n STICK vfat.img >/dev/null
 truncate -s 64M fat32.img; mkfs.vfat -F 32 -n BIG32 fat32.img >/dev/null
 truncate -s 128M f2fs.img; mkfs.f2fs -q -l flash f2fs.img >/dev/null
 truncate -s 64M apfs.img; mkapfs -L "Time Machine" apfs.img >/dev/null
-# spec: item 7, case-sensitivity -- mkapfs makes a case-insensitive volume unless -s asks for a case-sensitive one
+# spec: tools/probe.c apfs_label -- mkapfs makes a case-insensitive volume unless -s asks for a case-sensitive one
 truncate -s 64M apfs-cs.img; mkapfs -s -L Sensitive apfs-cs.img >/dev/null
 # spec: tools/probe.c --
-#       review M5: a label that is not UTF-8, and a non-ASCII NTFS label (UTF-16 on disk)
+#       a label that is not UTF-8, and a non-ASCII NTFS label (UTF-16 on disk)
 truncate -s 128M ext4-badlabel.img; mkfs.ext4 -q -F -L "$(printf 'ok\377x')" ext4-badlabel.img
 truncate -s 64M ntfs-utf.img; mkntfs -q -F -Q -L "Données 😀" ntfs-utf.img >/dev/null
 # spec: tools/probe.c --
@@ -47,7 +47,7 @@ head -c 600 /dev/zero > short.img
 head -c 1100 ext4.img > ext4-cut.img
 head -c 1048576 /dev/zero > zero.img
 # spec: tools/probe.c --
-#       Not ext4, though the ext magic 0xEF53 sits at 1080 with a plausible superblock around it (review I5):
+#       Not ext4, though the ext magic 0xEF53 sits at 1080 with a plausible superblock around it:
 #       an HFS+ header ("H+" at 1024), an APFS container ("NXSB" at 32), and ext fields no filesystem has.
 put() { printf "$2" | dd of="$1" bs=1 seek="$3" conv=notrunc 2>/dev/null; }
 fake_ext() { head -c 1048576 /dev/zero > "$1"; put "$1" '\123\357' 1080; put "$1" '\001' 1064; put "$1" '\002' 1048; }

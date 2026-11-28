@@ -174,7 +174,7 @@ int main(void)
 	take = p;
 	take.ntfs_takeover = 1;
 
-	/* ---- the request (spec: item 5 amendment, §1 "The request") ---- */
+	/* ---- the request (mountd_parse) ---- */
 	is(parse("mount\text4\tdisk3s1\t-\t/Volumes/my data\n"), 0, "parse_ok: a request is accepted");
 	iss(req.fs, "ext4", "parse_ok: FS");
 	iss(req.bsd, "disk3s1", "parse_ok: BSD");
@@ -215,7 +215,7 @@ int main(void)
 	refuses("mount\text4\tdisk3s1\tro,ro\t/Volumes/x\n", "parse_refuses: FLAGS ro,ro");
 	refuses("mount\text4\tdisk3s1\t\t/Volumes/x\n", "parse_refuses: empty FLAGS");
 	/* a mount point not directly under /Volumes is no request root serves, but nothing is wrong with it: the user's own
-	 * mount (16j fix round 1, the controller's ruling on concern 3), 1 */
+	 * mount, 1 */
 	elsewhere("mount\text4\tdisk3s1\t-\t/Volumes\n", "parse_elsewhere: MNT /Volumes is the user's own mount");
 	elsewhere("mount\text4\tdisk3s1\t-\t/Volumes/\n", "parse_elsewhere: MNT /Volumes/");
 	elsewhere("mount\text4\tdisk3s1\t-\t/Volumes/a/b\n", "parse_elsewhere: MNT /Volumes/a/b");
@@ -240,7 +240,7 @@ int main(void)
 		snprintf(line, sizeof(line), "mount\text4\tdisk3s1\t-\t/Volumes/%0255d\n", 0);
 		is(parse(line), 0, "parse: a name of 255 bytes is accepted");
 		snprintf(line, sizeof(line), "mount\text4\tdisk3s1\t-\t/Volumes/%0256d\n", 0);
-		refuses(line, "parse_refuses: a name of 256 bytes (over NAME_MAX, m1)");
+		refuses(line, "parse_refuses: a name of 256 bytes (over NAME_MAX)");
 	}
 
 	/* ---- the peer ---- */
@@ -255,7 +255,7 @@ int main(void)
 	d = disk("ext4");
 	is(judge(&r, &d, 501, "ext4", 0, &p, 0, 0), MD_MOUNT, "judge_mount: a linuxfs ext4 disk of the Mac's is mounted");
 
-	/* I6, revised by N1: whose disk it is */
+	/* whose disk it is */
 	is(judge(&r, &d, 501, "ext4", 0, &p, 0, 0), MD_MOUNT, "judge_owner: a physical disk whose node is root's");
 	d.node_uid = 502;
 	is(judge(&r, &d, 501, "ext4", 0, &p, 0, 0), MD_USER, "judge_owner: node 502 for peer 501 is the user's own mount");
@@ -270,7 +270,7 @@ int main(void)
 	d.node_uid = 502;
 	is(judge(&r, &d, 501, "ext4", 0, &p, 0, 0), MD_USER, "judge_owner: an image another user attached");
 	d.node_uid = 0;
-	is(judge(&r, &d, 0, "ext4", 0, &p, 0, 0) == MD_REFUSE && rc == 1, 1, "judge_owner: peer 0 (root) is refused, even for root's image (m4)");
+	is(judge(&r, &d, 0, "ext4", 0, &p, 0, 0) == MD_REFUSE && rc == 1, 1, "judge_owner: peer 0 (root) is refused, even for root's image");
 	starts(why, "root mounts by itself", "judge_owner: \"root mounts by itself\"");
 	d.image = 0;
 	is(judge(&r, &d, 0, "ext4", 0, &p, 0, 0), MD_REFUSE, "judge_owner: peer 0 is refused for a physical disk too");
@@ -328,7 +328,7 @@ int main(void)
 	is(judge(&r, &d, 501, "ntfs3", 0, &take, 0, 0), MD_MOUNT, "judge_claims: with NTFSTakeover it is mounted");
 	d.removable = 0;
 	is(judge(&r, &d, 501, "ntfs3", 0, &take, 0, 0) == MD_REFUSE && rc == 3, 1,
-	   "judge_claims: ejectable but not removable: the util's answer for fixed, rc 3 (M7)");
+	   "judge_claims: ejectable but not removable: the util's answer for fixed, rc 3");
 
 	r = request("apfs", "-");
 	d = disk("apfs");
@@ -366,7 +366,7 @@ int main(void)
 		opened = entry = dir(7, 100, 501, S_IFDIR | 0755);
 		is(mountd_adopted(&opened, &entry, 1, 501, &why), -1, "adopted: still the peer's");
 		opened = entry = dir(7, 100, 0, S_IFDIR | 0755);
-		is(mountd_adopted(&opened, &entry, 0, 501, &why), -1, "adopted: filled before fchown (m3)");
+		is(mountd_adopted(&opened, &entry, 0, 501, &why), -1, "adopted: filled before fchown");
 		starts(why, "the mount point is not empty", "adopted: and says it is not empty");
 	}
 
@@ -392,7 +392,7 @@ int main(void)
 	n = mountd_reply(buf, 8, MD_USER, 0, "a long reason");
 	is(n < 8 && buf[n - 1] == '\n' && buf[n] == '\0', 1, "reply: cut to fit, still one line");
 
-	/* ---- the bounds (N6, R2): what the daemon may take, against what the mount program waits ---- */
+	/* ---- the bounds: what the daemon may take, against what the mount program waits ---- */
 	is(MOUNTD_REQUEST, 5, "limits: the request is read within 5 s");
 	is(MOUNTD_QUEUE_WAIT, 60, "limits: a queued request waits at most 60 s");
 	is(MOUNTD_PREBEGIN, 30, "limits: 30 s before begin");
@@ -409,7 +409,7 @@ int main(void)
 	is(MOUNTD_QUEUE, 16, "limits: 16 queued per user");
 	is(MOUNTD_IDLE, 60, "limits: the daemon leaves after 60 s idle");
 
-	/* spec: task-16i-findings-r0.md I1, m1 -- the CLI's group kill (R1): who stays ours, and a snapshot a recycled group id can
+	/* the CLI's group kill (mountd_still_ours, mountd_snap_refresh): who stays ours, and a snapshot a recycled group id can
 	 * never enter. The CLI's group is 900, run as 77, its program spawned at 1000.0 */
 	{
 		struct mountd_proc a = pr(900, 50, 900, 77, 1001, 5), now, t[4];
@@ -448,7 +448,7 @@ int main(void)
 		is(holds(&snap, 901), 0, "snapshot: a member's pid reused is dropped");
 		is(snap.frozen, 0, "snapshot: (control) not frozen while the leader is the same");
 
-		/* I1 (a): the group ends; pid 900 then comes back as another mount's CLI, with its own child */
+		/* the group ends; pid 900 then comes back as another mount's CLI, with its own child */
 		mountd_snap_init(&snap, 900, 77, 1000, 0);
 		t[0] = a;
 		t[1] = pr(901, 900, 900, 77, 1001, 9);

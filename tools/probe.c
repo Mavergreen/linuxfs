@@ -80,7 +80,7 @@ static uint32_t le32(size_t off)
 	return (uint32_t)le16(off) | (uint32_t)le16(off + 2) << 16;
 }
 
-/* The length of the UTF-8 sequence at P (at most LEN bytes), or 0 if it is not one (review M5). */
+/* The length of the UTF-8 sequence at P (at most LEN bytes), or 0 if it is not one. */
 static size_t utf8_len(const unsigned char *p, size_t len)
 {
 	size_t n, i;
@@ -309,7 +309,7 @@ static void exfat_label(char *out, size_t outlen)
  * btree_node_phys_t (flags at 32, level at 34, nkeys at 36, table space at 40, entries from 56; a root node keeps a
  * 40-byte btree_info_t at its end), omap keys {oid, xid} and values {flags, size, paddr}, apfs_superblock_t ("APSB"
  * at 32, apfs_incompatible_features at 56, whose APFS_INCOMPAT_CASE_INSENSITIVE (1) set makes the whole volume
- * case-insensitive (spec: item 7, case-sensitivity; the flag "nocase"), apfs_fs_flags at 264, whose APFS_FS_UNENCRYPTED (1)
+ * case-insensitive (the flag "nocase"), apfs_fs_flags at 264, whose APFS_FS_UNENCRYPTED (1)
  * clear is what linux-apfs-rw asks a password for, apfs_volname at 704). Leaves the label empty, and the flags, on anything
  * unexpected.
  */
@@ -395,7 +395,7 @@ static const char *probe(char *lab, size_t lablen)
 		apfs_label(lab, lablen);
 		return "apfs";
 	}
-	/* the Mac's own, whatever else the bytes suggest (review I5): HFS+/HFSX header */
+	/* the Mac's own, whatever else the bytes suggest: HFS+/HFSX header */
 	if (has(1024, 2) && (is(1024, "H+", 2) || is(1024, "HX", 2)))
 		return NULL;
 	/* ext: the magic, and superblock fields every ext2/3/4 has (block size 1-64 KiB, inodes per group,

@@ -1,0 +1,1 @@
+A disk image that is already attached or mounted is now refused by linuxfs mount, so two mounts never write to one image.

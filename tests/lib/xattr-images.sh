@@ -2,7 +2,7 @@
 # platform: host-agnostic -- Linux only (mkfs.ext4 -d, debugfs, python3); exits 77 elsewhere
 #   usage: xattr-images.sh DIR
 #          Makes four ext4 images in DIR, each with a file f whose Finder Info and Finder tag are stored in one Mac-xattr
-#          scheme (spec: item 7; item-7-findings.md "Step 0" has the encodings, from netatalk's and Samba's sources):
+#          scheme (the encodings are from netatalk's and Samba's sources):
 #            ext4-xa-ours.img      linuxfs's own: f has user.com.apple.FinderInfo and user.com.apple.metadata:_kMDItemUserTags
 #            ext4-xa-netatalk.img  netatalk's (and Samba vfs_fruit's fruit:metadata=netatalk): f's Finder Info is in the
 #                                  AppleDouble blob user.org.netatalk.Metadata (402 bytes, Finder Info at 122), its tag in
@@ -21,7 +21,7 @@ test "$#" -eq 1 || { echo "usage: xattr-images.sh DIR" >&2; exit 2; }
 mkdir -p "$1" && cd "$1" || exit 1
 t=$(mktemp -d "${TMPDIR:-/tmp}/xattr-images.XXXXXX") || exit 1
 trap 'rm -rf "$t"' EXIT
-# the values: fi (32 bytes), blob (netatalk's 402), afp (AfpInfo, 60 + 1), tag (bplist), tag0 (bplist + 1)
+# spec: patches/lkl/0013-lklfuse-darwin-macxattrs.patch -- the values: fi (32 bytes), blob (netatalk's 402), afp (AfpInfo, 60 + 1), tag (bplist), tag0 (bplist + 1)
 python3 -I - "$t" <<'EOF' || exit 1
 import plistlib, struct, sys
 d = sys.argv[1]
@@ -60,6 +60,6 @@ for s in ours netatalk fruit mixed; do
   rm -f "$img"
   truncate -s 16M "$img" && mkfs.ext4 -q -F -L "xa-$s" -d "$t/root" "$img" > /dev/null || { rm -f "$img"; exit 1; }
   debugfs -w -f "$t/cmd" "$img" > "$t/out" 2>&1 || { cat "$t/out" >&2; rm -f "$img"; exit 1; }
-  # debugfs says a failed ea_set but still exits 0
+  # platform: debugfs reports a failed ea_set on its output but still exits 0
   if grep -q -i 'error\|invalid\|not found\|usage' "$t/out"; then cat "$t/out" >&2; rm -f "$img"; exit 1; fi
 done

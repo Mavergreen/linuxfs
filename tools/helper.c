@@ -84,8 +84,8 @@ int helper_peer_ok(uid_t peer, uid_t console)
 }
 
 /* Whether a mount-table entry (its f_mntfromname and f_fstypename) is the Mac's mount of block node BLK: from BLK exactly,
- * and not one of linuxfs's six macfuse_<fs> types, whose mounts are named /dev/DISK as the Mac's are (item 6).
- * Accepted risk (the spec's "shared names", item 2): another product's macFUSE mount of BLK typed one of the six (its own
+ * and not one of linuxfs's six macfuse_<fs> types, whose mounts are named /dev/DISK as the Mac's are.
+ * Accepted risk (the six names are shared with any product that uses them): another product's macFUSE mount of BLK typed one of the six (its own
  * fstypename=ext4, say) is taken for linuxfs's and skipped, so the helper opens the raw disk under it, a second writer
  * that does not take linuxfs's lock. A user's forged entry gains nothing: the Mac's real mount of BLK stays in the table
  * and is still found. A real guard would need more proof that the mount is linuxfs's (its device lock held, say). */
@@ -324,7 +324,7 @@ done:
 #endif
 
 /* "another user's disk" when a node owned by UID is not PEER's to have (fsrules_node_owner_ok), else NULL. Root (PEER 0) may have
- * any (final review r0 m1): it could open the node itself, and sudo linuxfs ignore of an image the console user attached must
+ * any: it could open the node itself, and sudo linuxfs ignore of an image the console user attached must
  * find it */
 static const char *owner_refusal(uid_t uid, const char *test, uid_t peer)
 {
@@ -349,7 +349,7 @@ static const char *helper_node_refusal(const char *dev, uid_t peer)
 	return owner_refusal(st.st_uid, TEST_ENV("LINUXFS_HELPER_TEST_NODE_UID"), peer);
 }
 
-/* The same of the descriptor itself once opened (review m2): a node detached and reused by another user between the stat
+/* The same of the descriptor itself once opened: a node detached and reused by another user between the stat
  * and the open is refused, and never handed out. */
 static const char *helper_fd_refusal(int fd, uid_t peer)
 {
@@ -370,7 +370,7 @@ struct seen_disk { const char *type; char vol[256]; char uuid[40]; };
 
 /* PATH's disk, through the same checks as a probe request (whose disk it is for PEER, helper_media_refusal before and after
  * the probe), when one of linuxfs's bundles would mount it; 0, or -1. A path that is not a raw disk node is a test's
- * stand-in (no IOKit facts). Another user's disk is never read (review m5): no oracle for its labels and UUIDs. */
+ * stand-in (no IOKit facts). Another user's disk is never read: no oracle for its labels and UUIDs. */
 static int see_disk(const char *path, struct seen_disk *d, uid_t peer)
 {
 	struct media_facts facts = { "", 1, 1 };
@@ -846,7 +846,7 @@ int main(int argc, char **argv)
 			perror("linuxfs-helper: accept");
 			return 1;
 		}
-		/* review M2: each request in a child, which a disk that never answers cannot keep past TIMEOUT,
+		/* each request in a child, which a disk that never answers cannot keep past TIMEOUT,
 		 * so one bad disk holds up nobody else */
 		switch (fork()) {
 		case 0:

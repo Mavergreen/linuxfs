@@ -121,7 +121,7 @@ file system.
 LKL on 10.9 is at least as fast as the same build in a Linux VM on the same machine. RSS is
 under 41 MiB with `mem=128M`. Speed is nowhere near limiting.
 
-## Read-write on 10.9 (Task 5)
+## Read-write on 10.9
 
 `tests/gate0-darwin.sh round`, three times in a row with fresh images. Each round does this:
 
@@ -145,7 +145,7 @@ writes and reads 1 MiB at device offset 4.5 GiB. Then, with the kernel gone, the
 that its own file holds those bytes at 4.5 GiB, and that 0.5 GiB (where a 32-bit-truncated
 offset would land) is still zero. A mutant that truncates the offset fails all three checks.
 
-**All three rounds passed on all four filesystems.** No patch beyond Task 4's was needed; the
+**All three rounds passed on all four filesystems.** No patch beyond those under "LKL changes" was needed; the
 disk backend's Darwin changes (in `0002`) were enough.
 
 **NTFS `chkdsk`: waived by the maintainer (2026-11-18).** No Windows machine is readily
@@ -165,7 +165,7 @@ after an unclean unmount.
 ## Verdict
 
 **Gate 0a: PASS for ext4, btrfs and xfs. NTFS (ntfs3): PASS by waiver. It passed everything
-run here, and the spec's Windows `chkdsk` was waived by the maintainer (see Task 5).**
+run here, and the planned Windows `chkdsk` was waived by the maintainer (see "Read-write on 10.9").**
 
 - **Rounds:** three consecutive clean rounds on 10.9 with the final code, after ten clean ones
   during development. The Linux baseline (`tests/gate0-linux.sh`) passes 30/30. Each round
@@ -177,7 +177,7 @@ run here, and the spec's Windows `chkdsk` was waived by the maintainer (see Task
 - **Checkers:** Linux's own checkers found every image clean, and 10.9 read the content back: the whole 4 MiB file, the large-offset data, every name,
   link, mode and owner, all 2,000 directory entries, and the content of 5 of the 2,000 small
   files. The kill -9 churn files are not checked; only the earlier content is.
-- **NTFS:** `ntfsfix -n` passed every round. The spec's hand `chkdsk` was waived (Task 5); the
+- **NTFS:** `ntfsfix -n` passed every round. The planned hand `chkdsk` was waived (see "Read-write on 10.9"); the
   product should still get one before release.
 - **Speed and memory:** both are fine (Timings).
 - **Route:** the decisive risk was producing Mach-O, and route 1 settled it with no kernel
@@ -197,9 +197,9 @@ Next is Gate 0b, which waits on `macfuse` shipping libfuse 3.
 | `0003-darwin-block-device-capacity` | With 0002 | nothing more. 4Kn support would mean advertising `VIRTIO_BLK_F_BLK_SIZE` |
 | `build/elf2macho.py` (not a patch) | No, as written | recast as `OUTPUT_FORMAT=macho-x86-64` in `arch/lkl/Makefile` running the conversion after `lkl.o`. Upstream may prefer route 2 (native Mach-O) as the long-term answer |
 
-### Back-fills versus the spec
+### Back-fills versus what was expected
 
-- **No Recaulk needed.** The spec expected `clock_gettime` from Recaulk on 10.9;
+- **No Recaulk needed.** `clock_gettime` was expected from Recaulk on 10.9;
   `mach_absolute_time` does the job with no dependency.
 - **Semaphores** use LKL's existing condvar fallback, not dispatch semaphores.
 
@@ -218,7 +218,7 @@ Next is Gate 0b, which waits on `macfuse` shipping libfuse 3.
 - **Real block devices:** done in Gate 0a+ (below) for image-backed disks. Still open: a
   physical USB disk (needs root), 4Kn disks, and pulling a disk mid-write.
 - **Build host:** the kernel and the Darwin library are built on Linux. Producing `liblkl.a`
-  needs no Linux at run time, only at build time. The spec's 10.9 build gap (GNU make, bash,
+  needs no Linux at run time, only at build time. The expected 10.9 build gap (GNU make, bash,
   flex, bison and kconfig on 10.9) applies only if the product must build on 10.9 itself.
   - CI can build on Linux, as the family's other cross builds do.
 - **Tools:** `elf2macho.py` and the Linux build need python3 and Debian's kernel build tools,

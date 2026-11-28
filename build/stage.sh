@@ -43,7 +43,7 @@ if [ -f "$built/linuxfs-helper" ]; then
   put "$built/linuxfs-helper" "$out/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.helper" 755
   put "$REPO_ROOT/packaging/dev.mavergreen.linuxfs.helper.plist" "$out/Library/LaunchDaemons/dev.mavergreen.linuxfs.helper.plist" 644
 fi
-# spec: root-daemon-design.md, spec §6 -- the mount daemon, root's like the helper; launchd starts it when its socket is used
+# spec: packaging/dev.mavergreen.linuxfs.mountd.plist -- the mount daemon, root's like the helper; launchd starts it when its socket is used
 if [ -f "$built/linuxfs-mountd" ]; then
   mkdir -p "$out/Library/PrivilegedHelperTools" "$out/Library/LaunchDaemons"
   put "$built/linuxfs-mountd" "$out/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.mountd" 755
@@ -70,11 +70,11 @@ mkdir -p "$pd"
 put "$built/lklfuse" "$pd/lklfuse" 755
 [ ! -f "$REPO_ROOT/cli/linuxfs" ] || put "$REPO_ROOT/cli/linuxfs" "$pd/linuxfs" 755
 for p in linuxfs-probe linuxfs-open; do [ ! -f "$built/$p" ] || put "$built/$p" "$pd/$p" 755; done
-# spec: item 6's amendment (the volume icon) -- root runs linuxfs-volicon at install, so it and the Tux it reads are where root's code is
+# spec: packaging/postinstall-hook -- root runs linuxfs-volicon at install, so it and the Tux it reads are where root's code is
 if [ -f "$built/linuxfs-volicon" ]; then
   put "$built/linuxfs-volicon" "$pd/linuxfs-volicon" 755
   put "$REPO_ROOT/art/tux.png" "$pd/tux.png" 644
-  # Tux's copyright notice, which its terms say must go with it (Simon Budig's README, in art/README)
+  # spec: art/README -- Tux's copyright notice, which its terms say must go with it (Simon Budig's README, in art/README)
   put "$REPO_ROOT/art/README" "$pd/tux.README" 644
 fi
 rmdir "$t/bin" 2>/dev/null || :

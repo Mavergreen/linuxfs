@@ -1,0 +1,1 @@
+Each volume now reports truthfully whether it is case-sensitive, so Mac apps no longer treat File and file on an ext4 disk as one name.

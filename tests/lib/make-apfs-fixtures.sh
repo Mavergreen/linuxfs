@@ -6,7 +6,7 @@
 #          Writes into one new directory, printed at the end:
 #            enc.img.gz   1200 MiB: a container with volume "Secret", encrypted with passphrase "linuxfs-test" (hint
 #                         "test"), and volume "Plain", unencrypted; the same files on both, and on Plain also
-#                         tagged, with the Finder tag Parity (red) and the red label (spec: item 7, the APFS mapping)
+#                         tagged, with the Finder tag Parity (red) and the red label (patches/lkl/0013-lklfuse-darwin-macxattrs.patch)
 #            ssd.img.gz   256 MiB \ one Fusion container (-main ssd, -secondary hdd) with volume "Fused"; its 400 MiB
 #            hdd.img.gz   1 GiB   / file cannot fit on the 256 MiB main device, so part of it lies on the secondary
 #          (APFS allows one volume per 512 MiB of container, rounded up: enc.img needs more than 512 MiB for two)
@@ -59,7 +59,7 @@ tagged() { # MOUNTPOINT: a file with a Finder tag and a label, as xattrs, as Fin
     '<plist version="1.0"><array><string>Parity' '6</string></array></plist>' > tags.plist
   plutil -convert binary1 tags.plist || return 1
   xattr -wx com.apple.metadata:_kMDItemUserTags "$(xxd -p tags.plist | tr -d '\n')" "$1/tagged" || return 1
-  # frFlags (bytes 8-9) colour bits: label 6, red, as the tag says
+  # platform: FinderInfo's frFlags (bytes 8-9) hold the colour label in bits 1-3: 0x000C is label 6, red, as the tag says
   xattr -wx com.apple.FinderInfo 0000000000000000000C00000000000000000000000000000000000000000000 "$1/tagged" || return 1
   rm -f tags.plist
   xattr -lx "$1/tagged" > tagged.txt

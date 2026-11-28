@@ -112,8 +112,8 @@ int main(int argc, char **argv)
 	iss(fsrules_fs_of_type("linuxfs_ext4"), NULL, "the old name is not");
 	iss(fsrules_fs_of_type("osxfuse"), NULL, "osxfuse is not");
 	iss(fsrules_fs_of_type(NULL), NULL, "NULL is not");
-	/* spec: Task 16f -- a BSD name is disk[0-9]+(s[0-9]+)?, at most 32 characters: what root opens as /dev/r<bsd>, and what
-	 * the mount daemon (16g) takes from a request; moved from fs.c unchanged */
+	/* a BSD name is disk[0-9]+(s[0-9]+)?, at most 32 characters: what root opens as /dev/r<bsd>, and what
+	 * the mount daemon takes from a request; moved from fs.c unchanged */
 	{
 		static const char *const good[] = { "disk2", "disk2s1" };
 		static const char *const bad[] = { "diskX", "disk", "disk2s", "../disk2", "disk2s1x", "rdisk2",
@@ -129,7 +129,7 @@ int main(int argc, char **argv)
 			is(fsrules_valid_bsd(bad[k]), 0, what);
 		}
 	}
-	/* spec: Task 16f fix round 1 (m4) -- root locks and checks a disk whole: disk2 for disk2sN, and a mount from /dev/disk2 or
+	/* root locks and checks a disk whole: disk2 for disk2sN, and a mount from /dev/disk2 or
 	 * any /dev/disk2s<N> (digits after the s, nothing more) is from that disk; disk22 is another disk */
 	{
 		char w[40];
@@ -154,7 +154,7 @@ int main(int argc, char **argv)
 		is(fsrules_from_disk(NULL, "disk2"), 0, "from_disk: NULL is not");
 		is(fsrules_from_disk("/dev/disk2", NULL), 0, "from_disk: no disk is never matched");
 	}
-	/* spec: final review r0 C1 -- what a mount already there refuses: a partition only when it or its whole disk is mounted (its
+	/* what a mount already there refuses: a partition only when it or its whole disk is mounted (its
 	 * siblings mount beside it, as HFS+'s do); a whole disk when it or any of its partitions is */
 	is(fsrules_mount_blocks("/dev/disk2s1", "disk2s1"), 1, "mount_blocks: disk2s1 by a mount from /dev/disk2s1");
 	is(fsrules_mount_blocks("/dev/disk2", "disk2s1"), 1, "mount_blocks: disk2s1 by a mount from its whole disk /dev/disk2");
@@ -168,7 +168,7 @@ int main(int argc, char **argv)
 	is(fsrules_mount_blocks("linuxfs@disk2s1", "disk2s1"), 0, "mount_blocks: not by linuxfs@disk2s1");
 	is(fsrules_mount_blocks(NULL, "disk2s1"), 0, "mount_blocks: NULL is not");
 	is(fsrules_mount_blocks("/dev/disk2s1", "disk2s"), 0, "mount_blocks: a request that is not a BSD name is never matched");
-	/* spec: item 6 (fsname=/dev/<bsd>) -- root's force-unmount takes only a mount root made itself: one of our six, of
+	/* fsname=/dev/<bsd>: root's force-unmount takes only a mount root made itself: one of our six, of
 	 * the bundle's own fs, from /dev/<bsd>, owned by root; anything else on that mount point is someone else's */
 	is(fsrules_mount_is_roots("ext4", "disk2s1", "macfuse_ext4", "/dev/disk2s1", 0), 1, "roots: ext4 mounted by root from /dev/disk2s1");
 	is(fsrules_mount_is_roots("ext4", "disk2s1", "hfs", "/dev/disk2s1", 0), 0, "roots: not hfs from the same disk (a foreign mount on the point)");
@@ -408,7 +408,7 @@ int main(int argc, char **argv)
 		is((int)fsrules_probe_flags("fusion-tier2 ab", "dirty  encrypted"), FSF_FUSION | FSF_DIRTY | FSF_ENCRYPTED,
 		   "words are separated by spaces, in any order");
 		is((int)fsrules_probe_flags("", "encryptedx xdirty other"), 0, "only whole known words count");
-		/* spec: item 7, case-sensitivity -- an APFS volume whose superblock says case-insensitive (Task 18) */
+		/* case-sensitivity: an APFS volume whose superblock says case-insensitive */
 		is((int)fsrules_probe_flags("", "nocase"), FSF_NOCASE, "nocase is FSF_NOCASE");
 		is((int)fsrules_probe_flags("fusion-main 0123", "encrypted nocase"), FSF_FUSION | FSF_ENCRYPTED | FSF_NOCASE,
 		   "nocase beside encrypted, with a Fusion role");
@@ -436,7 +436,7 @@ int main(int argc, char **argv)
 #undef ACC
 	}
 
-	/* spec: item 5, amendment §1 step 2 and §5 -- whose disk it is: the node's owner is root (the Mac's) or the peer's own */
+	/* whose disk it is: the node's owner is root (the Mac's) or the peer's own */
 	is(fsrules_node_owner_ok(0, 501), 1, "node_owner_ok: a node of root's is anyone's to ask for");
 	is(fsrules_node_owner_ok(501, 501), 1, "node_owner_ok: the peer's own node");
 	is(fsrules_node_owner_ok(502, 501), 0, "node_owner_ok: another user's node is not");

@@ -4,7 +4,7 @@ macFUSE reports a volume's case-sensitivity (pathconf _PC_CASE_SENSITIVE, VOL_CA
 FUSE_DARWIN_CAP_CASE_INSENSITIVE, which the file system asks for in its FUSE_INIT reply. With the Darwin extensions off
 (lklfuse keeps libfuse's portable signatures), macFUSE's libfuse asks for it by default, before init (lib/fuse_lowlevel.c
 do_init, LL_DARWIN_SET_DEFAULT): so every linuxfs volume read case-insensitive, as HFS+ does (the hfs-parity census,
-push A: pathconf 0 on ext4, btrfs, xfs, f2fs, ntfs and apfs; HFSX is 1). Linux's filesystems are case-sensitive (ext4's
+on CI: pathconf 0 on ext4, btrfs, xfs, f2fs, ntfs and apfs; HFSX is 1). Linux's filesystems are case-sensitive (ext4's
 and f2fs's casefolding is per directory, never the whole volume), so lklfuse_init now drops the flag
 (fuse_darwin_unset_feature_flag, in the vanilla API too). The new -o nocase asks for it instead: linuxfs passes it for an
 APFS volume case-insensitive as a whole (its superblock's APFS_INCOMPAT_CASE_INSENSITIVE, as macOS makes APFS by

@@ -38,7 +38,77 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # spec: mavergreen-conventions SKILL.md "Versioning" -- release-version.sh is the one source of the version and this job
+  #       derives it once, with the publish decision; every other job reads its outputs. check-release-version.sh refuses a
+  #       version the declared scheme does not give and, in a run that publishes, one with no committed notes.
+  version-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read }
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      publish: ${{ steps.tag.outputs.publish }}
+      mode: ${{ steps.tag.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+
+      # spec: build/fetch-lkl.sh -- it and build/derive-upstream-version.sh both fetch the pinned LKL tarball (about 250 MB)
+      #       into MAVERICKS_SOURCE_CACHE; one cache keyed on the pin lets version-check's fetch serve the build job's
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/mavericks-sources/linux-*.tar.gz
+          key: lkl-source-${{ hashFiles('components/lkl/version') }}
+
+      # spec: mavergreen-conventions SKILL.md "Versioning" -- a derived upstream is derived before anything reads the
+      #       version; a committed UPSTREAM_VERSION that the pin no longer gives fails here, naming the fix
+      - name: UPSTREAM_VERSION is what the LKL pin derives
+        run: |
+          set -eu
+          MAVERICKS_SOURCE_CACHE="$HOME/Library/Caches/mavericks-sources" sh build/derive-upstream-version.sh
+          git diff --quiet -- UPSTREAM_VERSION || {
+            echo "::error::UPSTREAM_VERSION is stale for components/lkl/version; run sh build/derive-upstream-version.sh and commit it (the pins bot does this on a Renovate branch)"
+            git diff -- UPSTREAM_VERSION; exit 1; }
+
+      - name: Derive and check the version, and decide whether to publish
+        id: tag
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          LOCAL_RELEASE: ${{ inputs.local_release }}
+          RECONCILE: ${{ inputs.reconcile }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          effective_local_release="$LOCAL_RELEASE"
+          if [ "$RECONCILE" = true ]; then effective_local_release=true; fi
+          mode="$(LOCAL_RELEASE="$effective_local_release" sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
+          t="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product linuxfs --mode "$mode")"
+          # spec: mavergreen-conventions SKILL.md "Versioning" (port) -- auto publishes only an upstream with no
+          #       -mavericks tag yet; local (a local_release or reconcile dispatch) cuts N+1 and publishes it
+          if [ "$mode" = local ] || [ -z "$(git tag --list "$t")" ]; then rel=yes; else rel=no; fi
+          # spec: mavergreen-conventions SKILL.md "Release workflow" -- only a push to main or a dispatch on main publishes (never a branch)
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/main|workflow_dispatch:refs/heads/main) : ;;
+            *) rel=no ;;
+          esac
+          # spec: mavergreen-conventions SKILL.md "A release is a declared state" -- a reconcile dispatch publishes only while no
+          #       release carries this state
+          if [ "$rel" = yes ] && [ "$RECONCILE" = true ]; then
+            digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
+            answer="$(sh "$SHIPYARD_SCRIPTS/release-needed.sh" --digest "$digest" --version "$t")"
+            echo "release-needed: $answer"
+            [ "$answer" = PUBLISH ] || rel=no
+          fi
+          sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product linuxfs --mode "$mode" --version "$t" --sha "$GITHUB_SHA" \
+            --publishing "$rel"
+          { echo "tag=$t"; echo "publish=$rel"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"
+          echo "version=$t publish=$rel mode=$mode"
+
   build:
+    needs: version-check
     runs-on: ubuntu-latest
     timeout-minutes: 150
     outputs:
@@ -64,48 +134,23 @@ jobs:
             echo "MAVERICKS_SOURCE_CACHE=$HOME/Library/Caches/mavericks-sources"
           } >> "$GITHUB_ENV"
 
-      # spec: mavergreen-conventions SKILL.md "Versioning" -- a derived upstream is derived before anything reads the
-      #       version; a committed UPSTREAM_VERSION that the pin no longer gives fails here, naming the fix
-      - name: UPSTREAM_VERSION is what the LKL pin derives
-        run: |
-          set -eu
-          sh build/derive-upstream-version.sh
-          git diff --quiet -- UPSTREAM_VERSION || {
-            echo "::error::UPSTREAM_VERSION is stale for components/lkl/version; run sh build/derive-upstream-version.sh and commit it (the pins bot does this on a Renovate branch)"
-            git diff -- UPSTREAM_VERSION; exit 1; }
+      # spec: build/fetch-lkl.sh -- it and build/derive-upstream-version.sh both fetch the pinned LKL tarball (about 250 MB)
+      #       into MAVERICKS_SOURCE_CACHE; one cache keyed on the pin lets version-check's fetch serve the build job's
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/mavericks-sources/linux-*.tar.gz
+          key: lkl-source-${{ hashFiles('components/lkl/version') }}
 
-      - name: Version + publish decision
+      - name: The version version-check derived
         id: ver
         env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          LOCAL_RELEASE: ${{ inputs.local_release }}
-          RECONCILE: ${{ inputs.reconcile }}
-          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version-check.outputs.tag }}
+          PUBLISH: ${{ needs.version-check.outputs.publish }}
         run: |
           set -eu
-          effective_local_release="$LOCAL_RELEASE"
-          if [ "$RECONCILE" = true ]; then effective_local_release=true; fi
-          mode="$(LOCAL_RELEASE="$effective_local_release" sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
-          out="$(sh build/version.sh "$mode")"
-          full="$(printf '%s\n' "$out" | sed -n 's/^FULL=//p')"
-          rel="$(printf '%s\n' "$out" | sed -n 's/^RELEASE=//p')"
-          [ -n "$full" ] || { echo "::error::version.sh gave no FULL= line: $out"; exit 1; }
-          # spec: mavergreen-conventions SKILL.md "Release workflow" -- only a push to main or a dispatch on main publishes (review M10: never a branch)
-          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            push:refs/heads/main|workflow_dispatch:refs/heads/main) : ;;
-            *) rel=no ;;
-          esac
-          # spec: mavergreen-conventions SKILL.md "A release is a declared state" -- a reconcile dispatch publishes only while no
-          #       release carries this state
-          if [ "$rel" = yes ] && [ "$RECONCILE" = true ]; then
-            digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
-            answer="$(sh "$SHIPYARD_SCRIPTS/release-needed.sh" --digest "$digest" --version "$full")"
-            echo "release-needed: $answer"
-            [ "$answer" = PUBLISH ] || rel=no
-          fi
-          printf '%s\n' "$full" > VERSION
-          { echo "full=$full"; echo "release=$rel"; } >> "$GITHUB_OUTPUT"
-          echo "version=$full publish=$rel"
+          printf '%s\n' "$TAG" > VERSION
+          { echo "full=$TAG"; echo "release=$PUBLISH"; } >> "$GITHUB_OUTPUT"
+          echo "version=$TAG publish=$PUBLISH"
 
       - name: Record the pre-build tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
@@ -238,11 +283,15 @@ jobs:
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
   publish:
-    needs: [build, on-mavericks, scan]
-    if: needs.build.outputs.publish == 'yes'
+    needs: [version-check, build, on-mavericks, scan]
+    if: needs.version-check.outputs.publish == 'yes'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
-    with: { version: "${{ needs.build.outputs.version }}", artifact: linuxfs }
+    with:
+      version: ${{ needs.version-check.outputs.tag }}
+      product: linuxfs
+      release-mode: ${{ needs.version-check.outputs.mode }}
+      artifact: linuxfs
 
   retry:
     needs: [build, publish]
@@ -254,7 +303,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [build, on-mavericks, scan, publish, retry]
+    needs: [version-check, build, on-mavericks, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1

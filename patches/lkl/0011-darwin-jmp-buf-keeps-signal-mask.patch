@@ -13,7 +13,7 @@ behaviour; the jmp_buf type is the same, so LKL's buffer is large enough as befo
 sends SIGTERM to a lklfuse serving a socketpair as /dev/fd/4: it ended in 20 ms with this change, and was still there
 20 s later without it.
 
-Upstreamable: a one-file change to LKL's tools/lkl/lib/jmp_buf.c, wanted by any Darwin host (see .superpowers/QUEUE.md).
+Upstreamable: a one-file change to LKL's tools/lkl/lib/jmp_buf.c, wanted by any Darwin host.
 
 diff -ru a/tools/lkl/lib/jmp_buf.c b/tools/lkl/lib/jmp_buf.c
 --- a/tools/lkl/lib/jmp_buf.c

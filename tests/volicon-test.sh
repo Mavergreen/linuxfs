@@ -2,8 +2,8 @@
 # platform: macOS-only -- linuxfs-volicon draws with CoreGraphics and reads and writes .icns with ImageIO, and its base is
 #           the Mac's own External.icns
 #   usage: volicon-test.sh
-#          Builds tools/volicon.c for 10.9 and checks linuxfs-volicon BASE.icns TUX.png OUT.icns (spec: item 6's
-#          amendment, the volume icon): from this Mac's External.icns and art/tux.png, and from a base of only three
+#          Builds tools/volicon.c for 10.9 and checks linuxfs-volicon BASE.icns TUX.png OUT.icns (README.md,
+#          Volume icon): from this Mac's External.icns and art/tux.png, and from a base of only three
 #          sizes, OUT has every representation BASE has (each size at each DPI, so @2x too), each BASE's own but for Tux
 #          in its lower-right corner (tests/volicon-check.c), mode 0644, its read-back check matching the two sets one to
 #          one in both directions (tests/volicon-reps.c); misuse is exit 2; any failure (no base, a base
@@ -35,7 +35,7 @@ checked() { # BASE OUT WHAT: volicon-check's lines, numbered here
 }
 leftovers() { ls -A "$1" | grep -v "^$2\$" | grep -c .; }
 
-# the read-back check: BASE's representations, matched one to one both ways
+# spec: tools/volicon.c -- the read-back check: BASE's representations, matched one to one both ways
 "$D/reps" > "$D/reps.out" 2>&1
 while IFS= read -r line; do
   case $line in "ok - "*) ok 0 "${line#ok - }" ;; "not ok - "*) ok 1 "${line#not ok - }" ;; *) ok 1 "volicon-reps: $line" ;; esac
@@ -55,7 +55,7 @@ cp "$D/w/linuxfs.icns" "$D/first.icns"
 "$D/volicon" "$EXT" "$TUX" "$D/w/linuxfs.icns" > "$D/out" 2>&1; rc=$?
 [ $rc -eq 0 ] && cmp -s "$D/w/linuxfs.icns" "$D/first.icns"; ok $? "made again over the old one: replaced, the same bytes (got $rc)"
 
-# a base with only three sizes, one of them @2x: the composite has those three, no more
+# spec: tools/volicon.c -- a base with only three sizes, one of them @2x: the composite has those three, no more
 mkdir "$D/three.iconset" "$D/all.iconset"
 iconutil -c iconset -o "$D/all.iconset" "$EXT" || exit 1
 for f in icon_16x16.png icon_32x32@2x.png icon_512x512.png; do cp "$D/all.iconset/$f" "$D/three.iconset/"; done
@@ -64,7 +64,7 @@ iconutil -c icns -o "$D/three.icns" "$D/three.iconset" 2>/dev/null || exit 1
 [ $rc -eq 0 ]; ok $? "a base of three sizes makes a composite (got $rc: $(cat "$D/out"))"
 checked "$D/three.icns" "$D/w/three-out.icns" "three sizes"
 
-# failures: non-zero, and nothing written
+# spec: tools/volicon.c -- failures: non-zero, and nothing written
 "$D/volicon" "$D/nonexistent.icns" "$TUX" "$D/w/none.icns" > "$D/out" 2>&1; rc=$?
 [ $rc -ne 0 ] && [ ! -e "$D/w/none.icns" ]; ok $? "a missing base: non-zero, nothing written (got $rc)"
 "$D/volicon" "$TUX" "$TUX" "$D/w/none.icns" > "$D/out" 2>&1; rc=$?

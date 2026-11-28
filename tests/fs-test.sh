@@ -15,16 +15,16 @@ SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" 2>/dev/null) || exit 1
   -o "$D/linuxfs-fs" "$ROOT/tools/fs.c" "$ROOT/tools/fsrules.c" "$ROOT/tools/plist.c" "$ROOT/tools/probe.c" "$ROOT/tools/trust.c" \
   -framework CoreFoundation -framework DiskArbitration || exit 1
 for n in macfuse_ext4.util macfuse_ntfs.util macfuse_btrfs.util fsck_macfuse_ext4 mount_macfuse_ext4 bogus.util; do cp "$D/linuxfs-fs" "$D/$n"; done
-# gpt2.img: two ext4 partitions on one GPT disk (tests/lib/gpt-wrap.py), for the sibling partitions (final review r0 C1)
+# spec: tools/fs.c lock_disks -- gpt2.img: two ext4 partitions on one GPT disk (tests/lib/gpt-wrap.py), for the sibling partitions
 sh "$ROOT/build/linux-host.sh" sh -c "cd '$D' && sh '$ROOT/tests/lib/probe-images.sh' '$D' && blkid -s UUID -o value ext4.img > ext4.uuid && blkid -s UUID -o value btrfs.img > btrfs.uuid && python3 -I '$ROOT/tests/lib/gpt-wrap.py' ext4.img gpt2.img 0FC63DAF-8483-4772-8E79-3D69D8477DE4 ext4.img 0FC63DAF-8483-4772-8E79-3D69D8477DE4" || exit 1
 n=0 bad=0
-# spec: Task 16j -- the console user's mount program asks root's daemon first; no case here meets a real one (the ask: cases name their own)
+# spec: tools/fs.c ask_mountd -- the console user's mount program asks root's daemon first; no case here meets a real one (the ask: cases name their own)
 LINUXFS_MOUNTD_SOCK=$D/no-mountd.sock; export LINUXFS_MOUNTD_SOCK
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; bad=1; fi; }
 att() { hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage "$D/$1" | awk 'NR == 1 { print $1 }'; }
 devs=
-# the end, however it comes: the stand-in daemon, a background root run and its watchdog, and the last CLI group it named go first,
-# so nothing holds a disk when it is detached (task-16j-findings-r0.md m8)
+# platform: hdiutil cannot detach a disk something still holds -- the end, however it comes: the stand-in daemon, a background root run and its
+#   watchdog, and the last CLI group it named go first, so nothing holds a disk when it is detached
 mdpid= tp= wd= lastcg=
 cleanup() {
   for p in $mdpid $tp $wd; do kill "$p" 2>/dev/null; done
@@ -150,7 +150,7 @@ rm -f "$SOCK"
 mt "$MD" -o nodev -o noowners /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && grep -qx 'args: da-mount /dev/disk9 /tmp/m' "$M/log"; ok $? "mount runs 'da-mount DEV MNT' for -o nodev -o noowners (rc $rc: $(head -1 "$M/log" 2>/dev/null))"
 grep -q "^HOME=$PWHOME DA=1 PATH=/usr/bin:/bin:/usr/sbin:/sbin\$" "$M/log"; ok $? "the CLI gets HOME from passwd ($PWHOME), LINUXFS_DA=1 and the bare PATH ($(sed -n 2p "$M/log" 2>/dev/null))"
-# spec: item 6 ("Ignore ownership") -- owners (an /etc/fstab or vsdb entry's, which DiskArbitration puts after its own noowners)
+# spec: README.md "Ownership" -- owners (an /etc/fstab or vsdb entry's, which DiskArbitration puts after its own noowners)
 #       is passed on as --owners: the CLI then shows Linux's ids, with the kernel checking them (default_permissions)
 mt "$MD" -o nodev -o owners /dev/disk9 /tmp/m >/dev/null 2>&1
 grep -qx 'args: da-mount --owners /dev/disk9 /tmp/m' "$M/log"; ok $? "-o owners adds --owners ($(head -1 "$M/log" 2>/dev/null))"
@@ -160,7 +160,7 @@ mt "$MD" -o rdonly /dev/disk9 /tmp/m >/dev/null 2>&1
 grep -qx 'args: da-mount --ro /dev/disk9 /tmp/m' "$M/log"; ok $? "-o rdonly adds --ro"
 mt "$MD" -o owners,rdonly /dev/disk9 /tmp/m >/dev/null 2>&1
 grep -qx 'args: da-mount --ro --owners /dev/disk9 /tmp/m' "$M/log"; ok $? "owners with rdonly: --ro --owners ($(head -1 "$M/log" 2>/dev/null))"
-# spec: item 6 -- mount -u (vsdbutil's, after diskutil enableOwnership) cannot be done: macFUSE's kernel refuses MNT_UPDATE
+# spec: README.md "Ownership" -- mount -u (vsdbutil's, after diskutil enableOwnership) cannot be done: macFUSE's kernel refuses MNT_UPDATE
 #       (ENOTSUP). It is refused before the CLI runs, rather than taken for a second mount on the same mount point
 mt "$MD" -o perm,nosuid,nodev,update /dev/disk9 /tmp/m >/dev/null 2>"$M/err"; rc=$?
 [ $rc = 1 ] && [ ! -s "$M/log" ] && grep -q 'update' "$M/err"; ok $? "an update is refused without running the CLI (rc $rc: $(cat "$M/err"))"
@@ -181,7 +181,7 @@ grep -qF 'dialog: ' "$M/log" && grep 'dialog: ' "$M/log" | grep -q 'Hint: blue';
 grep 'dialog: ' "$M/log" | grep -qF "$(printf 'Enter the password for \342\200\234m\342\200\235')"; ok $? "the header names the volume by MNT's basename"
 grep -qx 'stdin: pw' "$M/log"; ok $? "the rerun gets pw on stdin"
 [ "$(grep -c '^args:' "$M/log")" = 2 ]; ok $? "the CLI ran twice"
-! grep '^args:' "$M/log" | grep -q 'pw'; ok $? "no args line holds the password"
+! grep '^args:' "$M/log" | grep -q 'pw' || false; ok $? "no args line holds the password"
 grep -qx 'find disk9' "$M/kc.log" && grep -qx 'save disk9 pw' "$M/kc.log"; ok $? "the keeper got find, then save disk9 pw ($(tr '\n' ';' < "$M/kc.log"))"
 # spec: tools/fs.c -- remembered once only: no save
 kc none
@@ -276,7 +276,7 @@ kc none
 mt env LINUXFS_CLI="$M/clibad" DLG_PWS=pw DLG_MODE=once "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 0 ] && grep -q '^dialog' "$M/log"; ok $? "a hint that is not UTF-8 is left out, and the dialog still runs (rc $rc)"
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/push-d-debug.md -- one exit gate: whichever run of the CLI said 0 (the first try, the keeper's
+# spec: tools/fs.c mount_role -- one exit gate: whichever run of the CLI said 0 (the first try, the keeper's
 #       password or the dialog's), the mount program exits 0 only if the mount table's topmost mount on MNT is the bundle's type from
 #       /dev/BSD (any owner); else exit 1, saying so, so DiskArbitration never records a mount that is not there
 cat > "$M/cliok" <<'EOS'
@@ -333,13 +333,14 @@ esac
 exit 0
 EOS
 chmod +x "$R/open" "$R/lklfuse"
-real() { # ARGS...: the mount role (user path) running the real CLI, whose lklfuse exits at once: nothing can mount here, so the CLI says
+# spec: tools/fs.c -- real ARGS...: the mount role (user path) running the real CLI, whose lklfuse exits at once: nothing can mount here, so the CLI says
 #   so (exit 1: an lklfuse that ends before its mount appears is a failure, whatever its status), and an argv it takes is rc 1, not 2
+real() {
   rm -f "$R/lk.log" "$R"/logs/*.log
   mt env LINUXFS_CLI="$ROOT/cli/linuxfs" LINUXFS_OPEN="$R/open" LINUXFS_LKLFUSE="$R/lklfuse" LINUXFS_PROBE="$R/open" \
     LINUXFS_STATE="$R/state" LINUXFS_LOGS="$R/logs" LINUXFS_LOCKS="$R/locks" LINUXFS_DOMAIN=test.fsreal \
     LINUXFS_MACHINE_DOMAIN="$R/no-machine" LK_LOG="$R/lk.log" REAL_PROBE="$D/linuxfs-probe" "$@"; }
-phantom() { grep -q 'lklfuse exited (status 0) before the mount appeared' "$R/logs/rdisk9.log"; }   # rc 1 for exactly that reason (r0 M1)
+phantom() { grep -q 'lklfuse exited (status 0) before the mount appeared' "$R/logs/rdisk9.log"; }   # rc 1 for exactly that reason
 real "$MD" /dev/disk9 "$R/mnt" >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && phantom && grep -q "^lklfuse: .*$R/mnt" "$R/lk.log"; ok $? "the real CLI accepts the plain da-mount argv (rc $rc)"
 plist "$R/stale.plist" "<key>Automount</key><false/><key>Ignore:lbl</key><true/>"
@@ -375,8 +376,8 @@ mkdir -p "$D/short"
 V=$D/vols; rm -rf "$V"; mkdir -p "$V/NAME" "$V/other"; : > "$V/file"; ln -s "$V/NAME" "$V/link"
 H=/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d
 UID_D=$(id -u daemon)
-# the disks' locks, in a directory the program makes on demand under a parent only root can write in (root's are
-# /var/db/dev.mavergreen.linuxfs.locks/dev.mavergreen.linuxfs.mount.<disk>.lock; /var/db is root:wheel 0755)
+# spec: tools/fs.c lock_disk -- the disks' locks, in a directory the program makes on demand under a parent only root can write in (root's are
+#   /var/db/dev.mavergreen.linuxfs.locks/dev.mavergreen.linuxfs.mount.<disk>.lock; /var/db is root:wheel 0755)
 LKP=$D/lockparent; rm -rf "$LKP"; mkdir -p "$LKP"; chmod 755 "$LKP"
 LK=$LKP/locks; LKF=$LK/dev.mavergreen.linuxfs.mount.$E.lock
 plan() { # ARGS...: the drop build's plan for user daemon, volumes under $V
@@ -396,7 +397,7 @@ fplan() { # MANIFEST ARGS...: the drop build's plan with that macFUSE manifest (
   env -i LINUXFS_FS_TEST_USER=daemon LINUXFS_FS_TEST_VOLUMES="$V" LINUXFS_FS_TEST_LOCKDIR="$LK" LINUXFS_FS_TEST_MACFUSE="$mf" LINUXFS_FS_TEST_TRUST_ROOT="$D" LINUXFS_PREFS_USER="$D/none.plist" \
     LINUXFS_PREFS_MACHINE="${MACHP:-$D/none2.plist}" ${FP_ENV:-} "$DM" "$@" > "$M/fplan.out"; frc=$?
   sed 's/^helper-env _FUSE_COMMFD=[0-9][0-9]*$/helper-env _FUSE_COMMFD=N/' "$M/fplan.out"; return $frc; }
-fwant() { # RW HELPER-OPTIONS DEV MNT [ARGV-FLAGS]: the plan the brief prescribes for root's mount
+fwant() { # RW HELPER-OPTIONS DEV MNT [ARGV-FLAGS]: the plan root's mount must print
   rw=$1 hopts=$2 dv=$3 mn=$4; shift 4
   printf 'user daemon\nuid %s\ngid %s\nfd3 /dev/r%s %s\nmnt %s\n' "$UID_D" "$(id -g daemon)" "$dv" "$rw" "$mn"
   printf 'helper %s\nhelper-argv -o\nhelper-argv %s\nhelper-argv %s\n' "$HELPER" "$hopts" "$mn"
@@ -411,7 +412,7 @@ F2=$MF/5.5.0-mavericks.2.plist
 fplan "$F2" "$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
 fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,noappledouble,fstypename=ext4,fssubtype=7" "$E" "$V/NAME" > "$M/want"
 [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root plan: a device named without /dev/ is accepted and passed as /dev/DEV (rc $rc)"
-# spec: item 6 (fsname=/dev/<bsd>) -- root's mount is named for its disk, as HFS+'s is, so DiskArbitration and Finder tie it to the disk
+# spec: tools/fs.c mount_by_root -- root's mount is named for its disk, as HFS+'s is, so DiskArbitration and Finder tie it to the disk
 grep -q "^helper-argv .*,fsname=/dev/$E,noappledouble," "$M/plan"; ok $? "root plan: mount_macfuse's -o holds fsname=/dev/$E ($(grep '^helper-argv a' "$M/plan"))"
 env -i LINUXFS_FS_TEST_USER=no_such_user_xyz LINUXFS_FS_TEST_VOLUMES="$V" LINUXFS_FS_TEST_LOCKDIR="$LK" "$DM" "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
 [ $rc = 1 ] && [ ! -s "$M/plan" ] || { [ $rc = 1 ] && ! grep -q '^env' "$M/plan"; }; ok $? "root plan: no _linuxfs user: exit 1, nothing planned (rc $rc)"
@@ -428,20 +429,20 @@ mkdir -p "$D/vols2"
 env -i LINUXFS_FS_TEST_USER=daemon LINUXFS_FS_TEST_VOLUMES=/private/var LINUXFS_FS_TEST_LOCKDIR="$LK" "$DM" "/dev/$E" /private/var/empty > "$M/plan" 2>&1; rc=$?
 [ $rc = 1 ] && ! grep -q '^mnt' "$M/plan"; ok $? "root plan: a mount point not owned by the expected owner is refused (rc $rc)"
 # spec: tools/fs.c -- the mount point must be on the volumes directory's device: /dev (devfs) is not on /'s. /dev is itself a mount
-#       point, which Task 16f's "nothing mounted already" refuses first, so the mount table here is an empty one
+#       point, which the "nothing mounted already" check (mounted_already) refuses first, so the mount table here is an empty one
 : > "$M/empty.mnttab"
 env -i LINUXFS_FS_TEST_USER=daemon LINUXFS_FS_TEST_VOLUMES=/ LINUXFS_FS_TEST_LOCKDIR="$LK" LINUXFS_FS_TEST_MNTTAB="$M/empty.mnttab" "$DM" "/dev/$E" /dev > "$M/plan" 2>&1; rc=$?
 [ $rc = 1 ] && ! grep -q '^mnt' "$M/plan" && grep -q 'another volume' "$M/plan"; ok $? "root plan: a mount point on another device than the volumes directory is refused (rc $rc: $(tail -1 "$M/plan"))"
-# spec: Task 16f fix round 1 (m1) -- and with the real mount table (getmntinfo), /dev, devfs's mount point, is something mounted already
+# spec: tools/fs.c mounted_already -- and with the real mount table (getmntinfo), /dev, devfs's mount point, is something mounted already
 env -i LINUXFS_FS_TEST_USER=daemon LINUXFS_FS_TEST_VOLUMES=/ LINUXFS_FS_TEST_LOCKDIR="$LK" "$DM" "/dev/$E" /dev > "$M/plan" 2>&1; rc=$?
 test $rc = 1 && ! grep -q '^fd3' "$M/plan" && grep -q '^linuxfs-mount: refused: something is mounted on the mount point' "$M/plan"
 ok $? "root plan: the real mount table refuses a mount point something is mounted on (/dev) (rc $rc: $(tail -1 "$M/plan"))"
 # spec: tools/fs.c -- every refusal is on stderr (and syslog) with a reason
 plan "/dev/disk9;ls" "$V/NAME" 2>&1 >/dev/null | grep -q '^linuxfs-mount: refused: '; ok $? "root plan: a refusal writes its reason to stderr"
 plan "/dev/disk99999" "$V/NAME" 2>&1 >/dev/null | grep -q '^linuxfs-mount: refused: '; ok $? "root plan: a device that cannot be opened is refused on stderr too"
-# spec: Task 16f (root-daemon design I4, N4) -- one mount per disk at a time: root takes the disk's lock (flock, LOCK_EX|LOCK_NB)
+# spec: tools/fs.c lock_disk -- one mount per disk at a time: root takes the disk's lock (flock, LOCK_EX|LOCK_NB)
 #       after the names are checked and before the device is opened; another holder means another mount of the disk is under way
-# spec: Task 16f fix rounds 1 and 2 (I1, I1') -- the locks' directory (/var/db/dev.mavergreen.linuxfs.locks; not under /var/run, which is root:daemon 0775) is made on demand, root's
+# spec: tools/fs.c lock_dir_open -- the locks' directory (/var/db/dev.mavergreen.linuxfs.locks; not under /var/run, which is root:daemon 0775) is made on demand, root's
 #       (here: this user's, with this user's group) and 0700, and is checked before each use: a symlink, another mode or another
 #       group is refused, never repaired
 rm -rf "$LK"
@@ -468,7 +469,7 @@ fi
 rm -rf "$LK.file"; mv "$LK" "$LK.real"; : > "$LK"; chmod 700 "$LK"
 lockdir_refused "a file where the locks' directory goes"
 rm -f "$LK"; mv "$LK.real" "$LK"
-# spec: Task 16f fix round 2 (I1') -- the locks' directory's parent must pass trust.c's root_only rule (root's; writable by a group
+# spec: tools/fs.c lock_dir_open -- the locks' directory's parent must pass trust.c's root_only rule (root's; writable by a group
 #       only when it is gid 0, by others never; or sticky), or anyone who can write there could rename the directory aside and
 #       a second request would make a fresh one; refused, and the parent is left as it was
 parent_refused() { # WHAT
@@ -512,7 +513,7 @@ rm -f "$LKF"
 fplan "$F2" "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
 test $rc = 0 && test -f "$LKF" && test ! -L "$LKF" && test "$(stat -f %Lp "$LKF")" = 600 && lockfree
 ok $? "root plan: the lock is free again after a plan (rc $rc, $(ls -l "$LKF" 2>&1))"
-# spec: Task 16f -- nothing mounted already: anything on MNT, or anything from /dev/<bsd> (any type, anywhere), refuses the request
+# spec: tools/fs.c mounted_already -- nothing mounted already: anything on MNT, or anything from /dev/<bsd> (any type, anywhere), refuses the request
 #       before the device is opened (the drop build reads LINUXFS_FS_TEST_MNTTAB, TYPE<TAB>FROM<TAB>ON<TAB>OWNER, for the table)
 tabplan() { # MNTTAB-LINE: the plan against a mount table of that line
   printf '%s\n' "$1" > "$M/mnttab"
@@ -525,7 +526,7 @@ test $rc = 1 && grep -q '^linuxfs-mount: refused: something is mounted' "$M/plan
 ok $? "root plan: a mount from /dev/$E elsewhere → refused (rc $rc: $(tr '\n' ';' < "$M/plan.err"))"
 tabplan "$(printf 'hfs\t/dev/%s1\t/Volumes/other\t0\nhfs\t/dev/disk0s2\t%s/other\t0\nhfs\t/dev/r%s\t/x\t0' "$E" "$V" "$E")"
 test $rc = 0 && grep -q '^fd3' "$M/plan"; ok $? "root plan: other mounts (/dev/${E}1, another mount point, /dev/r$E) do not refuse it (rc $rc: $(tr '\n' ';' < "$M/plan.err"))"
-# spec: Task 16f fix round 1 (m4), and final review r0 C1 -- a whole disk and its partitions exclude each other (a mount from
+# spec: tools/fs.c lock_disks -- a whole disk and its partitions exclude each other (a mount from
 #       /dev/<whole> refuses a partition; one from any /dev/<whole>s<N> refuses the whole disk), and sibling partitions do not:
 #       each is its own volume, as HFS+'s are (a disk with an HFS+ and an ext4 partition mounts both). $G is gpt2.img: two ext4
 #       partitions, ${G}s1 and ${G}s2
@@ -548,9 +549,9 @@ ok $? "root plan: a partition ${G}s1 mounts while its sibling ${G}s2 is mounted,
 gplan "$(printf 'macfuse_ext4\t/dev/%ss2\t/Volumes/other\t0' "$G")" "/dev/${G}s1"
 test $rc = 0 && grep -qx "fd3 /dev/r${G}s1 rw" "$M/plan"
 ok $? "root plan: a partition ${G}s1 mounts while its sibling ${G}s2 is root's linuxfs mount (rc $rc: $(tr '\n' ';' < "$M/plan.err"))"
-# the locks, in two levels: a partition holds its whole disk's lock shared and its own exclusive; a whole disk, its own exclusive.
-# holdn SECONDS NAME:EX|SH...: a perl that holds those locks (LK/dev.mavergreen.linuxfs.mount.NAME.lock) that long, in the
-# background ($holder); waits, bounded, until it does
+# spec: tools/fs.c lock_disk -- the locks, in two levels: a partition holds its whole disk's lock shared and its own exclusive; a whole disk, its own exclusive.
+#   holdn SECONDS NAME:EX|SH...: a perl that holds those locks (LK/dev.mavergreen.linuxfs.mount.NAME.lock) that long, in the
+#   background ($holder); waits, bounded, until it does
 holdn() {
   rm -f "$M/held"; hs=$1; shift
   /usr/bin/perl -MFcntl=:flock -e 'my ($held, $secs, $dir, @l) = @ARGV; my @f; for (@l) { my ($n, $m) = split /:/; open(my $f, ">>", "$dir/dev.mavergreen.linuxfs.mount.$n.lock") or exit 1; flock($f, $m eq "SH" ? LOCK_SH : LOCK_EX) or exit 1; push @f, $f } open(my $h, ">", $held) or exit 1; close $h; sleep $secs' \
@@ -595,14 +596,14 @@ fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,noappledoub
 fplan "$MF/5.5.0-mavericks.2.plist" -o rdonly "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
 fwant ro "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,noappledouble,fstypename=ext4,fssubtype=7,rdonly" "$E" "$V/NAME" --ro > "$M/want"
 [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root mount plan: rdonly adds rdonly to mount_macfuse's options and --ro to the CLI's (rc $rc: $(diff "$M/plan" "$M/want" | head -4 | tr '\n' ';'))"
-# spec: item 6 ("Ignore ownership") -- with owners the volume shows Linux's ids to every user (allow_other), so the kernel checks
+# spec: README.md "Ownership" -- with owners the volume shows Linux's ids to every user (allow_other), so the kernel checks
 #       them (default_permissions) and a setuid file stays inert (nosuid, as on every root mount: DiskArbitration asks it for
 #       an external disk)
 fplan "$MF/5.5.0-mavericks.2.plist" -o nodev,noowners,nosuid,owners,rdonly "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
 fwant ro "allow_other,nosuid,nodev,default_permissions,local,volname=NAME,fsname=/dev/$E,noappledouble,fstypename=ext4,fssubtype=7,rdonly" "$E" "$V/NAME" --ro --owners > "$M/want"
 [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root mount plan: owners adds default_permissions to mount_macfuse's options and --owners to the CLI's (rc $rc: $(diff "$M/plan" "$M/want" | head -4 | tr '\n' ';'))"
 fplan "$MF/5.5.0-mavericks.2.plist" -o owners,noowners "/dev/$E" "$V/NAME" > "$M/plan" 2>&1
-! grep -q 'default_permissions\|^argv --owners$' "$M/plan"; ok $? "root mount plan: a later noowners leaves neither default_permissions nor --owners"
+! grep -q 'default_permissions\|^argv --owners$' "$M/plan" || false; ok $? "root mount plan: a later noowners leaves neither default_permissions nor --owners"
 fplan "$MF/5.5.0-mavericks.2.plist" -o update "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
 [ $rc = 1 ] && ! grep -q '^fd3\|^helper' "$M/plan"; ok $? "root mount plan: an update is refused before the device is opened (rc $rc: $(tail -1 "$M/plan"))"
 mkdir -p "$V/a,b=c"
@@ -653,7 +654,7 @@ fro "$TD" "a dirty NTFS volume"
 frw "$T" "a clean NTFS volume"
 fro "$A" "APFS without APFSWrite"
 frw "$A" "APFS with APFSWrite" "$D/apfswrite.plist"
-! grep -q 'rdonly\|^argv --ro$' "$M/plan"; ok $? "and with APFSWrite set the plan has no rdonly for mount_macfuse and no --ro for the CLI: root is authoritative, the CLI takes ro from it alone"
+! grep -q 'rdonly\|^argv --ro$' "$M/plan" || false; ok $? "and with APFSWrite set the plan has no rdonly for mount_macfuse and no --ro for the CLI: root is authoritative, the CLI takes ro from it alone"
 fro "$E" "the ReadOnly preference" "$D/readonly.plist"
 MACHP=$D/apfswrite.plist fplan "$F2" "/dev/$AE" "$V/NAME" > "$M/plan" 2> "$M/plan.err"; rc=$?
 [ $rc = 1 ] && ! grep -q '^helper' "$M/plan" && ! grep -q '^argv' "$M/plan" && grep -q '^linuxfs-mount: refused: .*encrypted' "$M/plan.err"
@@ -703,7 +704,7 @@ ok $? "the helper's environment is the handshake's four variables and nothing el
 lfd=$(awk -v p="$LKF" '$1 == "fdpath" && $3 == p { print $2 }' "$D/drop/mhelper.log")
 test "$(sed -n 's/^fds //p' "$D/drop/mhelper.log" | tr ' ' '\n' | grep -vx "$lfd" | sort -n | tr '\n' ' ')" = "$(printf '0\n1\n2\n%s\n' "$hfd" | sort -n | tr '\n' ' ')"
 ok $? "the helper holds 0-2, its socket and the disk's lock only, never the disk ($(sed -n 's/^fds //p' "$D/drop/mhelper.log"); lock on '$lfd')"
-# spec: Task 16f (design N4) -- the lock is not close-on-exec: mount_macfuse inherits it through the loop that closes the rest, and the CLI
+# spec: tools/fs.c lock_disk -- the lock is not close-on-exec: mount_macfuse inherits it through the loop that closes the rest, and the CLI
 #       closes it before it becomes _linuxfs, so nothing of _linuxfs's ever holds a disk root believes free
 test -n "$lfd" && ! grep -q "^fdpath .*dev\.mavergreen\.linuxfs\.mount\." "$M/fdcli.log" && grep -q "^fdpath 3 /dev/r$E\$" "$M/fdcli.log"
 ok $? "root plan (helper stand-in): the CLI does not hold the lock, mount_macfuse does (helper's lock fd '$lfd'; CLI's $(grep '^fdpath' "$M/fdcli.log" | tr '\n' ' '))"
@@ -757,7 +758,7 @@ lp=$(sed -n 's/^lingerer //p' "$M/fdcli.log")
 s0=$(date +%s); hs linger ok; t=$(( $(date +%s) - s0 ))
 hp=$(sed -n 's/^pid //p' "$D/drop/mhelper.log"); heir=$(sed -n 's/^heir //p' "$D/drop/mhelper.log")
 [ $rc = 0 ] && [ -n "$hp" ] && gone "$hp" && [ $t -ge 2 ] && [ $t -lt 6 ]; ok $? "a mount_macfuse that lingers after a good mount is stopped and reaped: no root helper left (rc $rc, $t s)"
-# spec: Task 16f (design I4) -- the lock lives as long as anything of root's for the mount does: mount_macfuse's own child (the heir,
+# spec: tools/fs.c lock_disk -- the lock lives as long as anything of root's for the mount does: mount_macfuse's own child (the heir,
 #       7 s) outlives the program by about 5 s, and until it ends a second request for the disk is refused; then it is accepted
 s0=$(date +%s); hs "" ok; t=$(( $(date +%s) - s0 ))
 test -n "$heir" && ps -p "$heir" > /dev/null && test $rc = 1 && grep -qx "linuxfs-mount: refused: another mount of $E is under way" "$M/plan" && test ! -e "$M/fdcli.log"
@@ -817,7 +818,7 @@ trust() { # WHAT HELPER MANIFEST LIBFUSE: root's mount with those (empty: the de
 }
 refused() { # WHAT: the mount was refused with the fixed reason, and neither mount_macfuse nor the CLI ran
   [ $rc = 1 ] && grep -qx "linuxfs-mount: refused: macFUSE's install path is writable by a user" "$M/plan" && [ ! -e "$M/fdcli.log" ] &&
-    ! ls "$TR"/*/mhelper*.log "$D/drop/mhelper.log" > /dev/null 2>&1; ok $? "root: $1: refused with a fixed reason; mount_macfuse and the CLI never run (rc $rc: $(tail -n 2 "$M/plan" | tr '\n' ';'))"
+    ! ls "$TR"/*/mhelper*.log "$D/drop/mhelper.log" > /dev/null 2>&1 || false; ok $? "root: $1: refused with a fixed reason; mount_macfuse and the CLI never run (rc $rc: $(tail -n 2 "$M/plan" | tr '\n' ';'))"
 }
 cp "$MF/5.5.0-mavericks.2.plist" "$TR/ok/manifest.plist"
 trust x "$TR/ok/mhelper"
@@ -861,7 +862,7 @@ fm=$(mount | grep -F " on $V/NAME (")
 [ $rc != 0 ] && grep -q '^attached 0$' "$D/drop/mhelper.log" && [ -n "$fm" ]; ok $? "a volume on MNT that is not root's mount is never force-unmounted (rc $rc, '$fm')"
 fd9=$(hdiutil info | awk -v p="$D/drop/mhelper.img" '/^image-path/ { sub(/^image-path[ \t]*:[ \t]*/, ""); cur = ($0 == p) } cur && /^\/dev\/disk[0-9]+[ \t]/ { print $1; exit }')
 [ -z "$fd9" ] || hdiutil detach -quiet -force "$fd9" 2>/dev/null
-# spec: Task 16f (root-daemon design §3) -- f_owner 0 no longer tells one root mount from another; the lock and the pre-check do: a
+# spec: tools/fs.c roots_mounted -- f_owner 0 no longer tells one root mount from another; the lock and the pre-check do: a
 #       failed request only ever unmounts its own. Root's live mount of $E on MNT refuses a second request before the CLI runs, and
 #       its failure path (here forced: the helper's status 5) never reaches unmount(2) (the drop build says "unmount-attempt MNT")
 printf 'macfuse_ext4\t/dev/%s\t%s\t0\n' "$E" "$V/NAME" > "$M/mnttab"
@@ -871,7 +872,7 @@ ok $? "root plan (helper stand-in): a live root mount of $E is never unmounted b
 rm -f "$D/drop/mhelper.mnttab"; : > "$D/drop/mhelper.mnttab"
 HS_ENV="LINUXFS_FS_TEST_MNTTAB=$D/drop/mhelper.mnttab"; hs "mounted 5" ok; unset HS_ENV
 test $rc != 0 && grep -qx "unmount-attempt $V/NAME" "$M/plan"; ok $? "and a request whose own mount landed before it failed unmounts that mount (rc $rc: $(grep '^unmount' "$M/plan"))"
-# spec: Task 16j (root-daemon design §1, I5, R2, M2; revision 4) -- the console user's mount program asks root's daemon first, at
+# spec: tools/fs.c ask_mountd -- the console user's mount program asks root's daemon first, at
 #       LINUXFS_MOUNTD_SOCK: tests/lib/mountd-stub.pl stands in for it, and LINUXFS_MOUNTD_PEER_UID names its uid in place of root's.
 #       It falls back to its own path only while nothing was touched: no daemon, no hi, user, or silence or EOF before begin
 MS=$M/mountd.sock; ML=$M/mountd.log
@@ -880,8 +881,9 @@ md() { # STEP...: the stand-in daemon in the background ($mdpid), logging to $ML
   /usr/bin/perl "$ROOT/tests/lib/mountd-stub.pl" "$MS" "$ML" "$@" & mdpid=$!
   i=0; while test ! -e "$MS.ready" && test $i -lt 50; do sleep 0.1; i=$((i + 1)); done; }
 mdstop() { kill "$mdpid" 2>/dev/null; wait "$mdpid" 2>/dev/null; mdpid=; }
-ask() { # ARGS...: the mount role as the console user, asking the stand-in (ASK_ROOT=1: root required, no stand-in uid; ASK_ENV adds
-        # to its environment; ASK_SOCK names another socket path); rc, stderr in $M/ask.err, seconds taken in $t
+# spec: tools/fs.c ask_mountd -- ask ARGS...: the mount role as the console user, asking the stand-in (ASK_ROOT=1: root required, no stand-in uid; ASK_ENV adds
+#   to its environment; ASK_SOCK names another socket path); rc, stderr in $M/ask.err, seconds taken in $t
+ask() {
   if test -n "${ASK_ROOT:-}"; then pu="-u LINUXFS_MOUNTD_PEER_UID"; else pu="LINUXFS_MOUNTD_PEER_UID=$(id -u)"; fi
   s0=$(date +%s)
   mt env $pu LINUXFS_MOUNTD_SOCK="${ASK_SOCK:-$MS}" LINUXFS_MNTTAB="$M/ask9.mnttab" ${ASK_ENV:-} "$MD" "$@" > /dev/null 2> "$M/ask.err"; rc=$?
@@ -934,7 +936,7 @@ test $rc = 0 && cliran; ok $? "ask: user<TAB>busy after hi → the CLI runs (rc 
 rm -f "$MS"
 ask /dev/disk9 /tmp/m
 test $rc = 0 && cliran; ok $? "ask: no socket → the CLI runs (rc $rc: $(askerr))"
-# spec: Task 16j (revision 4, the controller's ruling) -- /var/run is root:daemon 0775, so the socket could be replaced: the client
+# spec: tools/fs.c ask_mountd -- /var/run is root:daemon 0775, so the socket could be replaced: the client
 #       requires its peer to be uid 0 (getpeereid) before it sends or reads anything, and any other listener is no daemon
 md say:hi drain	# a hi first, so a client that skipped the check would send its request
 ASK_ROOT=1; ask /dev/disk9 /tmp/m; unset ASK_ROOT; mdstop
@@ -948,14 +950,14 @@ md stale
 ask /dev/disk9 /tmp/m; mdstop
 test -S "$MS" && test $rc = 0 && cliran && grep -q 'Connection refused' "$M/ask.err"
 ok $? "ask: a stale socket file (nothing listening) → the CLI runs (rc $rc: $(askerr))"
-# spec: task-16j-findings-r0.md m4 -- connect follows a symlink, so one at the socket path could lead to another root socket: the path
+# spec: tools/fs.c ask_mountd -- connect follows a symlink, so one at the socket path could lead to another root socket: the path
 #       itself must be a socket of root's (best effort: lstat before connect)
 md say:hi read 'say:no\t3\tnot this service'
 rm -f "$M/link.sock"; ln -s "$MS" "$M/link.sock"
 ASK_SOCK=$M/link.sock; ask /dev/disk9 /tmp/m; unset ASK_SOCK; mdstop
 ! grep -qx connected "$ML" && test $rc = 0 && cliran && grep -q 'not a socket' "$M/ask.err"
 ok $? "ask: a symlink at the socket path (to a socket of the right uid) is not followed: the CLI runs (rc $rc: $(tr '\n' ';' < "$ML"); $(askerr))"
-# spec: task-16j-findings-r0.md m1 -- ok before begin claims a mount: never the user's own path over it
+# spec: tools/fs.c ask_mountd -- ok before begin claims a mount: never the user's own path over it
 md say:hi read say:ok
 ask /dev/disk9 /tmp/m; mdstop
 test $rc = 1 && ! cliran; ok $? "ask: hi, then ok without begin → exit 1, and the CLI never runs (rc $rc: $(askerr))"
@@ -988,16 +990,17 @@ md drain
 FP_ENV="LINUXFS_MOUNTD_SOCK=$MS LINUXFS_MOUNTD_PEER_UID=$(id -u)" fplan "$F2" "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
 mdstop
 test $rc = 0 && ! grep -qx connected "$ML"; ok $? "ask: the root plan (drop build) never connects (rc $rc: $(cat "$ML" 2>/dev/null | tr '\n' ';'))"
-# spec: Task 16j (root-daemon design I4, N3, N5) -- the daemon's deadline is SIGTERM: root's path then stops the CLI's group, unmounts
+# spec: tools/fs.c stop_group -- the daemon's deadline is SIGTERM: root's path then stops the CLI's group, unmounts
 #       its own mount (mounted_on = 1) and stops mount_macfuse, bounded, and exits 1. The handler only sets a flag, without SA_RESTART,
 #       so every wait sees EINTR or the flag
 grp_gone() { # PGID: no live process is left in that group (bounded, 3 s)
   test -n "$1" || return 1
   i=0; while ps -axo pgid=,stat= | awk -v g="$1" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }' && test $i -lt 30; do sleep 0.1; i=$((i + 1)); done
   test $i -lt 30 || return 1
-  test "$1" != "$lastcg" || lastcg=; }	# gone: never killed again by number at exit (findings-r1 n1)
-hst() { # HELPER-MODE CLI-MODE FILE PATTERN: root's mount with both stand-ins, in the background; once FILE has a line matching
-        # PATTERN (bounded, 10 s), SIGTERM; rc, the seconds from the signal to its end in $t, output in $M/plan; HS_ENV adds to its environment
+  test "$1" != "$lastcg" || lastcg=; }	# gone: never killed again by number at exit
+# spec: tools/fs.c on_sigterm -- hst HELPER-MODE CLI-MODE FILE PATTERN: root's mount with both stand-ins, in the background; once FILE has a line matching
+#   PATTERN (bounded, 10 s), SIGTERM; rc, the seconds from the signal to its end in $t, output in $M/plan; HS_ENV adds to its environment
+hst() {
   rm -f "$D/drop/mhelper.log" "$M/fdcli.log"
   i=0; while ! lockfree && test $i -lt 100; do sleep 0.1; i=$((i + 1)); done	# an earlier case's heir may still hold the disk's lock
   if test -n "$1"; then echo "$1" > "$D/drop/mhelper.mode"; else rm -f "$D/drop/mhelper.mode"; fi
@@ -1036,14 +1039,14 @@ hst nofd ok "$D/drop/mhelper.log" '^pid '
 hp=$(sed -n 's/^pid //p' "$D/drop/mhelper.log"); cg=$(pgid_of)
 test $rc = 1 && test $t -lt 5 && grp_gone "$cg" && test -n "$hp" && gone "$hp" && grep -q 'stopped by SIGTERM' "$M/plan"
 ok $? "root plan (helper stand-in): SIGTERM while waiting for the device → exit 1 within 5 s, the CLI group ($cg) and the stand-in mount helper ($hp) are gone ($t s, rc $rc: $(tail -n 3 "$M/plan" | tr '\n' ';'))"
-# spec: task-16j-findings-r0.md I1 -- once ok is decided root's path blocks SIGTERM: a SIGTERM after the success path's last check
+# spec: tools/fs.c on_sigterm -- once ok is decided root's path blocks SIGTERM: a SIGTERM after the success path's last check
 #       (LINUXFS_FS_TEST_OK_PAUSE: the drop build says "ok-pause" there and sleeps) is held to the end; the program exits 0 with
 #       its mount, never 1 with the mount left in place
 : > "$D/drop/mhelper.mnttab"
 HS_ENV="LINUXFS_FS_TEST_MNTTAB=$D/drop/mhelper.mnttab LINUXFS_FS_TEST_OK_PAUSE=2"; hst "mounted 0" ok "$M/plan" '^ok-pause'; unset HS_ENV
 test $rc = 0 && test $t -lt 5 && ! grep -q '^unmount-attempt' "$M/plan" && grep -q '^ok-pause' "$M/plan" && grep -q "^macfuse_ext4	/dev/$E	$V/NAME	0" "$D/drop/mhelper.mnttab"
 ok $? "root plan (helper stand-in): SIGTERM after ok is decided → exit 0 with the mount in place, no unmount ($t s, rc $rc: $(tail -n 3 "$M/plan" | tr '\n' ';'))"
-# spec: task-16j-findings-r0.md I2 (the controller's ruling) -- under SIGTERM the CLI's group still gets up to 5 s to end on its SIGTERM (LKL's
+# spec: tools/fs.c stop_group -- under SIGTERM the CLI's group still gets up to 5 s to end on its SIGTERM (LKL's
 #       umount and sync) before SIGKILL: a stand-in lklfuse that takes 2 s to end is never killed
 hst nostatus slowterm "$M/fdcli.log" '^lingerer '
 hp=$(sed -n 's/^pid //p' "$D/drop/mhelper.log"); lp=$(sed -n 's/^lingerer //p' "$M/fdcli.log"); cg=$(pgid_of)
@@ -1052,6 +1055,6 @@ ok $? "root plan (helper stand-in): SIGTERM: a CLI group member that ends 2 s af
 hs "" ok
 test $rc = 0 && test "$(grep -c '^cli-pgid ' "$M/plan")" = 1 && grep -qE '^cli-pgid [0-9]+$' "$M/plan" && test "$(pgid_of)" = "$(sed -n 's/^pgid //p' "$M/fdcli.log")"
 ok $? "root plan (helper stand-in): cli-pgid: one cli-pgid N line, N the CLI stand-in's process group (rc $rc: $(grep '^cli-pgid' "$M/plan" | tr '\n' ' '); stand-in's $(grep '^pgid' "$M/fdcli.log"))"
-! strings "$D/linuxfs-fs" | grep -qE 'LINUXFS_FS_TEST|unmount-attempt'; ok $? "the shipped build carries no LINUXFS_FS_TEST_* code and no unmount-attempt line"
-! grep -q 'LINUXFS_FS_TEST' "$ROOT"/build/*.sh; ok $? "no build script defines LINUXFS_FS_TEST_DROP"
+! strings "$D/linuxfs-fs" | grep -qE 'LINUXFS_FS_TEST|unmount-attempt' || false; ok $? "the shipped build carries no LINUXFS_FS_TEST_* code and no unmount-attempt line"
+! grep -q 'LINUXFS_FS_TEST' "$ROOT"/build/*.sh || false; ok $? "no build script defines LINUXFS_FS_TEST_DROP"
 echo "1..$n"; exit $bad

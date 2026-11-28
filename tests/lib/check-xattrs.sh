@@ -2,9 +2,9 @@
 # platform: host-agnostic -- Linux only (debugfs); exits 77 elsewhere
 #   usage: check-xattrs.sh DIR [TAG]
 #          DIR holds tests/lib/xattr-images.sh's four images (ext4-xa-ours.img, -netatalk, -fruit, -mixed) after a Mac
-#          has written them through linuxfs: the smoke (Task 19) sets a Finder label and the tag TAG (default Parity)
+#          has written them through linuxfs: the smoke sets a Finder label and the tag TAG (default Parity)
 #          on each image's f, on the mixed image's o and s too, and on a file new it makes on the mixed image. Checks,
-#          reading the images with debugfs, that each landed in that file's own scheme (spec: item 7; patch 0013):
+#          reading the images with debugfs, that each landed in that file's own scheme (patch 0013):
 #            ours      f, mixed o:  user.com.apple.FinderInfo, and the tag in user.com.apple.metadata:_kMDItemUserTags
 #            netatalk  f, mixed f:  the Finder Info in the blob user.org.netatalk.Metadata (still 402 bytes, still
 #                                   netatalk's header, the Finder Info at 122), the tag in user.com.apple.metadata:...
@@ -27,7 +27,7 @@ TAGS=user.com.apple.metadata:_kMDItemUserTags TAGS_STREAM="user.DosStream.com.ap
 
 ok() { echo "ok - $*"; }
 nok() { echo "not ok - $*"; rc=1; }
-# get IMG FILE NAME: the xattr's value into $t/v; false when FILE has no such xattr (debugfs then leaves an empty
+# spec: patches/lkl/0013-lklfuse-darwin-macxattrs.patch -- get IMG FILE NAME: the xattr's value into $t/v; false when FILE has no such xattr (debugfs then leaves an empty
 #   file; no value checked here is ever empty)
 get() {
   rm -f "$t/v"
@@ -37,7 +37,7 @@ get() {
 hex() { od -An -tx1 -v -j "$1" -N "$2" "$t/v" | tr -d ' \n'; }
 size() { wc -c < "$t/v" | tr -d ' '; }
 
-# finderinfo WHAT OFF PLANTED: the Finder Info at OFF in $t/v has a label, and type and creator kept when PLANTED is 1
+# spec: patches/lkl/0013-lklfuse-darwin-macxattrs.patch -- finderinfo WHAT OFF PLANTED: the Finder Info at OFF in $t/v has a label, and type and creator kept when PLANTED is 1
 finderinfo() {
   b9=$(hex $(($2 + 9)) 1)
   if test $((0x$b9 & 14)) -ne 0; then ok "$1: a label is set (frFlags 0x$(hex $(($2 + 8)) 2))"
@@ -48,7 +48,7 @@ finderinfo() {
   fi
 }
 
-# check IMG FILE SCHEME PLANTED
+# spec: patches/lkl/0013-lklfuse-darwin-macxattrs.patch -- check IMG FILE SCHEME PLANTED
 check() {
   img=$d/$1 w="$1 /$2 ($3)"
   case $3 in

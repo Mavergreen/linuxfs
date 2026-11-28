@@ -19,7 +19,7 @@
 #       Linux's ids, refuses the user's write to Linux root's 0644 file, and gives what the user makes to the user; a label with a slash or a control
 #       character gets a safe /Volumes name; the encrypted APFS fixture shows the password dialog (screenshot), times out
 #       with no mount, mounts through --password-stdin and the keeper's --offer, then from the login keychain with no dialog;
-#       then the HFS+ parity census (tests/lib/parity.sh parity_census_all; PARITY_STALL_N=0: item 3's loop is done with), which records, and gates only the items it
+#       then the HFS+ parity census (tests/lib/parity.sh parity_census_all, whose header numbers its items; PARITY_STALL_N=0: item 3's loop is done with), which records, and gates only the items it
 #       checks (item 1, Unicode names: on HFS+ and each linuxfs volume, created, listed and opened by both forms alike,
 #       and every linuxfs census mount's lklfuse finding names exactly; item 4's held unmounts and ejects; item 5: Spotlight's indexing steps when the
 #       guest will index the HFS+ control, .fseventsd on a linuxfs volume as on HFS+ and no fseventsd, mds or mdworker refused
@@ -48,7 +48,7 @@
 set -u
 # spec: tests/lib/parity.sh PARITY_CENSUS_MIN -- the census's deadline counts from the smoke's start
 PARITY_T0=$(date +%s)
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-13b-brief.md item 5 -- system.log is returned from here on (syslog_since)
+# spec: tests/lib/parity.sh syslog_since -- system.log is returned from here on (syslog_since)
 LOG0=$(wc -l < /var/log/system.log 2> /dev/null | tr -d ' ') LOGHEAD=$(head -n 1 /var/log/system.log 2> /dev/null)
 case "$(sw_vers -productVersion 2>/dev/null)" in 10.9*) ;; *) echo "not Mac OS X 10.9 -- skipping"; exit 77 ;; esac
 [ $# -eq 3 ] || { echo "usage: smoke-mavericks.sh VERSION IN OUT -- skipping"; exit 77; }
@@ -68,7 +68,7 @@ check() {
   if "$@" > "$W/step-$((n + 1)).log" 2>&1; then ok "$what"; return 0; fi
   notok "$what (log follows)"; sed 's/^/# /' "$W/step-$n.log"; return 1
 }
-# a die before finish can run (finish_ready: W made afresh and CRASH0 taken) only says why and exits
+# spec: tests/parity-test.sh smoke_die_before_setup -- a die before finish can run (finish_ready: W made afresh and CRASH0 taken) only says why and exits
 die() { notok "$1"; test -n "${finish_ready:-}" || exit 1; finish; }
 # spec: tests/smoke-mavericks.sh header -- a hang fails: every wait is bounded, in tenths of a second
 bounded() {
@@ -90,9 +90,9 @@ crashes() { ls "$HOME"/Library/Logs/DiagnosticReports/lklfuse_* /Library/Logs/Di
 mountpoint_of() { "$L" status | awk -F"$tab" -v s="$1" '$2 == s { print $3; exit }'; }
 pid_of() { "$L" status | awk -F"$tab" -v s="$1" '$2 == s { print $1; exit }'; }
 finish() {
-  # a signal during finish does not start it again
+  # spec: tests/parity-test.sh smoke_finish_untraps_first -- a signal during finish does not start it again
   trap - INT TERM HUP
-  # spec: tests/lib/parity.sh census_fsu_abort -- Task 16e-fix round 1: a census_busy_cycles fs_usage (root's) left by a signal
+  # spec: tests/lib/parity.sh census_fsu_abort -- a census_busy_cycles fs_usage (root's) left by a signal
   #       or a die is stopped first
   test -z "${parity_lib:-}" || census_fsu_abort
   test -z "${na_made:-}" || nonadmin_remove > /dev/null 2>&1
@@ -114,7 +114,7 @@ finish() {
 [ "$(id -u)" != 0 ] || { echo "run this as the guest's user, not root: volumes are mounted by users" >&2; exit 1; }
 rm -rf "$W"; mkdir -p "$W/img" "$W/mnt" || exit 1
 CRASH0=$(crashes)
-# a signalled smoke (the job cancelled or timed out, ssh dropped) still runs finish: its cleanup, fs_usage's stop, the
+# spec: tests/parity-test.sh smoke_traps_signals -- a signalled smoke (the job cancelled or timed out, ssh dropped) still runs finish: its cleanup, fs_usage's stop, the
 #   copyback; set only now, with what finish reads in place (finish takes it away first)
 finish_ready=1
 trap 'notok "the smoke was signalled"; finish' INT TERM HUP
@@ -182,14 +182,15 @@ mount_type_is() {  # MOUNTPOINT TYPE: mount shows MOUNTPOINT as (TYPE, ...); pri
   l=$(mount | grep -F " on $1 ("); echo "$l"
   printf '%s\n' "$l" | grep -qF " on $1 ($2, "
 }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-15-brief.md Step 1 -- item 5: cli/linuxfs passes its SHARE_OPT (root's
+# spec: cli/linuxfs share_opt -- item 5: cli/linuxfs passes its SHARE_OPT (root's
 #       fseventsd and mds let in) only to a user macFUSE lets share a mount (in its admin_group, or allow_other on); one
 #       outside both must still mount, without it. lfs_nonadmin is that user: made with dscl (hidden, staff alone, its
 #       home NAH under W), used after the census, and removed before the before-login section, or by finish.
 NA=lfs_nonadmin NAH=$W/nonadmin na_made= na_uid=
 share_opt_of() { sed -n 's/^SHARE_OPT=//p' "$1" | head -n 1; }   # CLI: the SHARE_OPT the installed CLI passes
-lklfuse_opts_of() {  # UID MOUNTPOINT: the -o of the lklfuse UID runs serving MOUNTPOINT (its command's last argument),
-  #                   whole: everything after " -o " but the image and MOUNTPOINT (volname may hold a space: "my data")
+# spec: tests/parity-test.sh smoke_lklfuse_opts_whole -- lklfuse_opts_of UID MOUNTPOINT: the -o of the lklfuse UID runs serving MOUNTPOINT (its command's last argument),
+#   whole: everything after " -o " but the image and MOUNTPOINT (volname may hold a space: "my data")
+lklfuse_opts_of() {
   bounded 100 ps -axww -o uid=,command= 2> /dev/null < /dev/null | awk -v u="$1" -v m=" $2" '$1 == u && /lklfuse/ && !/awk/ && length($0) > length(m) && substr($0, length($0) - length(m) + 1) == m {
     i = index($0, " -o "); if (!i) exit
     r = substr($0, i + 4); r = substr(r, 1, length(r) - length(m)); sub(/ [^ ]*$/, "", r); print r; exit }'
@@ -205,8 +206,9 @@ nonadmin_unshared() {  # macFUSE's allow_other is off, and NA is outside its adm
   test "$ao" = 0 && test -n "$ag" && test -n "$gs" || return 1
   for g in $gs; do test "$g" != "$ag" || return 1; done
 }
-nonadmin_make() {  # IMAGE: NA made (na_made set before dscl is asked, so finish removes even a half-made one), hidden and
-  #                  in staff alone, its home NAH holding a copy of IMAGE and mnt/; none made when NA exists already
+# spec: tests/parity-test.sh smoke_nonadmin_make -- nonadmin_make IMAGE: NA made (na_made set before dscl is asked, so finish removes even a half-made one), hidden and
+#   in staff alone, its home NAH holding a copy of IMAGE and mnt/; none made when NA exists already
+nonadmin_make() {
   bounded 100 dscl . -read "/Users/$NA" > /dev/null 2>&1; nrc=$?
   if test "$nrc" -eq 0; then echo "$NA exists already: neither made nor removed here"; return 1; fi
   if test "$nrc" -eq 124; then echo "dscl did not answer within 10 s"; return 1; fi
@@ -219,12 +221,13 @@ nonadmin_make() {  # IMAGE: NA made (na_made set before dscl is asked, so finish
     dscl . -create "$u" NFSHomeDirectory "$3" && dscl . -create "$u" IsHidden 1 &&
     mkdir -p "$3/mnt" && cp "$4" "$3/ext4.img" && chown -R "$2:20" "$3"' _ "$NA" "$na_uid" "$NAH" "$1"
 }
-nonadmin_unmount() {  # NAH/mnt unmounted once (no retry, never forced) by root's diskutil, which DiskArbitration lets do
-  #                    what it may refuse a user neither at the console nor an admin; said; its lklfuse gone within 30 s
+# spec: tests/parity-test.sh smoke_nonadmin_unmount_once -- nonadmin_unmount NAH/mnt unmounted once (no retry, never forced) by root's diskutil, which DiskArbitration lets do
+#   what it may refuse a user neither at the console nor an admin; said; its lklfuse gone within 30 s
+nonadmin_unmount() {
   echo "unmounted by: sudo -n diskutil unmount $NAH/mnt"
   bounded 600 sudo -n diskutil unmount "$NAH/mnt" || return 1
   bounded 300 sh -c 'while ps -axww -o uid=,command= | awk -v u="$1" -v m=" $2" '"'"'$1 == u && /lklfuse/ && !/awk/ && substr($0, length($0) - length(m) + 1) == m { f = 1 } END { exit !f }'"'"'; do sleep 0.1; done' _ "$na_uid" "$NAH/mnt" || { echo "an lklfuse still serves $NAH/mnt"; return 1; }
-  ! mount | grep -qF " on $NAH/mnt ("
+  ! mount | grep -qF " on $NAH/mnt (" || false
 }
 nonadmin_remove() {  # NA and NAH removed, if this smoke made NA; NAH kept while its volume is mounted (never unmounted here)
   test -n "${na_made:-}" || return 0
@@ -255,7 +258,7 @@ done
 gunzip -c "$IN/apfs.img.gz" > "$W/img/apfs.img" || die "cannot unpack $IN/apfs.img.gz"
 cp "$W/img/apfs.img" "$W/apfs.before"
 img=$W/img/apfs.img m=$W/mnt/apfs; mkdir -p "$m"
-# (item 7: mkapfs makes it case-insensitive, so the probe's fourth field says nocase)
+# spec: tools/probe.c apfs_label -- mkapfs makes it case-insensitive, so the probe's fourth field says nocase
 check "apfs: linuxfs-probe names it, by its volume, and says nocase" sh -c 'test "$("$1" "$2")" = "$(printf "apfs\tTime Machine\t\tnocase")"' _ "$P/libexec/linuxfs-probe" "$img"
 check "apfs: linuxfs mount" bounded 600 "$L" mount "$img" "$m"
 check "apfs: mount shows it as macfuse_apfs" mount_type_is "$m" macfuse_apfs
@@ -333,14 +336,14 @@ kill_lklfuse() {
   bounded 300 sh -c 'while ps -p "$1" > /dev/null; do sleep 0.1; done' _ "$1"
 }
 mounted_by_root() { l=$(mount | grep -F " on $1 ("); echo "$l"; [ -n "$l" ] && ! echo "$l" | grep -q "mounted by"; }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-12-brief.md Step 2 -- who holds a volume: sudo -n lsof on its mount point,
+# spec: tests/parity-test.sh smoke_da_unmount_sudo_lsof -- who holds a volume: sudo -n lsof on its mount point,
 #       every user's open files on that filesystem, root's too (the directory walk it replaces, run as the user, saw only
 #       the user's own). With DISK, also DiskArbitration's view of the disk, the mount table's line for MOUNTPOINT and
 #       who has the disk's devices open: a linuxfs volume still mounted where DiskArbitration says it is not was item 4's
-#       spurious busy eject (push A, task-12-report.md): its mount was named linuxfs@rdiskN (f_mntfromname, item 6), so
+#       spurious busy eject (seen on CI): its mount was named linuxfs@rdiskN (f_mntfromname), so
 #       DiskArbitration untied it from its disk at the next mount or unmount of any volume, and the disk's eject then
 #       unmounted nothing and failed busy under the lklfuse still serving it. DiskArbitration's mounts are now named
-#       /dev/diskN (Task 16), as HFS+'s are
+#       /dev/diskN, as HFS+'s are
 holders() {  # MOUNTPOINT [DISK]
   echo "#   sudo -n lsof $1:"; bounded 300 sudo -n lsof "$1" 2>&1 < /dev/null | sed 's/^/#     /' | head -n 20
   test -n "${2:-}" || return 0
@@ -353,9 +356,8 @@ holders() {  # MOUNTPOINT [DISK]
   # shellcheck disable=SC2086  # the device nodes are words
   echo "#   sudo -n lsof$hdv:"; test -z "$hdv" || bounded 300 sudo -n lsof $hdv 2>&1 < /dev/null | sed 's/^/#     /' | head -n 20
 }
-# spec: docs/superpowers/specs/2026-11-25-hfs-parity-design.md item 4, Proof ("0 if HFS+ shows 0, in which case no retries are
-#       left in the smoke"), and the final review's ruling (r0 I2): HFS+ showed 0 of 20 busy (pushes A and C) and ext4 0 of 20
-#       (F2, G), so a busy volume is not retried: CMD once, its output printed; when it fails, who holds MOUNTPOINT (holders)
+# spec: tests/parity-test.sh smoke_eject_fails_once -- HFS+ showed 0 of 20 busy on CI, and ext4 0 of 20, so no retries are
+#       left in the smoke: a busy volume is not retried, as HFS+'s would not need one: CMD once, its output printed; when it fails, who holds MOUNTPOINT (holders)
 #       and the stop-and-ask's marker, and the failure stands (not ok), as a user's eject that fails would
 busy_once() {  # MOUNTPOINT DISK|"" CMD...
   bo_mp=$1 bo_d=$2; shift 2
@@ -364,12 +366,12 @@ busy_once() {  # MOUNTPOINT DISK|"" CMD...
   echo "# $* failed; who holds $bo_mp:"; holders "$bo_mp" $bo_d
   stop_and_ask "$bo_mp" "$*" "$bo_o" "${bo_was:-}"; return "$bo_rc"
 }
-# spec: docs/superpowers/plans/2026-11-25-hfs-parity.md 16l-push Step 3 -- the user's unmount or eject of root's mount refused is
-#       the stop-and-ask (risk 1 of the amendment), not a busy volume's flake: when CMD failed (busy_once), when MOUNTPOINT is still
+# spec: tests/parity-test.sh smoke_stop_and_ask_unmount -- the user's unmount or eject of root's mount refused is
+#       the stop-and-ask, not a busy volume's flake: when CMD failed (busy_once), when MOUNTPOINT is still
 #       root's, or was before CMD (WAS, mount's line then: da_eject's ej_was, so an eject that unmounted the volume and was
 #       refused the disk), one fixed marker line: always when diskutil says privilege or permitted; else when nothing says
 #       busy (diskutil's busy or in use, or a holder in sudo -n lsof). A dissent alone is not busy: DiskArbitration words
-#       its own refusals as dissents (r1 m1)
+#       its own refusals as dissents
 stop_and_ask() {  # MOUNTPOINT CMD OUTPUT [WAS]
   if mounted_by_root "$1" > /dev/null; then sa_how="was refused"
   elif test -n "${4:-}" && ! printf '%s\n' "$4" | grep -q 'mounted by'; then sa_how=": the volume was unmounted, the eject was refused"
@@ -380,12 +382,12 @@ stop_and_ask() {  # MOUNTPOINT CMD OUTPUT [WAS]
   *) test -z "$(bounded 300 sudo -n lsof "$1" 2> /dev/null < /dev/null | sed 1d)" || return 0 ;;
   esac
   case $sa_how in :*) ;; *) sa_how=" $sa_how" ;; esac
-  echo "STOP-AND-ASK: the user's $2 of root's mount at $1$sa_how (risk 1 of the amendment): $(printf '%s' "$3" | tr '\n' ' ' | sed 's/ *$//')"
+  echo "STOP-AND-ASK: the user's $2 of root's mount at $1$sa_how (not a busy volume): $(printf '%s' "$3" | tr '\n' ' ' | sed 's/ *$//')"
 }
 da_unmount() { busy_once "$1" "" diskutil unmount "$1"; }  # MOUNTPOINT
 login_unmount() { bounded 600 sudo -n diskutil unmount "$1" && ! mount | grep -qF " on $1 ("; }
 # spec: cli/linuxfs image_lock -- login_lock IMG DEV: the lock file the CLI takes for DEV, a disk hdiutil attached from IMG: in
-#       _linuxfs's lock directory, named for IMG's inode and device, with -sN for a partition. (Task 19b: since Task 16 every
+#       _linuxfs's lock directory, named for IMG's inode and device, with -sN for a partition. (Since every
 #       DiskArbitration mount after login is root's and _linuxfs's too, so that directory holds many locks; the first is
 #       not DEV's)
 login_lock() {
@@ -397,15 +399,17 @@ login_eject() {  # whole disk: ejected, and no _linuxfs lklfuse within 10 s
   bounded 600 sudo -n diskutil eject "$1" || return 1
   j=0; while [ -n "$(lklfuses | awk '$1 == "_linuxfs"')" ]; do j=$((j + 1)); [ $j -le 100 ] || { lklfuses; return 1; }; sleep 0.1; done
 }
-da_eject() {  # whole disk, mount point: the user's eject (no sudo); first, for da_lklfuse_gone, whether MP was mounted (ej_was) and the
-  #             pids of the lklfuse serving it (ej_pids: root's mount's, by its record; else the user path's, by its command)
+# spec: tests/parity-test.sh da_cycle_eject_split -- da_eject whole disk, mount point: the user's eject (no sudo); first, for da_lklfuse_gone, whether MP was mounted (ej_was) and the
+#   pids of the lklfuse serving it (ej_pids: root's mount's, by its record; else the user path's, by its command)
+da_eject() {
   ej_was=$(mount | grep -F " on $2 (")
   ej_pids=$(root_lklfuse_of "$2"); test -n "$ej_pids" || ej_pids=$(lklfuse_on "$2" | awk '{ print $2 }')
   bo_was=$ej_was; busy_once "$2" "$1" diskutil eject "$1"; ej_rc=$?; bo_was=; return "$ej_rc"
 }
 pid_gone() { while ps -p "$1" > /dev/null 2>&1; do sleep 0.1; done; }  # PID
-da_lklfuse_gone() {  # MP: after da_eject, each of its ej_pids gone (30 s each), and no lklfuse whose command ends in MP within 10 s;
-  #                  a mounted MP with no pid found (no record read: sudo refused) is not ok, said, never passed at once
+# spec: tests/parity-test.sh smoke_lklfuse_gone_no_pids -- da_lklfuse_gone MP: after da_eject, each of its ej_pids gone (30 s each), and no lklfuse whose command ends in MP within 10 s;
+#   a mounted MP with no pid found (no record read: sudo refused) is not ok, said, never passed at once
+da_lklfuse_gone() {
   test -n "$ej_pids" || test -z "$ej_was" || { echo "no lklfuse to wait on: no record of root's names $1, and no lklfuse's command ends in it (mount had: $ej_was)"; return 1; }
   for p in $ej_pids; do bounded 300 pid_gone "$p" || { echo "lklfuse $p still runs"; return 1; }; done
   j=0; while [ -n "$(lklfuse_on "$1")" ]; do
@@ -415,9 +419,9 @@ da_lklfuse_gone() {  # MP: after da_eject, each of its ej_pids gone (30 s each),
 }
 rw_works() { echo da > "$1/da-file" && [ "$(cat "$1/da-file")" = da ] && mkdir "$1/da-dir" && echo two > "$1/da-dir/f" && [ "$(cat "$1/da-dir/f")" = two ]; }
 rw_reads() { [ "$(cat "$1/da-file")" = da ] && [ "$(cat "$1/da-dir/f")" = two ]; }
-# spec: docs/superpowers/specs/2026-11-25-hfs-parity-design.md item 6, Proof -- "Ignore ownership" checked (noowners, no /etc/fstab
-#   owners line): ls -ln shows MP/da-file, which the user wrote, as the user's ids, as HFS+ shows an external disk's files (lklfuse's
-#   uid=99,gid=99 read as the caller's); owners_case shows Linux's ids with it unchecked
+# spec: README.md "Ownership" -- "Ignore ownership" checked (noowners, no /etc/fstab owners line): ls -ln shows MP/da-file, which the user
+#   wrote, as the user's ids, as HFS+ shows an external disk's files (lklfuse's uid=99,gid=99 read as the caller's); owners_case shows
+#   Linux's ids with it unchecked
 da_user_ids() {  # MP
   dui=$(ls -ln "$1/da-file" | awk '{ print $3, $4 }'); echo "ls -ln: ${dui:-nothing} (want $(id -u) $(id -g))"
   test "$dui" = "$(id -u) $(id -g)"
@@ -438,7 +442,7 @@ cleanup_disk() {
   [ -z "$disk" ] || { bounded 600 diskutil eject "$disk" > /dev/null 2>&1 || bounded 300 hdiutil detach "$disk" > /dev/null 2>&1; }
   disk=
 }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/push-d-debug.md -- push D's phantom mounts: DiskArbitration said Mounted: Yes with nothing
+# spec: tests/parity-test.sh census_da_root_phantom -- the phantom mounts CI saw: DiskArbitration said Mounted: Yes with nothing
 #       mounted, after macFUSE refused the mount (mount_macfuse: failed ... Operation not permitted). A mount is there only when the
 #       mount table has it too: /dev/DEV on MP, of the bundle's type
 da_mount_true() {  # DEV MP FS
@@ -447,21 +451,21 @@ da_mount_true() {  # DEV MP FS
   echo "DiskArbitration: Mounted: $dmt_m; mount: ${dmt_l:-nothing from /dev/${1#/dev/} on $2}"
   test "$dmt_m" = Yes && test -n "$dmt_l"
 }
-# system.log's position (LINES|FIRST-LINE), for syslog_since
-# Task 19b: printf, not echo: 10.9's /bin/sh (bash 3.2, POSIX mode, xpg_echo) would turn a backslash in the first line (sudo's
-#   COMMAND= lines carry printf "%s\n") into something else, and the position would never match system.log again
+# platform: 10.9's /bin/sh is bash 3.2 in POSIX mode with xpg_echo, whose echo rewrites a backslash (sudo's COMMAND= lines
+#   carry printf "%s\n"): so system.log's position (LINES|FIRST-LINE, for syslog_since) is made by printf, or it
+#   would never match system.log again
 log_pos() { printf '%s|%s\n' "$(wc -l < /var/log/system.log 2> /dev/null | tr -d ' ')" "$(head -n 1 /var/log/system.log 2> /dev/null)"; }
-# system.log since POS (log_pos's, or the census's census_log_pos: the same form), PARITY_SYSLOG's when the census library set it
+# spec: tests/lib/parity.sh syslog_since -- system.log since POS (log_pos's, or the census's census_log_pos: the same form), PARITY_SYSLOG's when the census library set it
 log_since() { syslog_since "${1%%|*}" "${1#*|}" "${PARITY_SYSLOG:-/var/log/system.log}" 2> /dev/null; }
 no_mount_failed() {  # POS: system.log since POS has no mount_macfuse or libfuse mount failure; prints any it has
   nmf=$(log_since "$1" | grep -e 'mount_macfuse: failed' -e 'fuse: mount failed')
   test -z "$nmf" || { printf '%s\n' "$nmf"; return 1; }
 }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/root-daemon-design.md section 7 -- a DiskArbitration mount after login is root's,
+# spec: tools/fs.c ask_mountd -- a DiskArbitration mount after login is root's,
 #   made through the mount daemon (tools/mountd.c), as before login: launchd holds its socket, root's 0666 (the peer check is
 #   the gate), and starts it on demand
 MOUNTD=dev.mavergreen.linuxfs.mountd MOUNTD_SOCK=/var/run/dev.mavergreen.linuxfs.mountd.sock
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/root-daemon-design.md M11 -- system.log since POS (through any turnover) has no line
+# spec: tests/parity-test.sh smoke_mountd_not_asked -- system.log since POS (through any turnover) has no line
 #   of the daemon's (its ident, linuxfs-mountd) and none of a mount program's about it; prints any it has
 mountd_not_asked() {  # POS
   mna_l=$(log_since "$1" | grep -e 'linuxfs-mountd\[' -e 'mount_[a-z0-9]*: .*mount daemon')
@@ -472,7 +476,7 @@ mountd_ready() {  # launchd has the mount daemon loaded, and its socket is root'
   mr_s=$(stat -f '%Su %Sp' "$MOUNTD_SOCK" 2> /dev/null); echo "$MOUNTD_SOCK: ${mr_s:-no socket}"
   test "$mr_s" = "root srw-rw-rw-"
 }
-# spec: tools/fs.c mount_by_root -- root's mount of FS's bundle: mount shows no "mounted by" (root's), and nodev and nosuid (M11);
+# spec: tools/fs.c mount_by_root -- root's mount of FS's bundle: mount shows no "mounted by" (root's), and nodev and nosuid;
 #   since POS the mount program logged root's mount_macfuse -o allow_other,... with fsname=/dev/DEV, and the mount, served by
 #   _linuxfs. A user mount there is the mount program's fallback (no daemon, or its "user"): named
 da_root_mount() {  # MP DEV FS POS
@@ -500,7 +504,7 @@ root_lklfuse_of() {  # MP: the pid of the live lklfuse whose record's mount poin
     case $(ps -o command= -p "$rlo_p" 2> /dev/null) in *lklfuse*) echo "$rlo_p" ;; esac
   done
 }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/global-constraints.md anti-goals -- root makes the mount, _linuxfs serves it: that
+# spec: tools/fs.c become_run_user -- root makes the mount, _linuxfs serves it: that
 #   lklfuse runs as _linuxfs, its -o mapping every file to uid=99,gid=99 (noowners); with owners (an /etc/fstab rw,owners line, POS
 #   the attach's) it maps nothing (no uid=) and root's mount_macfuse -o has default_permissions; and no lklfuse runs as root
 da_served() {  # MP [owners POS]
@@ -519,22 +523,21 @@ da_served() {  # MP [owners POS]
   done
   no_root_lklfuse || { echo "an lklfuse runs as root:"; lklfuses | awk '$1 == "root"'; return 1; }
 }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-12-report.md -- DiskArbitration's "id = MP?owner=UID" is the entry it makes for
-#   a mount it cannot tie to a disk (push A's linuxfs@rdiskN mounts); fsname=/dev/<bsd> ties it, so none appears since POS
+# spec: tests/parity-test.sh smoke_no_owner_pseudo -- DiskArbitration's "id = MP?owner=UID" is the entry it makes for
+#   a mount it cannot tie to a disk (the linuxfs@rdiskN mounts CI saw); fsname=/dev/<bsd> ties it, so none appears since POS
 no_owner_pseudo() {  # MP POS
   nop_l=$(log_since "$2" | grep -F "id = $1?owner=")
   test -z "$nop_l" || { printf '%s\n' "$nop_l"; return 1; }
 }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-16l-findings-r0.md, the ruling on concern 1 -- the positive side of
-#   no_owner_pseudo, in da_cycle alone (the census's pairs keep theirs): diskutil info MP names DEV's node, so DiskArbitration
-#   ties the mount point to the disk
+# spec: tests/parity-test.sh smoke_da_info_node -- the positive side of no_owner_pseudo, in da_cycle alone (the census's pairs keep theirs):
+#   diskutil info MP names DEV's node, so DiskArbitration ties the mount point to the disk
 da_info_node() {  # MP DEV
   din_n=$(info "$1" "Device Node"); echo "diskutil info $1: Device Node ${din_n:-none} (want /dev/${2#/dev/})"
   test "$din_n" = "/dev/${2#/dev/}"
 }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/root-daemon-design.md revision 1, question 3 -- the non-admin proof (with kit 16d
-#   Part B): the daemon's peer, the DiskArbitration mount program's credential, is the console user and outside macFUSE's
-#   admin_group (push D: it never has the user's groups), and still its request for DEV is ok and root's fseventsd is let in:
+# spec: tools/mountd.c mountd_peer -- the non-admin proof:
+#   the daemon's peer, the DiskArbitration mount program's credential, is the console user and outside macFUSE's
+#   admin_group (it never has the user's groups), and still its request for DEV is ok and root's fseventsd is let in:
 #   .fseventsd on the volume within 10 s of a write (or made at mount time). The image is what makes it mean that: fresh from
 #   IN (made on Linux, never mounted on a Mac), so any .fseventsd on it is this mount's; what it holds is printed (ls -la)
 mountd_unshared_peer() {  # DEV POS
@@ -554,8 +557,8 @@ mountd_unshared_peer() {  # DEV POS
 }
 # spec: tests/smoke-mavericks.sh header -- NAME IMAGE PERSONALITY KIND(rw|ro) VIA(raw|GPT): attach, mounted within 30 s, personality, reads and writes,
 #       unmount then mount, eject, then it leaves no lklfuse; after each mount, root's (da_root_mount, da_served, no_owner_pseudo,
-#       da_info_node), and the unmount and eject the user's own, with no sudo (a refusal is a stop-and-ask, risk 1 of the
-#       amendment: busy_once marks it STOP-AND-ASK:)
+#       da_info_node), and the unmount and eject the user's own, with no sudo (a refusal is a stop-and-ask:
+#       busy_once marks it STOP-AND-ASK:)
 da_cycle() {
   nm=$1 img=$2 want=$3 kind=$4 via=$5 tag="$1 ($5)"
   pos=$(log_pos)
@@ -581,7 +584,7 @@ da_cycle() {
   else
     check "$tag: it lists, and a write is refused (read-only)" sh -c 'ls "$1" > /dev/null && ! ( echo x > "$1/c" ) 2> /dev/null' _ "$mp"
   fi
-  # spec: item 6's amendment (the volume icon) -- an ext4 volume with no icon of its own shows linuxfs's: lklfuse serves the bundle's
+  # spec: README.md "Volume icon" -- an ext4 volume with no icon of its own shows linuxfs's: lklfuse serves the bundle's
   #       linuxfs.icns as /.VolumeIcon.icns, which ls -a does not list, and the root's FinderInfo has kHasCustomIcon (0x0400, bytes 8-9)
   if [ "$nm.$via" = ext4.raw ] && [ -f "$(volicon_of ext4)" ]; then
     check "$tag: its lklfuse has volicon= the bundle's linuxfs.icns" lklfuse_has "volicon=$(volicon_of ext4)" "$mp"
@@ -589,7 +592,7 @@ da_cycle() {
       sh -c 'xattr -px com.apple.FinderInfo "$1" | tr -d " \n" | grep -q "^000000000000000004"' _ "$mp"
     check "$tag: ls -a does not list .VolumeIcon.icns" sh -c '! ls -a "$1" | grep -qx .VolumeIcon.icns' _ "$mp"
     check "$tag: its /.VolumeIcon.icns is the bundle's linuxfs.icns" cmp -s "$mp/.VolumeIcon.icns" "$(volicon_of ext4)"
-    # the user's own icon (fix round 1's ruling): written over it (on a read-write mount), it lands on the disk and wins; removed,
+    # spec: README.md "Volume icon" -- the user's own icon: written over it (on a read-write mount), it lands on the disk and wins; removed,
     #       the linuxfs icon is back
     if [ "$kind" = rw ]; then
     check "$tag: writing over /.VolumeIcon.icns makes the volume's own, listed and served" \
@@ -622,7 +625,7 @@ da_cycle() {
 #       format keys, so the six personalities are not listed there; that check returns with phase 2 (Erase)
 check "the keychain keeper (linuxfs-agent) is running" pgrep -f "$P/libexec/linuxfs-agent"
 check "no lklfuse runs as root before the disks" no_root_lklfuse
-# spec: item 6's amendment (the volume icon) -- the postinstall made each bundle's linuxfs.icns, root's and 0644; where it could not,
+# spec: README.md "Volume icon" -- the postinstall made each bundle's linuxfs.icns, root's and 0644; where it could not,
 #       its line in install.log is recorded, not failed (those volumes show macFUSE's icon)
 for b in ext4 ntfs btrfs xfs f2fs apfs; do
   vi=$(volicon_of "$b")
@@ -643,7 +646,7 @@ for c in ext4:ext4:rw btrfs:btrfs:rw xfs:XFS:rw f2fs:F2FS:rw ntfs:NTFS-linuxfs:r
   if [ ! -f "$W/img/$fs.img" ] && ! gunzip -c "$IN/$fs.img.gz" > "$W/img/$fs.img" 2> /dev/null; then
     notok "$fs: no $IN/$fs.img.gz (a required image)"; continue
   fi
-  # r0 I2: afresh from IN, not W/img's, which phase 1 mounted and wrote (its .fseventsd, say)
+  # spec: tests/parity-test.sh da_cycle_raw_fresh -- afresh from IN, not W/img's, which phase 1 mounted and wrote (its .fseventsd, say)
   if gunzip -c "$IN/$fs.img.gz" > "$W/img/da-$fs.img"; then da_cycle "$fs" "$W/img/da-$fs.img" "$pers" "$kind" raw; else notok "$fs: cannot unpack $IN/$fs.img.gz"; fi
   if gunzip -c "$IN/gpt-$fs.img.gz" > "$W/gpt-$fs.img"; then da_cycle "$fs" "$W/gpt-$fs.img" "$pers" "$kind" GPT; else notok "$fs: cannot unpack $IN/gpt-$fs.img.gz"; fi
   rm -f "$W/gpt-$fs.img"
@@ -653,9 +656,9 @@ else notok "ext4: cannot unpack $IN/gpt-ext4-basic.img.gz"; fi
 rm -f "$W/gpt-ext4-basic.img"
 defaults delete dev.mavergreen.linuxfs NTFSTakeover
 
-# spec: final review C1 -- one disk's two partitions mount side by side (tests/lib/twopart-images.sh's gpt2-ext4.img: ext4 "part
+# spec: tests/parity-test.sh smoke_two_mounted -- one disk's two partitions mount side by side (tests/lib/twopart-images.sh's gpt2-ext4.img: ext4 "part
 #       one" and "part two"): the attach mounts both within 30 s, each root's and served by its own _linuxfs lklfuse, each
-#       read-write; the user's eject takes both and leaves no lklfuse. Before C1 the second was refused ("another mount of the
+#       read-write; the user's eject takes both and leaves no lklfuse. Before, the second was refused ("another mount of the
 #       disk is under way", or "mounted already") and fell back to a mount of the user's own
 two_mounted() {  # DISK: both partitions' mount points within 30 s, as tp_mp1 and tp_mp2; else what each was
   tm_i=0; while :; do
@@ -693,7 +696,7 @@ if gunzip -c "$IN/gpt2-ext4.img.gz" > "$tp_img"; then
 else notok "two partitions: cannot unpack $IN/gpt2-ext4.img.gz"; fi
 rm -f "$tp_img"
 
-# spec: final review I1 -- one image is never served by two lklfuse writers, in either order: an image hdiutil attached (its volume
+# spec: patches/lkl/0019-lklfuse-darwin-image-lock.patch -- one image is never served by two lklfuse writers, in either order: an image hdiutil attached (its volume
 #       root's mount) is refused by linuxfs mount IMAGE, which says where it is attached; an image linuxfs mount serves (lklfuse's
 #       exclusive flock on it, patches/lkl/0019) is refused by hdiutil attach, which diskimages-helper takes a flock for. No retries
 i1_img=$W/i1-ext4.img i1_mp=$W/mnt/i1
@@ -727,7 +730,7 @@ if gunzip -c "$IN/ext4.img.gz" > "$i1_img"; then
 else notok "one writer: cannot unpack $IN/ext4.img.gz"; fi
 rm -f "$i1_img"
 
-# spec: tests/lib/check-xattrs.sh header, and task-17-report.md concern 4 -- item 7 on disk: tests/lib/xattr-images.sh's four ext4
+# spec: tests/lib/check-xattrs.sh header -- item 7 on disk: tests/lib/xattr-images.sh's four ext4
 #       images, each holding a file f whose Finder Info and tag are in one Mac-xattr scheme (ours, netatalk's, Samba vfs_fruit's;
 #       the mixed one f, o and s, one each), mounted by an attach (DiskArbitration, root's mount); on each f (and the mixed one's o, s
 #       and a file new it makes) Finder sets a label and xattr -wx the tag Parity (census_tag_plist), read back on the Mac. Unpacked
@@ -876,7 +879,7 @@ owners_line_gone() { owners_fstab_gone /etc/fstab "$OWNERS_TAG"; }
 owners_case() {
   oimg=$W/img/da-ext4-owners.img om=$W/mnt/owners-prep
   cp "$W/img/ext4.img" "$oimg" && mkdir -p "$om" || { notok "owners: cannot copy ext4.img"; return 1; }
-  # made through the user's own mount (noowners' mapping: what it makes is Linux root's, owner=root, and chmod passes)
+  # spec: README.md "Ownership" -- made through the user's own mount (noowners' mapping: what it makes is Linux root's, owner=root, and chmod passes)
   check "owners: linuxfs mount of the image, to prepare it" bounded 600 "$L" mount "$oimg" "$om"
   check "owners: rootfile (0644) and shared (1777) made, both Linux root's" sh -c 'echo root > "$1/rootfile" && chmod 644 "$1/rootfile" && mkdir "$1/shared" && chmod 1777 "$1/shared"' _ "$om"
   check "owners: unmounted, and lklfuse exits" unmount_and_wait "$oimg" "$om"
@@ -981,12 +984,12 @@ check "no lklfuse runs as root, after everything" no_root_lklfuse
 #       volumes, recorded into OUT/parity (items 1, 4, 5, 6 and 7 checked; item 3 and later. recorded), with its
 #       screenshots in OUT; before the before-login section, which must stay last
 if test -n "$parity_lib"; then
-  # spec: .superpowers/sdd/2026-11-25-hfs-parity/task-19-brief.md Step 3 -- push G: item 3's loop is done with (push C ran it, 50
+  # spec: tests/parity-test.sh smoke_stall_off -- item 3's loop is done with (CI ran it, 50
   #       iterations of each loop on each volume), so census_stall runs nothing
   PARITY_STALL_N=0
   # spec: tests/lib/parity.sh census_names_bar -- item 1: every linuxfs census mount runs the names mode this macFUSE means
   if macfuse_at_least 5 5 0 5; then PARITY_NAMES_WANT=exact; else PARITY_NAMES_WANT=scanning; fi
-  # spec: tests/lib/parity.sh census_busy -- Task 16e-fix: the HFS+ control carries the custom volume icon linuxfs serves,
+  # spec: tests/lib/parity.sh census_busy -- the HFS+ control carries the custom volume icon linuxfs serves,
   #       each bundle's linuxfs.icns (%s standing for the fs)
   PARITY_VOLICON_OF=$(volicon_of %s)
   parity_census_all
@@ -1074,7 +1077,7 @@ if [ -n "$oldauto" ] && sudo -n true 2> /dev/null; then
         check "before login: the user can write and read the volume over ssh" rw_works "$mp"
         # spec: tests/lib/parity.sh census_before_login -- item 5's census before login: mdutil -s and .fseventsd, recorded only
         census_before_login "$mp"
-        # spec: macfuse DETAILS.md "A mount made for you" -- a daemon that dies leaves the mount with nobody serving it: macFUSE
+        # platform: macFUSE (components/macfuse/version), its DETAILS.md, "A mount made for you" -- a daemon that dies leaves the mount with nobody serving it: macFUSE
         #       answers it with an error (ENXIO, the dead file system) instead of a hang, and its owner still unmounts it
         lp=$(lklfuse_fd | awk '{ print $2 }' | head -n 1)
         if [ -n "$lp" ] && kill_lklfuse "$lp"; then
@@ -1111,7 +1114,7 @@ f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); sys.stdout.write("hel
         check "before login: no lklfuse runs as root, after the eject" no_root_lklfuse
       else notok "before login: the ext4 image mounted within 30 s"; echo "$out" | sed 's/^/# /'; fi ;;
   esac
-  # spec: .superpowers/sdd/2026-11-25-hfs-parity/root-daemon-design.md M11 -- root's mount program never asks the mount daemon: no line of
+  # spec: tests/parity-test.sh smoke_before_login_not_asked -- root's mount program never asks the mount daemon: no line of
   #       the daemon's, and none of a mount program's about it, since loglp (log_pos's, so through any turnover); read once, bounded
   #       (within this section's 5 minutes)
   check "before login: the mount daemon was not asked" bounded 100 mountd_not_asked "$loglp"

@@ -22,13 +22,13 @@ OUT=${GATE0_DARWIN_OUT:-$C/darwin}
 img=$C/lklfuse-ops.img xa=$C/lklfuse-ops-xa
 rm -rf "$img" "$xa"
 sh "$ROOT/build/linux-host.sh" sh -c 'truncate -s 64M "$1" && mkfs.ext4 -q -F "$1" && sh "$3" "$2" && truncate -s 16M "$2/ntfs-xa.img" && mkntfs -q -F -Q "$2/ntfs-xa.img" >/dev/null' _ "$img" "$xa" "$ROOT/tests/lib/xattr-images.sh" || exit 1
-# patch 0019: an image hdiutil has attached (read-write, nothing mounted) is one lklfuse refuses
+# spec: patches/lkl/0019-lklfuse-darwin-image-lock.patch -- an image hdiutil has attached (read-write, nothing mounted) is one lklfuse refuses
 att=$C/lklfuse-ops-attached.img; rm -f "$att"; dd if=/dev/zero of="$att" bs=1048576 count=1 2> /dev/null
 attd=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage "$att" | awk 'NR == 1 { print $1 }')
 LKLFUSE_OPS_ATTACHED=$att "$OUT/tests/lklfuse-ops" "$img" "$xa" > "$img.log" 2>&1; rc=$?
 test -z "$attd" || hdiutil detach -quiet -force "$attd"; rm -f "$att"
 grep -E '^(ok|not ok|1\.\.)' "$img.log"
-# what lklfuse wrote to the xattr images, read back by Linux (debugfs), as the fsck job reads the smoke's
+# spec: tests/lib/check-xattrs.sh -- what lklfuse wrote to the xattr images, read back by Linux (debugfs), as the fsck job reads the smoke's
 sh "$ROOT/build/linux-host.sh" sh "$ROOT/tests/lib/check-xattrs.sh" "$xa" > "$img.log" 2>&1 || { rc=1; echo "not ok - check-xattrs.sh on the images lklfuse wrote:"; }
 sed 's/^/# check-xattrs: /' "$img.log"
 rm -rf "$img" "$img.log" "$xa"

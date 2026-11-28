@@ -64,7 +64,7 @@ unmount_it; ok $? "unmount it"
 mount_it type=apfs,ro,opts=vol=1 "$W/enc.img"; ok $? "the unencrypted volume beside it mounts with no password"
 matches Plain; ok $? "and reads back"
 unmount_it; ok $? "unmount it"
-# spec: a Fusion pair only from a macOS that still makes them (10.13-10.14; macOS 27 refuses): QUEUE.md
+# platform: a Fusion pair comes only from a macOS that still makes them (10.13-10.14; macOS 27 refuses)
 if [ -f "$W/ssd.img" ] && [ -f "$W/hdd.img" ]; then
   mount_it "type=apfs,ro,tier2file=$W/hdd.img" "$W/ssd.img"; ok $? "the Fusion container mounts from its two devices"
   matches Fused; ok $? "every file reads back, the one that spills onto the second device too"

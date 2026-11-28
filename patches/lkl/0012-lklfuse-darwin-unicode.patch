@@ -3,7 +3,7 @@ lklfuse: on Darwin, names are stored NFC, shown as HFS+ shows them, and found in
 Mac programs name files in either Unicode normalization form, and macFUSE's libfuse makes it worse: it names its
 nodes NFD (ICU's unorm2 NFD, in its node table) and builds every path from those names, except a new entry's last
 component, which it passes as the kernel gave it. Linux filesystems store a name's bytes as given, and Linux's own
-programs write NFC. The census (push A, run 45550175916) found the result: a shell create of NFC "café" landed on
+programs write NFC. The census (CI run 45550175916) found the result: a shell create of NFC "café" landed on
 disk as NFC and then failed with ENXIO, and a Linux-made NFC name opened by neither form. The ENXIO: libfuse's
 create succeeds (its follow-up getattr uses the open file), but it hashes the new node under its NFD name, so the
 kernel's next call on the node, a getattr, comes by an NFD path that names nothing. macFUSE's kernel side then
@@ -73,7 +73,7 @@ diff -ru a/tools/lkl/lklfuse.c b/tools/lkl/lklfuse.c
  }
 +
 +/*
-+ * Unicode names, as HFS+ has them. Mac programs name files in either normalization form (the census, push A, saw
++ * Unicode names, as HFS+ has them. Mac programs name files in either normalization form (the census on CI saw
 + * both), macFUSE's libfuse names its nodes NFD and builds every path but a new entry's from those names, and Linux
 + * filesystems store bytes as given, where Linux's own programs write NFC. So:
 + * - new names are stored NFC (NF_STORE_NFC), or as given where macOS itself would (APFS, NF_AS_GIVEN);

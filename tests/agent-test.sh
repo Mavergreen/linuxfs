@@ -56,7 +56,7 @@ printf 'pw3\n' | HOME=$H "$D/agent" --offer disk9
 [ "$(printf 'save\tdisk7\n\n' | req | tr '\n' ' ')" = "" ] && [ "$(find_ disk7)" = "none " ]; ok $? "a save with no password is dropped, and keeps nothing"
 [ "$(stat -f %Lp "$H/Library/Caches/dev.mavergreen.linuxfs")" = 700 ]; ok $? "the socket's directory is mode 700"
 [ "$(stat -f %Lp "$SOCK")" = 600 ]; ok $? "and the socket is mode 600"
-! grep -q 'secret\|pw2\|pw3\|saved1' "$D/agent.log"; ok $? "no password is in the agent's log"
+! grep -q 'secret\|pw2\|pw3\|saved1' "$D/agent.log" || false; ok $? "no password is in the agent's log"
 HOME=$H "$D/agent" 2> "$D/second.log"; rc=$?
 [ $rc = 0 ] && grep -q 'already running' "$D/second.log" && [ "$(find_ disk9)" = "saved saved1 " ]; ok $? "a second agent finds the first answering, says so and exits 0 (rc $rc), leaving its socket be"
 # spec: tools/agent.c -- a client must never hang: an agent that is stopped (accepts into its backlog, never answers)

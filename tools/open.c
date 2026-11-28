@@ -86,7 +86,7 @@ static int ask(const char *req, char *answer, size_t len)
 		fprintf(stderr, "linuxfs-open: the linuxfs helper is not running (%s: %s)\n", path, strerror(errno));
 		exit(3);
 	}
-	/* review M2: a helper that never answers must not hang the CLI or the agent's probe */
+	/* a helper that never answers must not hang the CLI or the agent's probe */
 	secs = t && atoi(t) > 0 ? atoi(t) : 20;
 	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &(struct timeval){ secs, 0 }, sizeof(struct timeval));
 	if (write(s, req, strlen(req)) < 0) {

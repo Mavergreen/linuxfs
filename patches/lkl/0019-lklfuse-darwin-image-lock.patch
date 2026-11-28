@@ -1,8 +1,8 @@
 lklfuse: an image file is locked exclusive, so one image is never served twice
 
-Since Task 16 every DiskArbitration mount after login is root's, served by _linuxfs, and its lock= is in _linuxfs's
+Every DiskArbitration mount after login is root's, served by _linuxfs, and its lock= is in _linuxfs's
 directory, while `linuxfs mount IMAGE` takes its lock in the user's: the two never met, and one image could be served by
-two lklfuse writers at once, which corrupts it (final review r0 I1). hdiutil's diskimages-helper holds a flock on each
+two lklfuse writers at once, which corrupts it. hdiutil's diskimages-helper holds a flock on each
 image it attaches (measured on 10.9: exclusive for a read-write attach, shared for -readonly), and its attach fails with
 EAGAIN ("Resource temporarily unavailable") while another process holds one exclusive. So lklfuse takes an exclusive,
 non-blocking flock on the image it serves (and on a tier2file), when it is a regular file: an image hdiutil has attached
@@ -10,7 +10,7 @@ non-blocking flock on the image it serves (and on a tier2file), when it is a reg
 cannot be attached. A device (/dev/fd/N from linuxfs-open, a raw node) is not locked. The lock goes with the descriptor, at
 unmount (lklfuse_let_go) or exit. Only another holder (EWOULDBLOCK) refuses, saying "unable to exclusively lock", which
 linuxfs's CLI reads as "already mounted"; an image on a file system that cannot flock (NFS with no lockd, ENOLCK; a FUSE
-volume, ENOTSUP) is served unlocked, as before, with a note in other words (final review r1 N1). tests/lklfuse-ops-test.c
+volume, ENOTSUP) is served unlocked, as before, with a note in other words. tests/lklfuse-ops-test.c
 takes the lock twice, after let go, beside a shared lock and a device, on an image lklfuse-ops-darwin.sh attached -nomount,
 and through a stub flock failing with ENOTSUP, ENOLCK, EOPNOTSUPP and EINVAL (the stub's pointer exists only in that test's
 build, LKLFUSE_OPS_TEST; lklfuse itself calls flock).
@@ -32,7 +32,7 @@ diff -ru a/tools/lkl/lklfuse.c b/tools/lkl/lklfuse.c
 + * attaches an image once. The lock goes with the descriptor: let go of at unmount (lklfuse_let_go) or at exit. Only another
 + * holder (EWOULDBLOCK) refuses: an image on a file system that cannot flock (an NFS share with no lockd, ENOLCK; a FUSE
 + * volume, ENOTSUP) is served unlocked, as before this lock, with linuxfs's lock= and its attached check still in force
-+ * (final review r1 N1). 0 (locked, or a device), 1 with errno (cannot be locked here), or -1 with errno (EWOULDBLOCK:
++ * 0 (locked, or a device), 1 with errno (cannot be locked here), or -1 with errno (EWOULDBLOCK:
 + * another holds it; or fstat failed).
 + */
 +#ifdef LKLFUSE_OPS_TEST

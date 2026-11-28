@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# platform: Linux -- python3 only (the fsck job, after the guest)
+# platform: host-agnostic -- python3, and debugfs for ext4 (Linux's e2fsprogs): the fsck job runs it on Linux, after the guest
 #   usage: python3 -I check-names.py fat IMAGE [DIR]
 #          Prints, one per line in directory order, each name in DIR (a /-separated path from the root; default the
 #          root) of IMAGE's FAT32 partition as the hex of its UTF-8 bytes, decoded from the long-name entries (UTF-16);

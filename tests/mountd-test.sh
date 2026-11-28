@@ -7,7 +7,7 @@
 #          facts before and after adoption, the status, the reply line and the bounds. Then the daemon's front door, in its
 #          test build (LINUXFS_MOUNTD_TEST: its own socket, a console uid given, small limits, stderr for syslog, a stub
 #          child that replies "user not yet"), through a perl client: the greeting, the peer check before any slot, the
-#          slots and the queue, the request's one 5 s bound, idle exit and the peer log. Then the work (16i), on ext4,
+#          slots and the queue, the request's one 5 s bound, idle exit and the peer log. Then the work, on ext4,
 #          btrfs and encrypted APFS images attached -nomount (Linux makes the first two), with stand-ins for
 #          DiskArbitration, /Volumes, the mount table and the mount program (tests/lib/mountd-program-stub.c): the
 #          replies, the program's argv, environment, descriptors and group, the refusals before begin, adoption and giving
@@ -38,13 +38,13 @@ ME=$(id -u); OTHER=$((ME + 4242))
 S=$D/sock
 REQ="mount${T}ext4${T}disk9s1${T}-${T}/Volumes/x"
 
-# The client: connects to SOCK and, by MODE:
+# spec: tools/mountd.c serve -- The client: connects to SOCK and, by MODE:
 #   send REQ   writes REQ and a newline, then prints each line it reads, then "eof EPOCH";
 #   sendclose REQ  reads hi (prints it), writes REQ and a newline, and leaves at once;
 #   big        writes 2000 bytes and a newline, then the same;
 #   drip REQ   reads one line (prints it), then writes REQ a byte every 2 s; prints "closed SECONDS" when the daemon closes;
 #   flood N    N connections that send nothing, each read to EOF; prints each connection's lines joined by "|".
-# Every run is bounded by a 20 s alarm. A refused connect (a full backlog) is tried again for up to 5 s.
+#   Every run is bounded by a 20 s alarm. A refused connect (a full backlog) is tried again for up to 5 s.
 cat > "$D/client.pl" <<'EOF'
 use strict; use IO::Socket::UNIX; use IO::Select; use Time::HiRes qw(time sleep);
 $SIG{PIPE} = 'IGNORE'; $SIG{ALRM} = sub { print "timeout\n"; exit 2 }; alarm 20;
@@ -82,7 +82,7 @@ if ($mode eq 'send' || $mode eq 'big') {
 }
 EOF
 cl() { perl "$D/client.pl" "$S" "$@"; }
-# start [ENV=VAL ...] -- ARGS: the test build on $S, its stderr in $D/err, its pid in $dp; waits (5 s) for the socket
+# spec: tools/mountd.c main -- start [ENV=VAL ...] -- ARGS: the test build on $S, its stderr in $D/err, its pid in $dp; waits (5 s) for the socket
 start() {
   rm -f "$S"; e=""
   while test $# -gt 0 && test "$1" != "--"; do e="$e $1"; shift; done; shift
@@ -91,30 +91,30 @@ start() {
 }
 stop() { kill "$dp" 2>/dev/null; i=0; while kill -0 "$dp" 2>/dev/null && test $i -lt 50; do sleep 0.1; i=$((i + 1)); done; wait "$dp" 2>/dev/null; }
 trap 'kill $dp 2>/dev/null' EXIT
-# after A B: B - A in tenths of a second (A and B epoch seconds with decimals)
+# spec: tools/mountd.c too_slow -- after A B: B - A in tenths of a second (A and B epoch seconds with decimals)
 after() { perl -e 'printf "%d\n", ($ARGV[1] - $ARGV[0]) * 10' "$1" "$2"; }
 eofat() { sed -n 's/^eof //p' "$1"; }
 
-# spec: plan 16h, front_greeting -- the console user reads hi before anything else
+# spec: tools/mountd.c arrive -- front_greeting: the console user reads hi before anything else
 start -- --console "$ME"
 cl send "$REQ" > "$D/greet.out"
 test "$(sed -n 1p "$D/greet.out")" = "hi"; ok $? "front_greeting: the console user reads hi first"
 test "$(sed -n 2p "$D/greet.out")" = "user${T}not yet"; ok $? "front_greeting: then the stub child's reply"
-# spec: plan 16h, front_peer_log -- a served peer is logged with its groups
+# spec: tools/mountd.c peer_cred -- front_peer_log: a served peer is logged with its groups
 grep -q "^mountd: peer uid $ME groups [0-9]" "$D/err"; ok $? "front_peer_log: a served peer's uid and groups are logged"
 cl big > "$D/big.out"
 test "$(sed -n 1p "$D/big.out")" = "hi" && sed -n 2p "$D/big.out" | grep -q "^no${T}1${T}."
 ok $? "front_big_request: 2000 bytes get no 1 and a reason"
 stop
 
-# spec: plan 16h, front_other_uid -- not the console user: user, and no greeting
+# spec: tools/mountd.c mountd_peer -- front_other_uid: not the console user: user, and no greeting
 start -- --console "$OTHER"
 cl send "$REQ" > "$D/other.out"
 test "$(sed -n 1p "$D/other.out")" = "user${T}not the user at the console" && ! grep -q '^hi$' "$D/other.out"
 ok $? "front_other_uid: another uid gets user, not the user at the console, with no hi"
 stop
 
-# spec: plan 16h, front_flood_other_uid (I3) and front_peer_log -- 50 refused peers take no slot, are logged once
+# spec: tools/mountd.c log_due -- front_flood_other_uid, front_peer_log: 50 refused peers take no slot, are logged once
 start -- --console "$OTHER"
 cl flood 50 > "$D/flood.out"
 test "$(grep -c "^user${T}not the user at the console\$" "$D/flood.out")" = 50
@@ -131,7 +131,7 @@ test "$(cat "$D/after.out" | sed -n 1,2p | tr '\n' '|')" = "hi|user${T}not yet|"
 ok $? "front_flood_other_uid: then the console user is still served"
 stop
 
-# spec: plan 16h, front_slots -- one slot per uid, one queued; the queued one is served after the first
+# spec: tools/mountd.c dispatch -- front_slots: one slot per uid, one queued; the queued one is served after the first
 start LINUXFS_MOUNTD_TEST_CHILD_SLEEP=1 -- --console "$ME" --max-uid 1 --queue 1 --queue-wait 2
 cl send "$REQ" > "$D/s1.out" & c1=$!
 sleep 0.3
@@ -157,16 +157,16 @@ wait $c1
 test "$(sed -n 2p "$D/b1.out")" = "user${T}not yet"; ok $? "front_slots: the first is still served"
 stop
 
-# spec: plan 16h, front_slow_request (M4) -- one 5 s bound on the whole request, not per read
+# spec: tools/mountd.c read_request -- front_slow_request: one 5 s bound on the whole request, not per read
 start -- --console "$ME"
 cl drip "$REQ" > "$D/slow.out"
 s=$(sed -n 's/^closed //p' "$D/slow.out")
 test "$(sed -n 1p "$D/slow.out")" = "hi" && test -n "$s" && test "$(perl -e 'print $ARGV[0] <= 7 ? 1 : 0' "$s")" = 1
 ok $? "front_slow_request: a byte every 2 s is closed within 7 s (${s:-never} s)"
-! grep -q '^mountd: request ' "$D/err"; ok $? "front_slow_request: with no child work"
+! grep -q '^mountd: request ' "$D/err" || false; ok $? "front_slow_request: with no child work"
 stop
 
-# spec: plan 16h, front_idle -- exits 0 after the idle time, but never with a request in flight
+# spec: tools/mountd.c main -- front_idle: exits 0 after the idle time, but never with a request in flight
 t0=$(date +%s)
 start -- --console "$ME" --idle 2
 i=0; while kill -0 "$dp" 2>/dev/null && test $i -lt 60; do sleep 0.1; i=$((i + 1)); done
@@ -179,7 +179,7 @@ i=0; while kill -0 "$dp" 2>/dev/null && test $i -lt 60; do sleep 0.1; i=$((i + 1
 wait "$dp"; rc=$?
 test $rc = 0; ok $? "front_idle: and then it exits 0"
 
-# spec: task-16h-findings-r0.md I1 -- connect-and-close flooders of another uid (the test build's --foreign-pgid takes their
+# spec: tools/mountd.c arrive -- connect-and-close flooders of another uid (the test build's --foreign-pgid takes their
 #       process group for another uid) never starve the parent's housekeeping: the console user's 5 requests, one after
 #       another, are each served (finished children are reaped), and once the flood stops the idle exit still comes
 cat > "$D/flood.pl" <<'PL'
@@ -196,7 +196,7 @@ for (1 .. $n) {
 }
 1 while wait > 0;
 PL
-# flood N: N flooders in a process group of their own, $fp; flood_end stops them (bounded)
+# spec: tools/mountd.c arrive -- flood N: N flooders in a process group of their own, $fp; flood_end stops them (bounded)
 flood() { rm -f "$S" "$D/stop" "$D/pgid"; perl "$D/flood.pl" "$S" "$D/pgid" "$D/stop" "$1" & fp=$!
   i=0; while ! test -s "$D/pgid" && test $i -lt 50; do sleep 0.1; i=$((i + 1)); done; }
 flood_end() { touch "$D/stop"; i=0; while kill -0 "$fp" 2>/dev/null && test $i -lt 100; do sleep 0.1; i=$((i + 1)); done; wait "$fp"; }
@@ -206,7 +206,7 @@ sleep 1
 : > "$D/flooded.out"
 for k in 1 2 3 4 5 6; do cl send "$REQ" | sed -n 2p >> "$D/flooded.out"; done
 test "$(grep -c "^user${T}not yet\$" "$D/flooded.out")" = 6
-ok $? "front_flood_reap (I1): under a flood of another uid, the console user's 6 requests are each served ($(tr '\n' '|' < "$D/flooded.out"))"
+ok $? "front_flood_reap: under a flood of another uid, the console user's 6 requests are each served ($(tr '\n' '|' < "$D/flooded.out"))"
 test "$(grep -c '^mountd: refused uid ' "$D/err")" -ge 1; ok $? "front_flood_reap: (control) the flood was refused"
 most=$(sed -n 's/^mountd: status took //p' "$D/err" | sort -n | tail -1)
 test "${most:-0}" = 16; ok $? "front_flood_reap: a pass of the loop takes at most 16 connections, and the flood filled one (most: ${most:-none})"
@@ -222,7 +222,7 @@ kill -TERM "$dp"; i=0; while kill -0 "$dp" 2>/dev/null && test $i -lt 60; do sle
 test $i -le 10; ok $? "front_flood_reap: under the flood, SIGTERM ends it within 1 s (${i} tenths)"
 stop; flood_end
 
-# spec: task-16h-findings-r0.md m2 -- a queued request is served only if its uid is still the console user's
+# spec: tools/mountd.c dispatch -- a queued request is served only if its uid is still the console user's
 #       (--console-file: the test build reads the console's uid from a file at each look)
 echo "$ME" > "$D/console"
 start LINUXFS_MOUNTD_TEST_CHILD_SLEEP=2 -- --console-file "$D/console" --max-uid 1
@@ -233,23 +233,25 @@ sleep 0.5
 echo "$OTHER" > "$D/console"
 wait $c1; wait $c2
 test "$(sed -n 1,2p "$D/q2.out" | tr '\n' '|')" = "hi|user${T}not the user at the console|"
-ok $? "front_queue_console (m2): a queued request whose uid left the console gets user, not the user at the console"
+ok $? "front_queue_console: a queued request whose uid left the console gets user, not the user at the console"
 test "$(grep -c '^mountd: request from uid ' "$D/err")" = 1; ok $? "front_queue_console: and no child of its own"
 test "$(sed -n 2p "$D/q1.out")" = "user${T}not yet"; ok $? "front_queue_console: (control) the running one is answered"
 stop
 
-# spec: task-16h-findings-r0.md m3 -- an unreadable credential: closed with no reply, logged once per 10 s with its own
+# spec: tools/mountd.c peer_cred -- an unreadable credential: closed with no reply, logged once per 10 s with its own
 #       errno (LINUXFS_MOUNTD_TEST_CRED_FAIL: the test build takes the read as failed, EINVAL)
 start LINUXFS_MOUNTD_TEST_CRED_FAIL=1 -- --console "$ME"
 cl flood 5 > "$D/nocred.out"
-test "$(grep -c '^$' "$D/nocred.out")" = 5; ok $? "front_no_cred (m3): each of 5 gets no reply"
+test "$(grep -c '^$' "$D/nocred.out")" = 5; ok $? "front_no_cred: each of 5 gets no reply"
 test "$(grep -c "^mountd: a peer's credential cannot be read: Invalid argument\$" "$D/err")" = 1
 ok $? "front_no_cred: one log line in 10 s, with the failure's own errno"
 stop
 
-# ---- 16i: the work (describe, judge, adopt, spawn, reply), on real -nomount images, with stand-ins for DiskArbitration
-#      (LINUXFS_MOUNTD_TEST_DA), the mount program (tests/lib/mountd-program-stub.c, in $P), /Volumes ($V) and the mount table
-# gpt2.img: two ext4 partitions on one GPT disk (tests/lib/gpt-wrap.py), for the sibling partitions (final review r0 C1)
+# spec: tools/mountd.c work -- the work (describe, judge, adopt, spawn, reply), on real -nomount images, with stand-ins
+#       for DiskArbitration (LINUXFS_MOUNTD_TEST_DA), the mount program (tests/lib/mountd-program-stub.c, in $P), /Volumes ($V)
+#       and the mount table
+# spec: tools/mountd.c table_facts -- gpt2.img: two ext4 partitions on one GPT disk (tests/lib/gpt-wrap.py), for the
+#       sibling partitions
 sh "$ROOT/build/linux-host.sh" sh -c 'truncate -s 128M "$1/ext4.img" && mkfs.ext4 -q -F -L "my data" "$1/ext4.img" &&
   truncate -s 128M "$1/btrfs.img" && mkfs.btrfs -q -f -L backup "$1/btrfs.img" > /dev/null &&
   python3 -I "$2" "$1/ext4.img" "$1/gpt2.img" 0FC63DAF-8483-4772-8E79-3D69D8477DE4 "$1/ext4.img" 0FC63DAF-8483-4772-8E79-3D69D8477DE4' _ "$D" "$ROOT/tests/lib/gpt-wrap.py" || exit 1
@@ -266,12 +268,12 @@ chmod 755 "$P" "$P"/mount_macfuse_*
 W="LINUXFS_MOUNTD_TEST_PROGRAM=$P LINUXFS_MOUNTD_TEST_VOLUMES=$V LINUXFS_MOUNTD_TEST_MNTTAB=$P/mnttab"
 W="$W LINUXFS_PREFS_USER=$D/none.plist LINUXFS_PREFS_MACHINE=$D/none.plist"
 WDA="$W LINUXFS_MOUNTD_TEST_DA=$D/da"
-# da KEY=VAL...: DiskArbitration's stand-in, an ejectable leaf of no partition type given to macfuse_ext4, unless told
+# spec: tools/mountd.c da_describe -- da KEY=VAL...: DiskArbitration's stand-in, an ejectable leaf of no partition type given to macfuse_ext4, unless told
 da() { { echo "kind=macfuse_ext4"; echo "content="; echo "leaf=1"; echo "has_path=0"; echo "ejectable=1"; echo "image=0"
   for kv; do echo "$kv"; done; } > "$D/da"; }
-# prog WORD...: the stand-in's mode; its log and the mount table start empty
+# spec: tools/mountd.c spawn_program -- prog WORD...: the stand-in's mode; its log and the mount table start empty
 prog() { printf '%s\n' "$@" > "$P/mode"; rm -f "$P/log"; : > "$P/mnttab"; }
-# mnt NAME: an empty mount point of the test user's, 0755
+# spec: tools/mountd.c mountd_mnt_facts -- mnt NAME: an empty mount point of the test user's, 0755
 mnt() { rm -rf "$V/$1" "$V/$1.swapped"; mkdir "$V/$1"; chmod 755 "$V/$1"; }
 rq() { printf 'mount\t%s\t%s\t%s\t/Volumes/%s' "$1" "$2" "$3" "$4"; }
 replies() { sed '/^eof /d' "$1" | tr '\n' '|'; }
@@ -281,7 +283,7 @@ gone() { test -n "$1" || return 1; i=0; while kill -0 "$1" 2>/dev/null && test $
 logged() { sed -n "s/^$1 //p" "$P/log" 2>/dev/null | head -1; }
 
 start $WDA -- --console "$ME"
-# spec: plan 16i, serve_ok -- hi, begin, ok; the program's argv, its environment (PATH alone) and descriptors (0-2 only)
+# spec: tools/mountd.c spawn_program -- serve_ok: hi, begin, ok; the program's argv, its environment (PATH alone) and descriptors (0-2 only)
 da "bsd=$E"; mnt NAME; prog mount
 cl send "$(rq ext4 "$E" - NAME)" > "$D/sok.out"
 test "$(replies "$D/sok.out")" = "hi|begin|ok|"; ok $? "serve_ok: hi, begin, then ok ($(replies "$D/sok.out"))"
@@ -292,14 +294,14 @@ test "$(grep '^fds' "$P/log" 2>/dev/null)" = "fds 0 1 2"; ok $? "serve_ok: descr
 test "$(logged sigpipe)" = default; ok $? "serve_ok: SIGPIPE at its default, though the daemon's child ignores it"
 test "$(logged pid)" = "$(logged pgid)" && test -n "$(logged pid)"; ok $? "serve_ok: the program leads a process group of its own"
 grep -q "^mountd: $E on /Volumes/NAME: ok (peer $ME, DA [0-9]*ms)\$" "$D/err"; ok $? "serve_ok: one result line, with the peer and DiskArbitration's latency"
-# spec: plan 16i, serve_adopt -- a mount point of the peer's is adopted (the test build says so instead of fchown)
+# spec: tools/mountd.c adopt -- serve_adopt: a mount point of the peer's is adopted (the test build says so instead of fchown)
 grep -qx "adopt $V/NAME" "$D/err"; ok $? "serve_adopt: the peer's mount point is adopted, then ok"
-# spec: plan 16i, serve_ro_owners
+# spec: tools/mountd.c work -- serve_ro_owners
 mnt NAME; prog mount
 cl send "$(rq ext4 "$E" ro,owners NAME)" > "$D/sro.out"
 test "$(sed -n 's/^argv //p' "$P/log" 2>/dev/null | sed -n 2p)" = "nodev,nosuid,owners,rdonly" && test "$(replies "$D/sro.out")" = "hi|begin|ok|"
 ok $? "serve_ro_owners: -o nodev,nosuid,owners,rdonly"
-# spec: plan 16i, serve_phantom, serve_owner_501, serve_rc -- ok only with the program's 0 and root's mount of /dev/BSD on MNT
+# spec: tools/mountd.c await -- serve_phantom, serve_owner_501, serve_rc: ok only with the program's 0 and root's mount of /dev/BSD on MNT
 mnt NAME; prog
 cl send "$(rq ext4 "$E" - NAME)" > "$D/sph.out"
 replies "$D/sph.out" | grep -q "^hi|begin|no${T}1${T}[^|]*|\$"; ok $? "serve_phantom: exit 0 with nothing mounted: no 1 ($(replies "$D/sph.out"))"
@@ -308,33 +310,33 @@ um() { grep -c "^unmount $V/NAME\$" "$D/err"; }	# the test build says "unmount M
 mnt NAME; prog mount "owner 501"; g0=$(gb); u0=$(um)
 cl send "$(rq ext4 "$E" - NAME)" > "$D/s501.out"
 replies "$D/s501.out" | grep -q "^hi|begin|no${T}1${T}" && test "$(um)" = "$u0"; ok $? "serve_owner_501: a mount owned by 501: no 1, and it is not unmounted (not root's)"
-test "$(gb)" = "$g0"; ok $? "serve_owner_501 (m5): something is mounted on the mount point, so it is not given back"
+test "$(gb)" = "$g0"; ok $? "serve_owner_501: something is mounted on the mount point, so it is not given back"
 mnt NAME; prog mount "exit 3"; g0=$(gb); u0=$(um)
 cl send "$(rq ext4 "$E" - NAME)" > "$D/src.out"
 replies "$D/src.out" | grep -q "^hi|begin|no${T}3${T}"; ok $? "serve_rc: exit 3: no 3 ($(replies "$D/src.out"))"
-# spec: task-16j-findings-r0.md I1 -- never a no beside an orphaned mount: root's mount of the disk left on MNT is unmounted first
-test "$(um)" = $((u0 + 1)); ok $? "serve_rc (16j I1): exit 3 with root's mount of the disk left on MNT: it is unmounted before the no"
+# spec: tools/mountd.c undo_orphan -- never a no beside an orphaned mount: root's mount of the disk left on MNT is unmounted first
+test "$(um)" = $((u0 + 1)); ok $? "serve_rc: exit 3 with root's mount of the disk left on MNT: it is unmounted before the no"
 mnt NAME; prog "exit 3"; g0=$(gb)
 cl send "$(rq ext4 "$E" - NAME)" > "$D/src3.out"
 replies "$D/src3.out" | grep -q "^hi|begin|no${T}3${T}" && test "$(gb)" = $((g0 + 1))
-ok $? "serve_rc (m5): exit 3 with nothing mounted: the adopted mount point is given back"
+ok $? "serve_rc: exit 3 with nothing mounted: the adopted mount point is given back"
 mnt NAME; prog mount "from /dev/disk99"; u0=$(um)
 cl send "$(rq ext4 "$E" - NAME)" > "$D/src2.out"
 replies "$D/src2.out" | grep -q "^hi|begin|no${T}1${T}" && test "$(um)" = "$u0"; ok $? "serve_rc: exit 0, mounted from another device: no 1, and that mount is not unmounted"
-# spec: 16j fix round 1 (the controller's ruling) -- a mount point not directly under /Volumes is the user's own mount, not a final no
+# spec: tools/mountd.c mountd_mnt_facts -- a mount point not directly under /Volumes is the user's own mount, not a final no
 prog mount
 cl send "mount${T}ext4${T}$E${T}-${T}/tmp/m" > "$D/selse.out"
 test "$(replies "$D/selse.out")" = "hi|user${T}the mount point is not directly under /Volumes: your own mount|" && ! ran
 ok $? "serve_elsewhere: MNT /tmp/m: user, before anything, not run ($(replies "$D/selse.out"))"
-# spec: plan 16i, serve_encrypted -- the user's own mount, before begin, the program never run
+# spec: tools/mountd.c mountd_judge -- serve_encrypted: the user's own mount, before begin, the program never run
 da "bsd=$A" kind=macfuse_apfs; mnt NAME; prog mount
 cl send "$(rq apfs "$A" - NAME)" > "$D/senc.out"
 replies "$D/senc.out" | grep -q "^hi|user${T}encrypted|\$" && ! ran; ok $? "serve_encrypted: user encrypted, before begin, not run ($(replies "$D/senc.out"))"
-# spec: plan 16i, serve_kind
+# spec: tools/mountd.c mountd_judge -- serve_kind
 da "bsd=$E" kind=macfuse_btrfs; prog mount
 cl send "$(rq ext4 "$E" - NAME)" > "$D/skind.out"
 replies "$D/skind.out" | grep -q "^hi|no${T}1${T}[^|]*|\$" && ! ran; ok $? "serve_kind: given to macfuse_btrfs, asked as ext4: no 1, before begin"
-# spec: plan 16i, serve_foreign_node (I6, N1)
+# spec: tools/mountd.c mountd_judge -- serve_foreign_node
 da "bsd=$E" "node_uid=$OTHER"; prog mount
 cl send "$(rq ext4 "$E" - NAME)" > "$D/sfn.out"
 test "$(replies "$D/sfn.out")" = "hi|user${T}not your disk: your own mount|" && ! ran; ok $? "serve_foreign_node: another user's node: user, before begin, not run"
@@ -344,11 +346,11 @@ test "$(replies "$D/sfn2.out")" = "hi|user${T}not your disk: your own mount|" &&
 da "bsd=$E" image=1 "node_uid=$ME"; mnt NAME; prog mount
 cl send "$(rq ext4 "$E" - NAME)" > "$D/sfn3.out"
 test "$(replies "$D/sfn3.out")" = "hi|begin|ok|"; ok $? "serve_foreign_node: an image of the peer's: ok"
-# spec: plan 16i, serve_mounted
+# spec: tools/mountd.c mountd_judge -- serve_mounted
 da "bsd=$E"; mnt NAME; prog mount; printf 'hfs\t/dev/%s\t/Volumes/else\t0\n' "$E" > "$P/mnttab"
 cl send "$(rq ext4 "$E" - NAME)" > "$D/smtd.out"
 replies "$D/smtd.out" | grep -q "^hi|no${T}1${T}[^|]*|\$" && ! ran; ok $? "serve_mounted: something mounted from /dev/$E: no 1, before begin"
-# spec: final review r0 C1 -- a partition is refused only when it or its whole disk is mounted; its sibling mounts beside it, as
+# spec: tools/mountd.c table_facts -- a partition is refused only when it or its whole disk is mounted; its sibling mounts beside it, as
 #       HFS+'s partitions do ($Q is gpt2.img: two ext4 partitions); a whole disk is refused when any of its partitions is mounted
 da "bsd=${Q}s1"; mnt NAME; prog mount; printf 'hfs\t/dev/%ss2\t/Volumes/else\t501\n' "$Q" > "$P/mnttab"
 cl send "$(rq ext4 "${Q}s1" - NAME)" > "$D/smsib.out"
@@ -360,12 +362,12 @@ da "bsd=$Q"; mnt NAME; prog mount; printf 'macfuse_ext4\t/dev/%ss2\t/Volumes/els
 cl send "$(rq ext4 "$Q" - NAME)" > "$D/smpt.out"
 replies "$D/smpt.out" | grep -q "^hi|no${T}1${T}[^|]*|\$" && ! ran; ok $? "serve_mounted: the whole disk $Q while its partition ${Q}s2 is mounted: no 1, before begin ($(replies "$D/smpt.out"))"
 da "bsd=$E"
-# spec: plan 16i, serve_mnt_refusals
+# spec: tools/mountd.c mountd_mnt_facts -- serve_mnt_refusals
 mnt NAME; touch "$V/NAME/file"; prog mount
 cl send "$(rq ext4 "$E" - NAME)" > "$D/sne.out"
 replies "$D/sne.out" | grep -q "^hi|no${T}1${T}[^|]*|\$" && ! ran; ok $? "serve_mnt_refusals: not empty: no 1, before begin"
-# spec: Push F (run 45759784594) -- 10.9's diskarbitrationd leaves a regular .autodiskmounted in each mount point it makes;
-# that one regular file alone is still empty (before begin and after adoption), any other shape of it or company is not
+# spec: tools/mountd.c dir_empty -- 10.9's diskarbitrationd leaves a regular .autodiskmounted in each mount point it makes;
+#   that one regular file alone is still empty (before begin and after adoption), any other shape of it or company is not
 mnt NAME; : > "$V/NAME/.autodiskmounted"; prog mount
 cl send "$(rq ext4 "$E" - NAME)" > "$D/sad.out"
 test "$(replies "$D/sad.out")" = "hi|begin|ok|" && grep -qx "adopt $V/NAME" "$D/err"
@@ -391,7 +393,7 @@ replies "$D/ssym.out" | grep -q "^hi|no${T}1${T}[^|]*|\$" && ! ran; ok $? "serve
 rm -f "$V/NAME"
 cl send "$(rq ext4 "$E" - NAME)" > "$D/smiss.out"
 replies "$D/smiss.out" | grep -q "^hi|no${T}1${T}[^|]*|\$" && ! ran; ok $? "serve_mnt_refusals: missing: no 1, before begin"
-# spec: plan 16i, serve_mnt_locked (M10) -- two disks never stack on one mount point
+# spec: tools/mountd.c work -- serve_mnt_locked: two disks never stack on one mount point
 mnt NAME; prog "sleep 3"
 cl send "$(rq ext4 "$E" - NAME)" > "$D/slk1.out" & c1=$!
 sleep 1
@@ -402,17 +404,17 @@ wait $c1
 mnt NAME; prog mount
 cl send "$(rq btrfs "$B" - NAME)" > "$D/slk3.out"
 test "$(replies "$D/slk3.out")" = "hi|begin|ok|"; ok $? "serve_mnt_locked: (control) once the first has ended, the second disk is served"
-# spec: plan 16i, serve_chatty (M5) -- 1 MiB of output is drained
+# spec: tools/mountd.c output_take -- serve_chatty: 1 MiB of output is drained
 da "bsd=$E"; mnt NAME; prog chatty mount
 t0=$(now); cl send "$(rq ext4 "$E" - NAME)" > "$D/schat.out"; w=$(after "$t0" "$(eofat "$D/schat.out")")
 test "$(replies "$D/schat.out")" = "hi|begin|ok|" && test "$w" -le 30; ok $? "serve_chatty: 1 MiB of output, ok within 3 s (${w} tenths)"
-# spec: plan 16i, step 7 -- a mount program root cannot trust is not run, and an adopted mount point is given back
+# spec: tools/mountd.c spawn_program -- a mount program root cannot trust is not run, and an adopted mount point is given back
 mnt NAME; prog mount; chmod 777 "$P/mount_macfuse_ext4"
 cl send "$(rq ext4 "$E" - NAME)" > "$D/strust.out"
 chmod 755 "$P/mount_macfuse_ext4"
 test "$(replies "$D/strust.out")" = "hi|begin|no${T}1${T}the mount program is not root's alone|" && ! ran && grep -qx "giveback $V/NAME $ME $G 755" "$D/err"
 ok $? "serve_untrusted: a program others may write is not run: no 1, the mount point given back ($(replies "$D/strust.out"))"
-# spec: plan 16i, serve_da_real (M6) -- the real DiskArbitration, in a child forked from a parent that has used syslog
+# spec: tools/mountd.c da_describe -- serve_da_real: the real DiskArbitration, in a child forked from a parent that has used syslog
 stop
 start $W -- --console "$ME"
 mnt NAME; prog mount
@@ -423,15 +425,15 @@ grep -q "^mountd: $E on /Volumes/NAME: no 1 (peer $ME, DA [0-9]*ms): DiskArbitra
 stop
 "$D/mountd-t" --describe "$E" > "$D/describe.out" 2>&1
 miss=""
-# a raw image has no partition map, so its DAMediaContent is there but empty
+# platform: DiskArbitration gives a raw image, which has no partition map, a DAMediaContent that is there but empty
 for k in DAMediaBSDName DAMediaLeaf DAMediaContent= DAMediaEjectable DAMediaRemovable DADeviceModel DADeviceProtocol; do
   case $k in *=) grep -q "^$k" "$D/describe.out" || miss="$miss $k" ;; *) grep -q "^$k=." "$D/describe.out" || miss="$miss $k" ;; esac
 done
 test -z "$miss" && grep -qx "DAMediaBSDName=$E" "$D/describe.out"; ok $? "serve_da_real: --describe prints each key, with a value${miss:+ (missing:$miss)}"
 grep -q '^DAMediaBSDName=' "$D/describe.out" && ! grep -q '^DAVolumePath=' "$D/describe.out" && ! grep -q '^DAVolumeKind=macfuse_' "$D/describe.out"
 ok $? "serve_da_real: no DAVolumePath, and DAVolumeKind not ours"
-test "$(stat -f %u "/dev/$E")" = "$ME"; ok $? "serve_da_real (N1): hdiutil gives the attaching user the node"
-# spec: plan 16i, serve_adopt_swapped (M1, N9) -- the mount point swapped between fchown and the re-check is given back
+test "$(stat -f %u "/dev/$E")" = "$ME"; ok $? "serve_da_real: hdiutil gives the attaching user the node"
+# spec: tools/mountd.c mountd_adopted -- serve_adopt_swapped: the mount point swapped between fchown and the re-check is given back
 start $WDA LINUXFS_MOUNTD_TEST_ADOPT_SWAP=1 -- --console "$ME"
 da "bsd=$E"; mnt NAME; chmod 700 "$V/NAME"; prog mount
 cl send "$(rq ext4 "$E" - NAME)" > "$D/sswap.out"
@@ -440,39 +442,39 @@ ok $? "serve_adopt_swapped: no 1 the mount point changed, the program not run ($
 grep -qx "giveback $V/NAME $ME $G 700" "$D/err" && test "$(stat -f '%u %Lp' "$V/NAME.swapped")" = "$ME 700"
 ok $? "serve_adopt_swapped: the moved directory is given back, 0700 ($(grep giveback "$D/err"))"
 stop
-# spec: plan 16i, serve_rdev (M8) -- /dev/BSD changed under the mount program: no
+# spec: tools/mountd.c await -- serve_rdev: /dev/BSD changed under the mount program: no
 start $WDA LINUXFS_MOUNTD_TEST_RDEV_SHIFT=1 -- --console "$ME"
 da "bsd=$E"; mnt NAME; prog mount
 cl send "$(rq ext4 "$E" - NAME)" > "$D/srdev.out"
 replies "$D/srdev.out" | grep -q "^hi|begin|no${T}1${T}"; ok $? "serve_rdev: another device under the same name: no 1 ($(replies "$D/srdev.out"))"
 stop
-# spec: plan 16i, serve_da_slow (N2) -- DiskArbitration that never answers: user, too slow, before begin
+# spec: tools/mountd.c too_slow -- serve_da_slow: DiskArbitration that never answers: user, too slow, before begin
 start $WDA LINUXFS_MOUNTD_TEST_DA_SLEEP=20 -- --console "$ME"
 da "bsd=$E"; mnt NAME; prog mount
 t0=$(now); cl send "$(rq ext4 "$E" - NAME)" > "$D/sslow.out"; w=$(after "$t0" "$(eofat "$D/sslow.out")")
 test "$(replies "$D/sslow.out")" = "hi|user${T}the daemon was too slow: your own mount|" && test "$w" -le 170 && ! ran
 ok $? "serve_da_slow: user, too slow, within 17 s (${w} tenths), before begin"
 i=0; while ! grep -q "^mountd: child [0-9]* (uid $ME): too slow (before begin)\$" "$D/err" && test $i -lt 30; do sleep 0.1; i=$((i + 1)); done
-grep -q "^mountd: child [0-9]* (uid $ME): too slow (before begin)\$" "$D/err"; ok $? "serve_da_slow (m2): the parent logs it"
+grep -q "^mountd: child [0-9]* (uid $ME): too slow (before begin)\$" "$D/err"; ok $? "serve_da_slow: the parent logs it"
 stop
-# spec: task-16i-findings-r0.md m3 -- a peer that leaves never kills the child before its log line (SO_NOSIGPIPE)
+# spec: tools/mountd.c answer -- a peer that leaves never kills the child before its log line (SO_NOSIGPIPE)
 start $WDA LINUXFS_MOUNTD_TEST_DA_SLEEP=1 -- --console "$ME"
 da "bsd=$E"; mnt NAME; prog mount
 cl sendclose "$(rq ext4 "$E" - NAME)" > /dev/null
 i=0; while ! grep -q "the peer left before begin" "$D/err" && test $i -lt 50; do sleep 0.1; i=$((i + 1)); done
 grep -q "^mountd: $E on /Volumes/NAME: the peer left before begin\$" "$D/err" && ! ran
-ok $? "serve_peer_gone (m3): a peer gone before begin is logged, and nothing is run"
+ok $? "serve_peer_gone: a peer gone before begin is logged, and nothing is run"
 stop
-# spec: task-16i-findings-r0.md m6 -- the console changes before the preferences are read: the user's own mount
+# spec: tools/mountd.c work -- the console changes before the preferences are read: the user's own mount
 echo "$ME" > "$D/console"
 start $WDA LINUXFS_MOUNTD_TEST_DA_SLEEP=2 -- --console-file "$D/console"
 da "bsd=$E"; mnt NAME; prog mount
 cl send "$(rq ext4 "$E" - NAME)" > "$D/scon.out" & c1=$!
 sleep 1; echo "$OTHER" > "$D/console"; wait $c1
 test "$(replies "$D/scon.out")" = "hi|user${T}the console changed: your own mount|" && ! ran
-ok $? "serve_console_changed (m6): user, the console changed, not run ($(replies "$D/scon.out"))"
+ok $? "serve_console_changed: user, the console changed, not run ($(replies "$D/scon.out"))"
 stop
-# spec: task-16i-findings-r0.md I1, m1 -- the CLI's group kill, against a process table the test writes
+# spec: tools/mountd.c kill_snapshot -- the CLI's group kill, against a process table the test writes
 #       (LINUXFS_MOUNTD_TEST_PROCTAB: pid ppid pgid uid sec usec; the test build says "kill PID" instead of signalling)
 FN=90001; ST=$(($(date +%s) + 100))
 printf '%s\n' "$FN 1 $FN $ME $ST 1" "90002 $FN $FN $ME $ST 2" > "$D/proctab"
@@ -480,7 +482,7 @@ start $WDA "LINUXFS_MOUNTD_TEST_RUNAS=$ME" "LINUXFS_MOUNTD_TEST_PROCTAB=$D/proct
 da "bsd=$E"; mnt NAME; prog ignoreterm "pgidline $FN" "sleep 30"
 cl send "$(rq ext4 "$E" - NAME)" > "$D/spt1.out"
 test "$(replies "$D/spt1.out")" = "hi|begin|no${T}1${T}deadline|" && grep -qx "kill $FN" "$D/err" && grep -qx "kill 90002" "$D/err"
-ok $? "serve_deadline_group (I1 b): the CLI's group, alive as first seen, is killed ($(grep '^kill ' "$D/err" | tr '\n' ' '))"
+ok $? "serve_deadline_group: the CLI's group, alive as first seen, is killed ($(grep '^kill ' "$D/err" | tr '\n' ' '))"
 n0=$(grep -c '^kill ' "$D/err")
 printf '%s\n' "$FN 1 $FN $ME $ST 1" "90002 $FN $FN $ME $ST 2" > "$D/proctab"
 mnt NAME; prog ignoreterm "pgidline $FN" "sleep 30"
@@ -489,9 +491,9 @@ sleep 1.5
 printf '%s\n' "$FN 1 $FN $ME $((ST + 50)) 7" "90003 $FN $FN $ME $((ST + 50)) 8" > "$D/proctab.new"; mv "$D/proctab.new" "$D/proctab"
 wait $c1
 test "$(replies "$D/spt2.out")" = "hi|begin|no${T}1${T}deadline|" && test "$(grep -c '^kill ' "$D/err")" = "$n0"
-ok $? "serve_deadline_recycled (I1 a): the group id recycled before the last refresh: nothing of the new group is killed"
+ok $? "serve_deadline_recycled: the group id recycled before the last refresh: nothing of the new group is killed"
 stop
-# spec: plan 16i, serve_deadline (I4, N5) -- SIGTERM at the deadline, then SIGKILL to the program's group and the CLI's
+# spec: tools/mountd.c await -- serve_deadline: SIGTERM at the deadline, then SIGKILL to the program's group and the CLI's
 start $WDA "LINUXFS_MOUNTD_TEST_RUNAS=$ME" -- --console "$ME" --deadline 2 --grace 2
 da "bsd=$E"; mnt NAME; prog ignoreterm child cli "sleep 30"
 t0=$(now); cl send "$(rq ext4 "$E" - NAME)" > "$D/sdl.out"; w=$(after "$t0" "$(eofat "$D/sdl.out")")
@@ -508,31 +510,31 @@ test "$(replies "$D/sdl2.out")" = "hi|begin|no${T}1${T}deadline|" && gone "$pp" 
 ok $? "serve_deadline: a CLI group running as another uid is left alone"
 kill -9 "$pl" 2>/dev/null
 stop
-# spec: plan 16i, serve_deadline_term -- a program that ends on SIGTERM: gone within the grace, no SIGKILL
+# spec: tools/mountd.c await -- serve_deadline_term: a program that ends on SIGTERM: gone within the grace, no SIGKILL
 start $WDA "LINUXFS_MOUNTD_TEST_RUNAS=$ME" -- --console "$ME" --deadline 2 --grace 2
 prog termexit "sleep 30"; mnt NAME
 t0=$(now); cl send "$(rq ext4 "$E" - NAME)" > "$D/sdt.out"; w=$(after "$t0" "$(eofat "$D/sdt.out")")
 test "$(replies "$D/sdt.out")" = "hi|begin|no${T}1${T}deadline|" && test "$w" -lt 40 && grep -qx sigterm "$P/log" && ! grep -q SIGKILL "$D/err"
 ok $? "serve_deadline_term: it ends on SIGTERM, within the grace (${w} tenths), with no SIGKILL"
-# spec: task-16j-findings-r0.md I1 -- after SIGTERM the program's exit 0 is judged as any other: root's mount on MNT is ok; root's mount
+# spec: tools/mountd.c await -- after SIGTERM the program's exit 0 is judged as any other: root's mount on MNT is ok; root's mount
 #       left by a failed exit, or by SIGKILL, is unmounted before the no; nothing mounted is a no with nothing to unmount
 prog mount termzero "sleep 30"; mnt NAME; u0=$(um)
 cl send "$(rq ext4 "$E" - NAME)" > "$D/stz.out"
 test "$(replies "$D/stz.out")" = "hi|begin|ok|" && grep -qx sigterm "$P/log" && test "$(um)" = "$u0"
-ok $? "serve_term_ok (16j I1): exit 0 after SIGTERM with root's mount on MNT: ok, nothing unmounted ($(replies "$D/stz.out"))"
+ok $? "serve_term_ok: exit 0 after SIGTERM with root's mount on MNT: ok, nothing unmounted ($(replies "$D/stz.out"))"
 prog termzero "sleep 30"; mnt NAME; u0=$(um)
 cl send "$(rq ext4 "$E" - NAME)" > "$D/stz2.out"
 replies "$D/stz2.out" | grep -q "^hi|begin|no${T}1${T}" && grep -qx sigterm "$P/log" && test "$(um)" = "$u0"
-ok $? "serve_term_nothing (16j I1): exit 0 after SIGTERM with nothing mounted: no 1, nothing to unmount ($(replies "$D/stz2.out"))"
+ok $? "serve_term_nothing: exit 0 after SIGTERM with nothing mounted: no 1, nothing to unmount ($(replies "$D/stz2.out"))"
 prog mount termexit "sleep 30"; mnt NAME; u0=$(um)
 cl send "$(rq ext4 "$E" - NAME)" > "$D/stx.out"
 test "$(replies "$D/stx.out")" = "hi|begin|no${T}1${T}deadline|" && test "$(um)" = $((u0 + 1))
-ok $? "serve_term_orphan (16j I1): ended by SIGTERM with root's mount left on MNT: unmounted, then no 1 deadline ($(replies "$D/stx.out"))"
+ok $? "serve_term_orphan: ended by SIGTERM with root's mount left on MNT: unmounted, then no 1 deadline ($(replies "$D/stx.out"))"
 prog mount ignoreterm "sleep 30"; mnt NAME; u0=$(um)
 cl send "$(rq ext4 "$E" - NAME)" > "$D/skx.out"
 test "$(replies "$D/skx.out")" = "hi|begin|no${T}1${T}deadline|" && test "$(um)" = $((u0 + 1))
-ok $? "serve_kill_orphan (16j I1): SIGKILLed with root's mount left on MNT: unmounted, then no 1 deadline ($(replies "$D/skx.out"))"
-# spec: plan 16i, serve_deadline_pgid_reused (R1) -- the CLI's group ends, a fresh group is named after it: left alone
+ok $? "serve_kill_orphan: SIGKILLed with root's mount left on MNT: unmounted, then no 1 deadline ($(replies "$D/skx.out"))"
+# spec: tools/mountd.c mountd_still_ours -- serve_deadline_pgid_reused: the CLI's group ends, a fresh group is named after it: left alone
 prog ignoreterm cliend "sleep 30"; mnt NAME
 cl send "$(rq ext4 "$E" - NAME)" > "$D/sdr.out"
 pf=$(logged fresh)
@@ -541,11 +543,11 @@ ok $? "serve_deadline_pgid_reused: a group started after the CLI's ended is left
 test -n "$pf" && kill -9 "$pf" 2>/dev/null
 stop
 
-# spec: plan 16h, mountd_shipped (M14) -- the shipped daemon checks in with launchd, runs no shell, carries no test hook
+# spec: tools/mountd.c check_in -- mountd_shipped: the shipped daemon checks in with launchd, runs no shell, carries no test hook
 u=$("$CL/bin/llvm-nm" -u "$D/mountd" 2>&1)
 printf '%s\n' "$u" | grep -qx '_launch_msg' && ! printf '%s\n' "$u" | grep -qx '_system\|_popen\|_execvp'
 ok $? "mountd_shipped: nm -u has _launch_msg, and no _system, _popen or _execvp"
-# m1: every test-only option and hook; the control proves each name is found in the test build, so none is vacuous
+# spec: tools/mountd.c main -- every test-only option and hook; the control proves each name is found in the test build, so none is vacuous
 hooks="LINUXFS_MOUNTD_TEST_ LINUXFS_MOUNTD_TEST_CHILD_SLEEP LINUXFS_MOUNTD_TEST_CRED_FAIL --socket --console --console-file"
 hooks="$hooks --idle --max-uid --max --queue --queue-wait --status --foreign-pgid --deadline --grace --describe"
 hooks="$hooks LINUXFS_MOUNTD_TEST_DA LINUXFS_MOUNTD_TEST_DA_SLEEP LINUXFS_MOUNTD_TEST_PROGRAM LINUXFS_MOUNTD_TEST_VOLUMES"

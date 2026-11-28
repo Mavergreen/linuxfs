@@ -168,7 +168,7 @@ int main(int argc, char **argv)
 		answers(req, getuid(), getuid(), "no mounted by the Mac", "probe of the boot partition is refused too");
 	}
 	is(helper_mac_mounted("/dev/rdisk99s9", where, sizeof(where)), 0, "a partition nothing mounts is not mounted");
-	/* spec: item 6 (fsname=/dev/<bsd>) -- linuxfs's own mounts are named /dev/DISK too; one of the six macfuse_<fs> types is
+	/* fsname=/dev/<bsd>: linuxfs's own mounts are named /dev/DISK too; one of the six macfuse_<fs> types is
 	 * linuxfs's, not the Mac's, so the helper still probes and opens a disk linuxfs has mounted, as it did when they were
 	 * named linuxfs@DISK; anything else from that disk is the Mac's */
 	is(helper_is_mac_mount("/dev/disk2s1", "/dev/disk2s1", "hfs"), 1, "an hfs mount of the disk is the Mac's");
@@ -188,7 +188,7 @@ int main(int argc, char **argv)
 	is(helper_media_refusal("426F6F74-0000-11AA-AA11-00306543ECAC", 1, 1, "ext4", 1) != NULL, 1, "Apple Boot (Recovery HD) is refused");
 	is(helper_media_refusal("E3C9E316-0B5C-4DB8-817D-F92DF00215AE", 1, 1, "ntfs3", 1) != NULL, 1, "Microsoft Reserved is refused");
 	is(helper_media_refusal("DE94BBA4-06D1-4D40-A16A-BFD50179D6AC", 1, 1, "ntfs3", 1) != NULL, 1, "Windows Recovery is refused");
-	is(helper_media_refusal("GUID_partition_scheme", 0, 1, "ext4", 1) != NULL, 1, "a disk with partitions under it is refused (I3)");
+	is(helper_media_refusal("GUID_partition_scheme", 0, 1, "ext4", 1) != NULL, 1, "a disk with partitions under it is refused");
 	is(helper_media_refusal("EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", 1, 0, "ntfs3", 1) != NULL, 1, "internal NTFS (Boot Camp) is refused");
 	is(helper_media_refusal("EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", 1, 0, "vfat", 1) != NULL, 1, "internal FAT is refused");
 	is(helper_media_refusal("EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", 1, 1, "ntfs3", 1) == NULL, 1, "NTFS on ejectable media is served");
@@ -216,7 +216,7 @@ int main(int argc, char **argv)
 	answers("open /dev/rdisk99s9 rwx\n", 501, 501, "no request is", "a mode other than rw or ro is refused");
 	answers("gimme /dev/rdisk99s9\n", 501, 501, "no request is", "an unknown request is refused");
 	answers("open /dev/rdisk0s1 rw\n", getuid(), getuid(), "no a system partition", "open of this Mac's EFI partition is refused (C1)");
-	answers("open /dev/rdisk0 ro\n", getuid(), getuid(), "no a disk with partitions", "open of the whole boot disk is refused (I3)");
+	answers("open /dev/rdisk0 ro\n", getuid(), getuid(), "no a disk with partitions", "open of the whole boot disk is refused");
 	answers("uuid /dev/rdisk0s1\n", getuid(), getuid(), "no a system partition", "uuid of this Mac's EFI partition is refused, as probe is");
 
 	/* ---- /etc/fstab: noauto-add SPEC BUNDLE, noauto-remove SPEC ---- */
@@ -334,7 +334,7 @@ int main(int argc, char **argv)
 		rmdir(dir);
 		unsetenv("LINUXFS_FSTAB");
 	}
-	/* spec: item 5 amendment, §1 step 2 and §5 (controller's ruling) -- the helper hands out only the user's disks: a node of
+	/* the helper hands out only the user's disks: a node of
 	 * root's or the peer's own. The test build reads LINUXFS_HELPER_TEST_NODE_UID for the node's owner (a test cannot chown) */
 	if (argc == 2) {
 		char me[16], open_rw[1100], probe[1100], uuid[1100];
@@ -350,19 +350,19 @@ int main(int argc, char **argv)
 		served(open_rw, getuid(), "0", "ok ext4\thelped", 1, "owner: open of a disk whose node is root's: ok, with the descriptor");
 		served(uuid, getuid(), "0", "ok ", 0, "owner: uuid of a disk whose node is root's: ok");
 		served(open_rw, getuid(), NULL, "ok ext4\thelped", 1, "owner: with no stand-in, the file's own owner (the caller): ok");
-		/* final review r0 m1: root may open anything, so sudo linuxfs ignore of an image the console user attached works */
-		served(open_rw, 0, "502", "ok ext4\thelped", 1, "owner (m1): root (peer 0) opens a disk whose node is another user's");
-		served(probe, 0, "502", "ok ext4\thelped", 0, "owner (m1): and probes it");
-		served(uuid, 0, "502", "ok ", 0, "owner (m1): and reads its uuid");
-		/* m2: the descriptor handed out is checked itself, so a node reused between the stat and the open is refused */
+		/* root may open anything, so sudo linuxfs ignore of an image the console user attached works */
+		served(open_rw, 0, "502", "ok ext4\thelped", 1, "owner: root (peer 0) opens a disk whose node is another user's");
+		served(probe, 0, "502", "ok ext4\thelped", 0, "owner: and probes it");
+		served(uuid, 0, "502", "ok ", 0, "owner: and reads its uuid");
+		/* the descriptor handed out is checked itself, so a node reused between the stat and the open is refused */
 		fd_node = "502";
-		served(open_rw, getuid(), me, "no another user's disk", 0, "owner (m2): the opened node another user's: refused, no descriptor");
-		served(probe, getuid(), me, "no another user's disk", 0, "owner (m2): probe too");
-		served(uuid, getuid(), me, "no another user's disk", 0, "owner (m2): and uuid");
+		served(open_rw, getuid(), me, "no another user's disk", 0, "owner: the opened node another user's: refused, no descriptor");
+		served(probe, getuid(), me, "no another user's disk", 0, "owner: probe too");
+		served(uuid, getuid(), me, "no another user's disk", 0, "owner: and uuid");
 		fd_node = "0";
-		served(open_rw, getuid(), me, "ok ext4\thelped", 1, "owner (m2): the opened node root's: ok, with the descriptor");
+		served(open_rw, getuid(), me, "ok ext4\thelped", 1, "owner: the opened node root's: ok, with the descriptor");
 		fd_node = NULL;
-		/* m5 (controller's ruling): noauto-add's scan of the attached disks skips another user's, so it is no oracle for
+		/* noauto-add's scan of the attached disks skips another user's, so it is no oracle for
 		 * their labels or UUIDs, and never writes an entry for one */
 		{
 			char dir[] = "/tmp/helper-owner.XXXXXX", f[256];
@@ -372,16 +372,16 @@ int main(int argc, char **argv)
 			setenv("LINUXFS_FSTAB", f, 1);
 			setenv("LINUXFS_HELPER_TEST_NODE_UID", "502", 1);
 			answers("noauto-add LABEL=helped macfuse_ext4\n", getuid(), getuid(), "no no attached linuxfs volume matches",
-				"owner (m5): noauto-add does not see another user's disk");
-			iss(slurp(f), "(none)", "owner (m5): and writes no fstab");
+				"owner: noauto-add does not see another user's disk");
+			iss(slurp(f), "(none)", "owner: and writes no fstab");
 			setenv("LINUXFS_HELPER_TEST_NODE_UID", "0", 1);
-			answers("noauto-add LABEL=helped macfuse_ext4\n", getuid(), getuid(), "ok", "owner (m5): a disk whose node is root's is seen");
+			answers("noauto-add LABEL=helped macfuse_ext4\n", getuid(), getuid(), "ok", "owner: a disk whose node is root's is seen");
 			setenv("LINUXFS_HELPER_TEST_NODE_UID", me, 1);
-			answers("noauto-remove LABEL=helped\n", getuid(), getuid(), "ok", "owner (m5): (its entry removed)");
-			answers("noauto-add LABEL=helped macfuse_ext4\n", getuid(), getuid(), "ok", "owner (m5): and so is the caller's own");
-			answers("noauto-remove LABEL=helped\n", getuid(), getuid(), "ok", "owner (m5): (its entry removed)");
+			answers("noauto-remove LABEL=helped\n", getuid(), getuid(), "ok", "owner: (its entry removed)");
+			answers("noauto-add LABEL=helped macfuse_ext4\n", getuid(), getuid(), "ok", "owner: and so is the caller's own");
+			answers("noauto-remove LABEL=helped\n", getuid(), getuid(), "ok", "owner: (its entry removed)");
 			setenv("LINUXFS_HELPER_TEST_NODE_UID", "502", 1);
-			answers("noauto-add LABEL=helped macfuse_ext4\n", 0, getuid(), "ok", "owner (m1): root's noauto-add sees another user's disk");
+			answers("noauto-add LABEL=helped macfuse_ext4\n", 0, getuid(), "ok", "owner: root's noauto-add sees another user's disk");
 			unsetenv("LINUXFS_HELPER_TEST_NODE_UID");
 			unsetenv("LINUXFS_FSTAB");
 			unlink(f);

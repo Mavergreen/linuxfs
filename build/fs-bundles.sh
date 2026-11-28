@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: host-agnostic
-# spec: tests/package-test.sh -- the six filesystem bundles DiskArbitration runs on 10.9 (shape proven by spike/da-bundle)
+# spec: tests/package-test.sh -- the six filesystem bundles DiskArbitration runs on 10.9 (shape proven on 10.9 by an earlier experiment)
 #   usage: fs-bundles.sh --version V --out DIR
 #          Writes DIR/macfuse_<fs>.fs/Contents/Info.plist for ext4, ntfs, btrfs, xfs, f2fs and apfs (0644, DIR's
 #          bundles replaced): CFBundleName macfuse_<fs>, probe by macfuse_<fs>.util, mount by mount_macfuse_<fs>,
@@ -34,7 +34,7 @@ media_type() {
   printf '\t\t\t<string>macfuse_%s.util</string>\n\t\t\t<key>FSProbeOrder</key>\n\t\t\t<integer>900</integer>\n\t\t</dict>\n' "$fs"
 }
 
-# the table: fs, personality, FSName, media types (the bundle is macfuse_<fs>, its fstypename <fs>; FSSubType counts from 7)
+# spec: tools/fsrules.c -- the table: fs, personality, FSName, media types (the bundle is macfuse_<fs>, its fstypename <fs>; FSSubType counts from 7)
 TABLE="ext4|ext4|Linux ext4 (linuxfs)|$LINUX_GUID $BASIC_GUID Linux Partitionless
 ntfs|NTFS-linuxfs|Windows NTFS (linuxfs)|$BASIC_GUID Windows_NTFS Partitionless
 btrfs|btrfs|Linux btrfs (linuxfs)|$LINUX_GUID $BASIC_GUID Linux Partitionless

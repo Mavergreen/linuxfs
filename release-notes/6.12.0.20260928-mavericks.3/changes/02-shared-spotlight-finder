@@ -1,0 +1,1 @@
+Disks the Mac mounts are now shared with every user, as an external HFS+ disk is, so Spotlight finds their files and Finder sees changes on them at once.

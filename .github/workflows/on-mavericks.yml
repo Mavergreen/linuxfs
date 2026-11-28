@@ -45,7 +45,7 @@ jobs:
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/probe-images.sh "$d"
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/label-images.sh "$d"
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/unicode-images.sh "$d"
-          # spec: item 7 -- ext4-xa-{ours,netatalk,fruit,mixed}.img, a file f tagged in each scheme, for the smoke to tag
+          # spec: tests/lib/xattr-images.sh -- ext4-xa-{ours,netatalk,fruit,mixed}.img, a file f tagged in each scheme, for the smoke to tag
           #       from the Mac and the fsck job's check-xattrs.sh to read back (tests/lib/xattr-images.sh)
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/xattr-images.sh "$d"
           mkdir -p "$RUNNER_TEMP/up"
@@ -53,7 +53,7 @@ jobs:
           gzip -c "$d/ext4-names.img" > "$RUNNER_TEMP/up/ext4-names.img.gz"
           for l in slash ctl; do [ ! -f "$d/ext4-$l.img" ] || gzip -c "$d/ext4-$l.img" > "$RUNNER_TEMP/up/ext4-$l.img.gz"; done
           for s in ours netatalk fruit mixed; do gzip -c "$d/ext4-xa-$s.img" > "$RUNNER_TEMP/up/ext4-xa-$s.img.gz"; done
-          # spec: final review C1 -- gpt2-ext4.img, one disk with two ext4 partitions ("part one", "part two"), which the smoke mounts
+          # spec: tests/lib/twopart-images.sh -- gpt2-ext4.img, one disk with two ext4 partitions ("part one", "part two"), which the smoke mounts
           #       side by side (tests/lib/twopart-images.sh)
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/twopart-images.sh "$d"
           gzip -c "$d/gpt2-ext4.img" > "$RUNNER_TEMP/up/gpt2-ext4.img.gz"
@@ -94,7 +94,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      # platform: review M11: GitHub withholds organization secrets from a fork's pull request, so its run cannot reach the VM.
+      # platform: GitHub withholds organization secrets from a fork's pull request, so its run cannot reach the VM.
       #           That cannot verify the change, which is a failure (never a pass), but it fails first and says why.
       - name: The 10.9 VM key
         env:
@@ -174,7 +174,7 @@ jobs:
         with: { name: linuxfs-images-after, path: "${{ runner.temp }}/after" }
       # spec: tests/lib/parity.sh census_unicode -- the names Apple's msdosfs wrote to the FAT32 control (ctl-fat32.img, in its
       #       uni-fat32 directory), as Linux reads them, one hex line per name; then the shell's two names (NFC caf\xc3\xa9,
-      #       NFD nai\xcc\x88ve) must be there as their NFC, the form patch 0012 gives vfat and exfat (item-1-findings.md)
+      #       NFD nai\xcc\x88ve) must be there as their NFC, the form patch 0012 gives vfat and exfat
       - name: The FAT32 control's names are NFC, the form linuxfs gives vfat and exfat
         run: |
           set +e
@@ -189,7 +189,7 @@ jobs:
           python3 -I tests/lib/check-names.py fat "$RUNNER_TEMP/ctl-fat32.img" --nfc "${uf}2f636166c3a9" "${uf}2f6e6169cc887665" > "$t" 2>&1; rc=$?
           cat "$t"
           if grep -q '^not ok - .* is on disk as ' "$t"; then
-            echo "::error::Apple's msdosfs did not write NFC to the FAT32 control (above), yet patch 0012 gives vfat and exfat NF_STORE_NFC: they should take the form it did write (item-1-findings.md, Task 7 Step 1)"
+            echo "::error::Apple's msdosfs did not write NFC to the FAT32 control (above), yet patch 0012 gives vfat and exfat NF_STORE_NFC: they should take the form it did write"
           elif grep -q '^not ok - .*no entry' "$t"; then
             echo "::error::the FAT32 control lacks a name the census wrote (above): the census's FAT32 shell steps did not write it (see the smoke's unicode-ctl records), so the form msdosfs writes is still unknown"
           elif [ "$rc" -ne 0 ]; then
@@ -197,7 +197,7 @@ jobs:
           fi
           exit $rc
       - name: e2fsck -fn, btrfs check, xfs_repair -n, ntfsfix -n, fsck.exfat -n and fsck.f2fs --dry-run, and ext4's names, in the build container
-        # the FAT32 step above failing still leaves every image checked
+        # platform: a step's default if: is success(), false once a step before it failed (the FAT32 one above): !cancelled() still checks every image
         if: ${{ !cancelled() }}
         run: |
           set -eu
@@ -220,7 +220,7 @@ jobs:
               elif python3 -I tests/lib/check-names.py ext4 "$img" $(cat "$1/$c.names"); then echo "ok - $c: its names are as check-names.py ext4 wants"
               else echo "not ok - $c: a name census_unicode wrote, or a Linux-made one it read, is wrong on disk (check-names.py ext4, above; .names lists only the steps that ran)"; rc=1; fi
             done
-            # spec: item 7 -- the label and tag the smoke set from the Mac on each xattr image landed in the scheme each
+            # spec: tests/lib/check-xattrs.sh -- the label and tag the smoke set from the Mac on each xattr image landed in the scheme each
             #       file already uses (user.N, the netatalk blob, the fruit streams), or the volume scheme for a new file
             sh tests/lib/check-xattrs.sh "$1" || rc=1
             exit $rc' _ "$d"

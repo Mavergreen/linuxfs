@@ -5,7 +5,7 @@
 #          Writes DISK-IMAGE: a GPT disk (512-byte sectors) with one partition of that type holding CONTAINER-IMAGE, as an
 #          external disk formatted by macOS is laid out (a bare container has no partition, so DiskArbitration
 #          gives it no partition UUID, which the agent's keychain needs). Each further pair adds a partition after it
-#          (4 KiB-aligned): s2, s3 and so on, for a disk of several volumes (final review r0 C1). The disk and partition
+#          (4 KiB-aligned): s2, s3 and so on, for a disk of several volumes. The disk and partition
 #          GUIDs are fixed (the first partition's always ...0001, the Nth's ...000N), so the same containers always make the
 #          same disk.
 import struct

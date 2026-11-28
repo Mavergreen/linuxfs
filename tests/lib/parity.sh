@@ -5,7 +5,6 @@
 #   info, mounted_by_root and log_since).
 #   Runs one step on an HFS+ control volume and on the filesystem under test, then records or
 #   compares what each did. POSIX sh, sed and diff only.
-#
 #   parity_control KIND                   makes $W/ctl/KIND.img once, prints its path
 #                                         (KIND: hfs, hfsx, fat32 or exfat)
 #   parity_pair CTL_DISK CTL_MP CTL_VOL FS FS_DISK FS_MP FS_VOL
@@ -23,8 +22,9 @@
 #                                         parity: equal failures pass)
 #   parity_norm MP VOL DISK               filter: MP, VOL and diskNsM become <MP>, <VOL>, <DISK>
 #   parity_shot STEP                      screenshot into $OUT/<side>-STEP.png, never compared
-#
-#   The census (record-only until an item's task sets PARITY_MODE_<ITEM>=check; also reads IN and L, the smoke's):
+#   The census (record-only unless PARITY_MODE_<ITEM>=check; also reads IN and L, the smoke's). Its items, numbered so in its
+#   records and in these comments: 1 Unicode names, 2 the six bundles' names, 3 the plain-attach stall, 4 busy volumes,
+#   5 Spotlight and fsevents, 6 Finder presentation, 7 Trash, tags and labels, case-sensitivity:
 #   census_unicode FS                     item 1 (checked): names made in NFC and NFD from the shell and by Finder,
 #                                         on HFS+ against FS (ext4: the smoke's da-ext4.img, the names it wrote
 #                                         listed in $OUT/da-ext4.names), each opened by both forms; for ext4, IN's
@@ -32,7 +32,7 @@
 #                                         once, the FAT32 control (recorded), returned as $OUT/ctl-fat32.img.gz.
 #                                         A filesystem whose steps did not run (no image, attach, time or room) is
 #                                         not ok; the .names lists are written only once their image was read
-#   census_stall                          item 3: spike round 4's attach loops on HFS+ and ext4, PARITY_STALL_N times
+#   census_stall                          item 3: the attach loops (git show 8a34bc1:tests/smoke-mavericks.sh) on HFS+ and ext4, PARITY_STALL_N times
 #                                         each (unset or 0 runs nothing); counts, probe times and Fisher's p
 #   census_busy FS                        item 4 (checked, but for the steps DiskArbitration's tie decides): (a)
 #                                         write-then-unmount cycles and eject-after-another-volume cycles, each
@@ -65,7 +65,7 @@
 #                                         linuxfs mount's names mode (names-mode.txt) barred by census_names_bar; and
 #                                         census_refusals_bar (PARITY_MODE_FSEVENTS_DA): no fseventsd, mds or mdworker refused on any of those;
 #                                         each pair's linuxfs volume root's mount, true to DiskArbitration (census_pair_up's census_da_root)
-#   Each records sysctl vfs.generic.macfuse once, as $OUT/parity/<census>.sysctl.txt. Every console step goes through
+#   prefixes (the items whose PARITY_MODE_ is set below): unicode, busy, spotlight, finder, trash, tags, case,
 #   $AQUA (guest-macosx-aqua by its path), and every screenshot follows census_dismiss (a dialog's or an offer's, from
 #   before the dialog or the attach). WHAT
 #   prefixes (the items whose PARITY_MODE_ a later task sets): unicode, busy, spotlight, finder, trash, tags, case,
@@ -73,52 +73,49 @@
 #   which HFS+ cannot hold) stay records. What cannot be equal on two volumes (pids, times, sizes, volume names) is a plain record,
 #   $OUT/parity/<what>.txt, never a parity step.
 
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-7-brief.md -- item 1 is proven: its parity steps say ok or not ok
+# spec: tests/parity-test.sh census_unicode_checked -- item 1 is proven: its parity steps say ok or not ok
 PARITY_MODE_UNICODE=${PARITY_MODE_UNICODE:-check}
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-12-brief.md Step 3 -- item 4 is checked: (a)'s unmount cycles and (b)'s
+# spec: tests/parity-test.sh census_busy_modes -- item 4 is checked: (a)'s unmount cycles and (b)'s
 #   held-file eject. The steps whose linuxfs outcome DiskArbitration's tie to the disk decides take PARITY_MODE_BUSY_DA:
-#   while a linuxfs mount was named linuxfs@rdiskN, the next mount or unmount of any volume untied it from its disk (push
-#   A, item-4-findings.md), after which its eject unmounted nothing and failed busy; and diskutil unmount reached it only by
+#   while a linuxfs mount was named linuxfs@rdiskN, the next mount or unmount of any volume untied it from its disk (seen
+#   on CI), after which its eject unmounted nothing and failed busy; and diskutil unmount reached it only by
 #   mount point (the /Volumes/<name>?owner= entry DiskArbitration makes for a mount no disk matches), so worded it so.
 #   Those are (a)'s eject cycles, and (b)'s unmounts (diskutil unmount and unmount force: their words), TextEdit's eject
 #   (after the HFS+ side's unheld eject) and Finder's.
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-16-brief.md -- DiskArbitration's mounts are named fsname=/dev/<bsd>, as
-#   HFS+'s are (the hfs-fsname kit: the tie holds, diskutil words them as HFS+'s), and lklfuse lets go of the disk before
-#   macFUSE's unmount returns (patch 0015: the kit's residual 0x10), so these are checked: (a)'s ejects busy 0 of 3, as HFS+.
+# spec: cli/linuxfs cmd_mount -- DiskArbitration's mounts are named fsname=/dev/<bsd>, as HFS+'s are (the tie holds, diskutil words them as
+#   HFS+'s), and lklfuse lets go of the disk before macFUSE's unmount returns (patch 0015: the residual 0x10), so these are checked: (a)'s
+#   ejects busy 0 of 3, as HFS+.
 PARITY_MODE_BUSY=${PARITY_MODE_BUSY:-check}
 PARITY_MODE_BUSY_DA=${PARITY_MODE_BUSY_DA:-check}
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-15-brief.md Step 1, and the Task 15 ruling (progress.md) -- item 5 is
-#   checked where the CI guest can show it: .fseventsd made on a linuxfs volume as on HFS+ (each census_spotlight pass),
-#   no fseventsd, mds or mdworker refused on any linuxfs census mount (census_refusals_bar), and item 4's (a) run with
-#   fsevents on (census_busy_fsevents). The indexing steps (mdutil -s, the mdfind find, .Spotlight-V100, mdutil -i off
-#   across a remount, the read-only pass, Finder's item count) are checked only in a pass where indexing is on for the
-#   HFS+ control (census_index_mode); else recorded, said why: mdutil -i on gave -400 there in pushes A and C.
+# spec: tests/parity-test.sh census_spotlight_mode -- item 5 is checked where the CI guest can show it: .fseventsd made on a linuxfs volume as on
+#   HFS+ (each census_spotlight pass), no fseventsd, mds or mdworker refused on any linuxfs census mount (census_refusals_bar), and item 4's (a)
+#   run with fsevents on (census_busy_fsevents). The indexing steps (mdutil -s, the mdfind find, .Spotlight-V100, mdutil -i off across a remount,
+#   the read-only pass, Finder's item count) are checked only in a pass where indexing is on for the HFS+ control (census_index_mode); else
+#   recorded, said why: mdutil -i on gave -400 there on CI.
 PARITY_MODE_SPOTLIGHT=${PARITY_MODE_SPOTLIGHT:-check}
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/item-6-findings.md, and the Task 15 fix round 1 ruling (m4) -- with indexing
-#   on, the indexing steps that reach a linuxfs volume by its mount point through mds (mdutil -s, mdutil -i off and the
-#   remount's mdutil -s) failed on item 6's f_mntfromname ("could not resolve path"), not on item 5: they take
-#   PARITY_MODE_SPOTLIGHT_DA, checked since Task 16's fsname=/dev/<bsd>, which mds resolves as it does HFS+'s.
+# spec: tests/parity-test.sh census_spotlight_da_mode -- with indexing on, the indexing steps that reach a linuxfs volume by its mount point
+#   through mds (mdutil -s, mdutil -i off and the remount's mdutil -s) failed on the volume's f_mntfromname ("could not resolve path"), not on
+#   item 5: they take PARITY_MODE_SPOTLIGHT_DA, checked since the mounts are named fsname=/dev/<bsd>, which mds resolves as it does HFS+'s.
 PARITY_MODE_SPOTLIGHT_DA=${PARITY_MODE_SPOTLIGHT_DA:-check}
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/push-d-debug.md and the root-daemon design's amendment (review I2) -- Task 16e took
-#   allow_root off every logged-in DiskArbitration mount (the mount program's process has diskarbitrationd's groups, so macFUSE
-#   refused it: push D), so root's fseventsd and mds were refused there again in push E, as in push C. The three steps that need
-#   them let in, all on the census's DiskArbitration pairs, take PARITY_MODE_FSEVENTS_DA while PARITY_MODE_SPOTLIGHT is check:
-#   census_spotlight's .fseventsd, census_refusals_bar and census_busy_fsevents; census_index_mode records the indexing steps while
-#   it is record (root's mds). Task 16l: those mounts are root's now (the mount daemon, on demand: allow_other is root's to give,
-#   and census_da_root checks each pair's is), so it is check again, the index steps with it. record stays a mode it takes.
+# spec: tests/parity-test.sh modes_f -- when allow_root was off every logged-in DiskArbitration mount (the mount program's process has
+#   diskarbitrationd's groups, so macFUSE refused it), root's fseventsd and mds were refused there. The three steps that need them let in, all on
+#   the census's DiskArbitration pairs, take PARITY_MODE_FSEVENTS_DA while PARITY_MODE_SPOTLIGHT is check: census_spotlight's .fseventsd,
+#   census_refusals_bar and census_busy_fsevents; census_index_mode records the indexing steps while it is record (root's mds). Those mounts are
+#   root's now (the mount daemon, on demand: allow_other is root's to give, and census_da_root checks each pair's is), so it is check, the index
+#   steps with it. record stays a mode it takes.
 PARITY_MODE_FSEVENTS_DA=${PARITY_MODE_FSEVENTS_DA:-check}
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-19-brief.md, and preflight F2's ruling -- items 6 and 7 are checked (push G):
+# spec: tests/parity-test.sh census_modes_items_6_7 -- items 6 and 7 are checked:
 #   finder. (Finder's properties and diskutil info's fields, a custom .VolumeIcon.icns: census_finder), trash. (the Trash's
 #   listing, .Trashes/<uid>, and Empty Trash), tags. (a tag and a label, read back and after a remount, on each filesystem) and
 #   case. (pathconf against the control the filesystem matches: HFSX for the case-sensitive ones, HFS+ for case-insensitive
 #   APFS). What need not or cannot be equal stays a record of its own (census_record): .Trashes itself, Finder's ignore
-#   privileges (QUEUE: macFUSE cannot say noowners) and free space (QUEUE: ext4 and xfs's 20 MiB, fix round 1), the oversized xattr and Finder's copy of one (the controller's ruling:
-#   ENOSPC, recorded), and the other control's pathconf. later. stays a record (spec: non-goals)
+#   privileges (macFUSE cannot say noowners: census_finder_ignore) and free space (ext4 and xfs's 20 MiB: census_finder_free),
+#   the oversized xattr and Finder's copy of one (ENOSPC, recorded), and the other control's pathconf. later. stays a record
 PARITY_MODE_FINDER=${PARITY_MODE_FINDER:-check}
 PARITY_MODE_TRASH=${PARITY_MODE_TRASH:-check}
 PARITY_MODE_TAGS=${PARITY_MODE_TAGS:-check}
 PARITY_MODE_CASE=${PARITY_MODE_CASE:-check}
-# census_record WHAT CMD...: parity WHAT recorded, whatever its item's mode (PARITY_MODE_<ITEM>, as parity reads WHAT), which
+# spec: tests/parity-test.sh census_record_records -- census_record WHAT CMD...: parity WHAT recorded, whatever its item's mode (PARITY_MODE_<ITEM>, as parity reads WHAT), which
 #   is then as it was, set or not
 census_record() {
   _crd_i=$(printf '%s' "${1%%.*}" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Za-z0-9\n' _)
@@ -128,14 +125,14 @@ census_record() {
   if test -n "$_crd_s"; then eval "PARITY_MODE_$_crd_i=\$_crd_m"; else unset "PARITY_MODE_$_crd_i"; fi
   return "$_crd_rc"
 }
-# census_fsevents_mode: for a step that needs root's processes let in on a DiskArbitration volume, CFM, the mode it takes
+# spec: tests/lib/parity.sh census_busy_fsevents -- census_fsevents_mode: for a step that needs root's processes let in on a DiskArbitration volume, CFM, the mode it takes
 #   (PARITY_MODE_FSEVENTS_DA while PARITY_MODE_SPOTLIGHT is check, else PARITY_MODE_SPOTLIGHT's), and CFM_VAR, whose it is
 census_fsevents_mode() {
   if test "${PARITY_MODE_SPOTLIGHT:-record}" = check; then CFM=$PARITY_MODE_FSEVENTS_DA CFM_VAR=PARITY_MODE_FSEVENTS_DA
   else CFM=${PARITY_MODE_SPOTLIGHT:-record} CFM_VAR=PARITY_MODE_SPOTLIGHT; fi
 }
 
-# The console session's helper: not on the ssh PATH, so always by its path (the smoke sets AQUA to the same)
+# platform: the console session's helper is not on the guest's ssh PATH, so it is called by its path (the smoke sets AQUA to the same)
 AQUA=${AQUA:-/usr/local/bin/guest-macosx-aqua}
 
 parity_control() {
@@ -173,7 +170,7 @@ parity_pair() {
 
 parity_side() { PARITY_SIDE=$1; }
 
-# parity_sub STRING TOKEN VALUE: STRING with every TOKEN replaced by VALUE, as text
+# spec: tests/lib/parity.sh parity_run -- parity_sub STRING TOKEN VALUE: STRING with every TOKEN replaced by VALUE, as text
 parity_sub() {
   _ps_in=$1 _ps_out=
   while :; do
@@ -185,19 +182,19 @@ parity_sub() {
   printf '%s' "$_ps_out$_ps_in"
 }
 
-# parity_esc TEXT: TEXT escaped for the pattern side of a sed s command (delimiter /)
+# spec: tests/lib/parity.sh parity_norm -- parity_esc TEXT: TEXT escaped for the pattern side of a sed s command (delimiter /)
 parity_esc() { printf '%s\n' "$1" | sed 's/[][\.*^$/]/\\&/g'; }
 
 parity_norm() {
   _pn_sed=
   if test -n "$1"; then _pn_sed="s/$(parity_esc "$1")/<MP>/g"; fi
   if test -n "$2"; then _pn_sed="$_pn_sed;s/$(parity_esc "$2")/<VOL>/g"; fi
-  # diskN or diskNsM as a whole word; twice, because neighbours share their boundary
+  # platform: s///g resumes after each match, so neighbouring diskN words that share a boundary need it twice (diskN or diskNsM, as a whole word)
   _pn_d='s/(^|[^A-Za-z0-9])disk[0-9]+(s[0-9]+)?([^A-Za-z0-9]|$)/\1<DISK>\3/g'
   sed "${_pn_sed#;}" | sed -E "$_pn_d;$_pn_d"
 }
 
-# parity_run SIDE MP VOL DISK CMD...: one run, normalized stdout, stderr and status on stdout
+# spec: tests/lib/parity.sh parity -- parity_run SIDE MP VOL DISK CMD...: one run, normalized stdout, stderr and status on stdout
 parity_run() {
   _pr_mp=$2 _pr_vol=$3 _pr_disk=$4; shift 4
   _pr_n=$#
@@ -228,7 +225,7 @@ parity() {
   parity_run hfs "$PARITY_CTL_MP" "$PARITY_CTL_VOL" "$PARITY_CTL_DISK" "$@" >"$_pw_dir/$_pw_what.hfs.txt"
   parity_run "$PARITY_FS" "$PARITY_FS_MP" "$PARITY_FS_VOL" "$PARITY_FS_DISK" "$@" >"$_pw_dir/$_pw_what.$PARITY_FS.txt"
   if test "$_pw_mode" = check; then
-    # two timeouts leave identical records, which must not pass
+    # spec: tests/lib/parity.sh census_record -- two timeouts leave identical records, which must not pass
     if grep -q '^== status 124$' "$_pw_dir/$_pw_what.hfs.txt" "$_pw_dir/$_pw_what.$PARITY_FS.txt"; then
       _pw_hung=1
     else
@@ -260,29 +257,29 @@ parity_shot() {
   "$AQUA" screencapture -x "$OUT/$_psh_side-$1.png"
 }
 
-# ---- the census (items 1, 3 and 4): record-only until each item's task sets PARITY_MODE_<ITEM>=check ----
-# Each function attaches copies of its images under $W/census (the HFS+ control from parity_control, the filesystem's
-# from $W/img/FS.img), records into $OUT/parity, prints a "# recorded" line per step, and ejects what it attached.
-# Every wait goes through bounded. Variables are kept apart by a prefix per function (bash 3.2 as sh has no local).
+# spec: tests/lib/parity.sh parity_census_all -- the census (items 1, 3 and 4): record-only unless PARITY_MODE_<ITEM>=check
+#   Each function attaches copies of its images under $W/census (the HFS+ control from parity_control, the filesystem's
+#   from $W/img/FS.img), records into $OUT/parity, prints a "# recorded" line per step, and ejects what it attached.
+#   Every wait goes through bounded. Variables are kept apart by a prefix per function (bash 3.2 as sh has no local).
 PARITY_LIB=${PARITY_LIB:-$(cd "$(dirname "$0")" && pwd)/lib}
 PARITY_PYTHON=${PARITY_PYTHON:-/usr/bin/python}
 PARITY_FSTAB=${PARITY_FSTAB:-/etc/fstab}
 PARITY_DALOG=${PARITY_DALOG:-/var/log/diskarbitrationd.log}
 PARITY_POLLS=${PARITY_POLLS:-60}   # census_wait_*: once a second; the tests poll fewer times
 
-# census_pause SECONDS: a sleep, bounded like every other wait
+# spec: tests/lib/parity.sh census_detach -- census_pause SECONDS: a sleep, bounded like every other wait
 census_pause() { bounded $(($1 * 10 + 20)) sleep "$1"; }
 
-# census_sysctl TAG: macFUSE's tunables, once per census function (item 5 reads them)
+# spec: tests/lib/parity.sh census_unicode -- census_sysctl TAG: macFUSE's tunables, once per census function (item 5 reads them)
 census_sysctl() {
   mkdir -p "$OUT/parity" || return 1
   { echo "== sysctl vfs.generic.macfuse"; bounded 100 sysctl vfs.generic.macfuse 2>&1 </dev/null; echo "== status $?"; } >"$OUT/parity/$1.sysctl.txt"
 }
 
-# census_info NODE KEY: one field of diskutil info
+# spec: tests/lib/parity.sh census_wait_mounted -- census_info NODE KEY: one field of diskutil info
 census_info() { bounded 300 diskutil info "$1" 2>/dev/null </dev/null | sed -n "s/^ *$2: *//p" | head -n 1; }
 
-# census_wait_mounted NODE...: waits up to PARITY_POLLS (60) s for one of the nodes to be mounted; prints its node,
+# spec: tests/lib/parity.sh census_attach -- census_wait_mounted NODE...: waits up to PARITY_POLLS (60) s for one of the nodes to be mounted; prints its node,
 #   then its mount point
 census_wait_mounted() {
   _cw_k=0
@@ -298,7 +295,7 @@ census_wait_mounted() {
   return 1
 }
 
-# census_attach IMAGE [nomount|readonly]: attaches (readonly: hdiutil attach -readonly); sets CA_DISK (the whole disk)
+# spec: tests/lib/parity.sh census_unicode_names -- census_attach IMAGE [nomount|readonly]: attaches (readonly: hdiutil attach -readonly); sets CA_DISK (the whole disk)
 #   and CA_NODES (every node), and unless nomount waits for the mount: CA_DEV, CA_MP, CA_VOL. On failure says why and
 #   detaches what it attached.
 census_attach() {
@@ -318,20 +315,20 @@ census_attach() {
   census_names_mode "$CA_DEV" "$CA_MP"
 }
 
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-13b-brief.md item 1 -- lklfuse says how it finds names in its own log
+# spec: patches/lkl/0012-lklfuse-darwin-unicode.patch -- lklfuse says how it finds names in its own log
 #   (patches/lkl/0012: "lklfuse: names: exact" or "scanning"), which the CLI writes afresh for each mount as
 #   ~/Library/Logs/linuxfs/<basename of the raw device>.log (cli/linuxfs: log=$LOGS/$(basename "$src").log, src=/dev/rdiskN),
 #   the mounting user's: the console user's, who runs the smoke, for a mount of its own; _linuxfs's (its home,
-#   PARITY_ROOT_HOME), read through sudo, for root's (Task 16l: DiskArbitration's mounts, through the mount daemon)
+#   PARITY_ROOT_HOME), read through sudo, for root's (DiskArbitration's mounts, through the mount daemon)
 PARITY_LKLOGS=${PARITY_LKLOGS:-$HOME/Library/Logs/linuxfs}
 PARITY_ROOT_HOME=${PARITY_ROOT_HOME:-/private/var/db/linuxfs}
 PARITY_ROOT_LKLOGS=${PARITY_ROOT_LKLOGS:-$PARITY_ROOT_HOME/Library/Logs/linuxfs}
-# root's records: the CLI's (cli/linuxfs STATE) as _linuxfs, one file per running lklfuse named by its pid: source, mount point,
+# spec: cli/linuxfs records -- root's records: the CLI's (cli/linuxfs STATE) as _linuxfs, one file per running lklfuse named by its pid: source, mount point,
 #   type, mode
 PARITY_ROOT_STATE=${PARITY_ROOT_STATE:-$PARITY_ROOT_HOME/Library/Caches/dev.mavergreen.linuxfs/mounts}
-# census_fs_mp NODE [slices]: from mount's lines on stdin, the mount point of a linuxfs mount of /dev/NODE (with slices, or
+# spec: tests/parity-test.sh census_fs_mp_slice -- census_fs_mp NODE [slices]: from mount's lines on stdin, the mount point of a linuxfs mount of /dev/NODE (with slices, or
 #   of one of its slices, /dev/NODEsN): one whose type is one of the six macfuse_<fs> exactly. DiskArbitration's linuxfs
-#   mounts are named /dev/<bsd> as the Mac's are (item 6), so the type tells them apart, never the name.
+#   mounts are named /dev/<bsd> as the Mac's are (cli/linuxfs cmd_mount), so the type tells them apart, never the name.
 census_fs_mp() {
   awk -v d="/dev/${1#/dev/}" -v sl="${2:-}" '
     BEGIN { split("ext4 ntfs btrfs xfs f2fs apfs", f, " "); for (k in f) six["macfuse_" f[k]] = 1 }
@@ -341,10 +338,10 @@ census_fs_mp() {
       if (i == 0) next; t = substr(r, i + 2); sub(/[,)].*$/, "", t)
       if (t in six) { print substr(r, 1, i - 1); exit } }'
 }
-# census_names_mode NODE MP: for a linuxfs mount (census_fs_mp: /dev/NODE on MP, one of the six types), its names line, read
+# spec: tests/parity-test.sh census_names_mode_root -- census_names_mode NODE MP: for a linuxfs mount (census_fs_mp: /dev/NODE on MP, one of the six types), its names line, read
 #   at once (the next mount of NODE writes the log afresh), appended to names-mode.txt as "NODE MP: MODE ...", or "NODE MP:
 #   none (...)" when the log has none; nothing for any other mount (HFS+, FAT32). The mounter's log first: for root's mount (no
-#   "mounted by"), _linuxfs's, through sudo (a stale user log for the same node, phase 1's CLI's, is not its: r0 M4), else the
+#   "mounted by"), _linuxfs's, through sudo (a stale user log for the same node, phase 1's CLI's, is not its), else the
 #   user's; when it has no names line, the other
 census_names_mode() {
   _cnm_n=${1#/dev/}
@@ -358,11 +355,11 @@ census_names_mode() {
   mkdir -p "$OUT/parity"
   echo "$_cnm_n $2: ${_cnm_l:-none (no names line in $PARITY_LKLOGS/r$_cnm_n.log or $PARITY_ROOT_LKLOGS/r$_cnm_n.log)}" >>"$OUT/parity/names-mode.txt"
 }
-# census_names_user NODE / census_names_root NODE: the last names line of the user's lklfuse log for NODE, or of _linuxfs's
+# spec: tests/lib/parity.sh census_names_mode -- census_names_user NODE / census_names_root NODE: the last names line of the user's lklfuse log for NODE, or of _linuxfs's
 #   (through sudo, bounded at 10 s)
 census_names_user() { sed -n 's/^lklfuse: names: //p' "$PARITY_LKLOGS/r$1.log" 2>/dev/null | tail -n 1; }
 census_names_root() { bounded 100 sudo -n cat "$PARITY_ROOT_LKLOGS/r$1.log" 2>/dev/null </dev/null | sed -n 's/^lklfuse: names: //p' | tail -n 1; }
-# census_names_bar: names-mode.txt counted. With PARITY_NAMES_WANT (the smoke's: exact with macFUSE 5.5.0-mavericks.5 or
+# spec: tests/parity-test.sh census_names_bar_ok -- census_names_bar: names-mode.txt counted. With PARITY_NAMES_WANT (the smoke's: exact with macFUSE 5.5.0-mavericks.5 or
 #   later, else scanning), ok when no mount ran the other mode and one at least ran the wanted one (none would prove
 #   nothing); a mount whose log had no names line is counted, not failed. Without it, recorded; anything else not ok.
 census_names_bar() {
@@ -383,7 +380,7 @@ census_names_bar() {
   return 1
 }
 
-# census_holders DISK [MP]: what may hold DISK, as "# " lines: sudo lsof on MP (when given; empty once it is unmounted),
+# spec: tests/lib/parity.sh census_detach -- census_holders DISK [MP]: what may hold DISK, as "# " lines: sudo lsof on MP (when given; empty once it is unmounted),
 #   and on DISK's whole and raw device; every lklfuse process; DiskArbitration's view of DISK and its first slice (Mounted);
 #   and mount's lines for DISK (as /dev/diskN, or an older lklfuse's linuxfs@rdiskN) or on MP. A linuxfs volume still in
 #   mount's lines where DiskArbitration says not mounted is its mount untied from the disk (item 4, census_busy_ejects)
@@ -399,9 +396,9 @@ census_holders() {
   return 0
 }
 
-# census_detach DISK [apple|nomount|fs] [MP]: eject. When that fails, only a disk of Apple's filesystems (HFS+, FAT32) or one
+# spec: tests/parity-test.sh census_detach_checked_held_not_forced -- census_detach DISK [apple|nomount|fs] [MP]: eject. When that fails, only a disk of Apple's filesystems (HFS+, FAT32) or one
 #   attached -nomount and never mounted is detached by force; a linuxfs disk (fs, the default) is not, unless
-#   PARITY_BUSY_FORCE=1 (a forced unmount of a busy macFUSE volume runs on the QEMU kit first): its failure is said, with
+#   PARITY_BUSY_FORCE=1 (a forced unmount of a busy macFUSE volume runs on QEMU first): its failure is said, with
 #   census_holders, and the eject tried once more; a second failure is said with census_holders again. What is said
 #   is also appended to $OUT/parity/eject-failed.txt. Returns 1 when the disk is left attached.
 census_detach() {
@@ -425,9 +422,9 @@ census_detach() {
   return 1
 }
 
-# census_detach_checked DISK SIDE: census_detach of DISK as SIDE, with its mount point, when any node of it (the whole
+# spec: tests/parity-test.sh census_detach_checked_held_not_forced -- census_detach_checked DISK SIDE: census_detach of DISK as SIDE, with its mount point, when any node of it (the whole
 #   disk, s1 to s4) is mounted. When none is: a linuxfs SIDE (fs), or a disk an lklfuse names (census_lklfuse_on), or
-#   one ps cannot say of, as fs, ejected only, never by force (fix round 2: census_attach's "not mounted within 60 s"
+#   one ps cannot say of, as fs, ejected only, never by force (census_attach's "not mounted within 60 s"
 #   may be a slow DiskArbitration mount, its lklfuse starting; a stall's leftover likewise); otherwise (Apple's, no
 #   lklfuse on it) as nomount
 census_detach_checked() {
@@ -440,24 +437,24 @@ census_detach_checked() {
   census_detach "$1" nomount
 }
 
-# census_image_disk IMAGE: the whole disk IMAGE is attached as, if it is
+# spec: tests/lib/parity.sh fl_plain -- census_image_disk IMAGE: the whole disk IMAGE is attached as, if it is
 census_image_disk() {
   bounded 600 hdiutil info 2>/dev/null </dev/null | awk -v p="$1" '/^image-path/ { sub(/^image-path[ \t]*:[ \t]*/, ""); cur = ($0 == p) } cur && /^\/dev\/disk[0-9]+[ \t]/ { print $1; exit }'
 }
 
-# census_copy SOURCE NAME: a fresh copy of SOURCE as $W/census/NAME.img; prints its path
+# spec: tests/lib/parity.sh census_unicode -- census_copy SOURCE NAME: a fresh copy of SOURCE as $W/census/NAME.img; prints its path
 census_copy() {
   mkdir -p "$W/census" && cp "$1" "$W/census/$2.img" || { echo "# census: cannot copy $1" >&2; return 1; }
   echo "$W/census/$2.img"
 }
-# census_unpack GZ NAME: GZ unpacked as $W/census/NAME.img (bounded at 60 s, a census_copy's work); prints its path
+# spec: tests/parity-test.sh census_unpack -- census_unpack GZ NAME: GZ unpacked as $W/census/NAME.img (bounded at 60 s, a census_copy's work); prints its path
 census_unpack() {
   mkdir -p "$W/census" && bounded 600 sh -c 'gunzip -c "$1" > "$2"' _ "$1" "$W/census/$2.img" </dev/null ||
     { rm -f "$W/census/$2.img"; echo "# census: cannot unpack $1" >&2; return 1; }
   echo "$W/census/$2.img"
 }
 
-# census_dismiss STEP: the console's alerts dismissed: the unsigned-kext one ("not from an identified developer",
+# spec: tests/lib/parity.sh census_shot -- census_dismiss STEP: the console's alerts dismissed: the unsigned-kext one ("not from an identified developer",
 #   kextd's CFUserNotification) is UserNotificationCenter's, a launchd agent that comes back on demand; whether one
 #   ran is appended to $OUT/parity/alerts.txt
 census_dismiss() {
@@ -467,10 +464,10 @@ census_dismiss() {
   echo "$1: UserNotificationCenter ${_cdi_p:+pids $_cdi_p}${_cdi_p:-not running}; killall exit $_cdi_rc" >>"$OUT/parity/alerts.txt"
 }
 
-# census_shot STEP SIDE [nodismiss]: parity_shot for one side, bounded, after census_dismiss unless nodismiss (the
+# spec: tests/parity-test.sh census_shot_identical_refused -- census_shot STEP SIDE [nodismiss]: parity_shot for one side, bounded, after census_dismiss unless nodismiss (the
 #   caller dismissed before what the shot is to show: a Finder dialog, Time Machine's offer). HFS+'s side of a step is
 #   taken once: the control is the same for every filesystem, and a later census would overwrite it.
-#   A filesystem's shot byte-identical to HFS+'s is no pair (push C: names and trash-delete, one screen twice): it is
+#   A filesystem's shot byte-identical to HFS+'s is no pair (seen on CI: names and trash-delete, one screen twice): it is
 #   removed, and "no verdict: identical shots" said in shots.txt. The Desktop and the Privacy pane show every volume on
 #   one screen, shot for each side: those are not pairs.
 census_shot() {
@@ -478,16 +475,15 @@ census_shot() {
   test "${3:-}" = nodismiss || census_dismiss "$1"
   parity_side "$2"; bounded 300 parity_shot "$1" >/dev/null 2>&1
   test "$2" != hfs || return 0
-  # spec: docs/superpowers/specs/2026-11-25-hfs-parity-design.md item 6's amendment, and item 7 (Task 19) -- census_volume_icon's cp
-  #       put a real .VolumeIcon.icns on the volume, which wins over the linuxfs icon, and its xattr -wx of the root's Finder Info
-  #       flag is stored since Task 17, so the pair is read as a pair; read-only APFS gets no icon of its own, so its shot shows the
-  #       linuxfs volume icon, by design
+  # spec: tests/lib/parity.sh census_volume_icon -- census_volume_icon's cp put a real .VolumeIcon.icns on the volume, which wins over the linuxfs icon, and its
+  #       xattr -wx of the root's Finder Info flag is stored (patches/lkl/0013-lklfuse-darwin-macxattrs.patch), so the pair is read as a pair; read-only APFS gets no icon of
+  #       its own, so its shot shows the linuxfs volume icon, by design
   if test "$1" = icon; then
     mkdir -p "$OUT/parity"
     if test "$PARITY_FS" = apfs; then
-      echo "icon apfs: differs from hfs-icon.png by design: read-only, so no .VolumeIcon.icns of its own, and Finder shows the linuxfs volume icon (item 6's amendment)" >>"$OUT/parity/shots.txt"
+      echo "icon apfs: differs from hfs-icon.png by design: read-only, so no .VolumeIcon.icns of its own, and Finder shows the linuxfs volume icon (README.md, Volume icon)" >>"$OUT/parity/shots.txt"
     else
-      echo "icon $PARITY_FS: read against hfs-icon.png: both show the volume's own .VolumeIcon.icns (census_volume_icon), its Finder Info custom-icon flag stored since item 7 (Task 17)" >>"$OUT/parity/shots.txt"
+      echo "icon $PARITY_FS: read against hfs-icon.png: both show the volume's own .VolumeIcon.icns (census_volume_icon), its Finder Info custom-icon flag stored (patch 0013)" >>"$OUT/parity/shots.txt"
     fi
   fi
   case $1 in desktop-on | desktop-off | privacy | privacy-ro) return 0 ;; esac
@@ -498,9 +494,9 @@ census_shot() {
   return 0
 }
 
-# census_await STEP SIDE LINE...: before STEP's shot of SIDE, up to PARITY_AWAIT_SECS (10) s by the clock, once a second,
+# spec: tests/parity-test.sh census_await_seen -- census_await STEP SIDE LINE...: before STEP's shot of SIDE, up to PARITY_AWAIT_SECS (10) s by the clock, once a second,
 #   for the AppleScript LINE... (in the console session, each try bounded at 5 s) to say true; how long it took, or that
-#   it gave up and what the script last said, goes to shots.txt (push C's shots lagged their dialogs). Run it under
+#   it gave up and what the script last said, goes to shots.txt (on CI, shots lagged their dialogs). Run it under
 #   bounded: census_awaited does, at PARITY_AWAIT_SECS + 7 s (the last try's 5 and a sleep's 1 over).
 PARITY_AWAIT_SECS=${PARITY_AWAIT_SECS:-10}
 census_await() {
@@ -519,17 +515,17 @@ census_await() {
   echo "$_caw_s $_caw_d: not seen within $PARITY_AWAIT_SECS s (photographed anyway): $_caw_r" >>"$OUT/parity/shots.txt"; return 1
 }
 census_awaited() { bounded $(((PARITY_AWAIT_SECS + 7) * 10)) census_await "$@" >/dev/null 2>&1; }
-# what census_await waits for: Finder's front window on a folder (census_await_window PATH), a Get Info window, a dialog
+# spec: tests/lib/parity.sh census_await -- what census_await waits for: Finder's front window on a folder (census_await_window PATH), a Get Info window, a dialog
 #   of Finder's (System Events: it needs assistive access, and without it census_await gives up), the Spotlight pane
 census_await_window() { echo "tell application \"Finder\" to return (POSIX path of (target of front Finder window as alias)) is \"$1/\""; }
 census_await_info='tell application "Finder" to return (class of front window) is information window'
-#   census_await_dialog is any dialog of Finder's (fix round 1): only the trash steps wait for one now (an eject's alert is
-#   invisible to System Events, census_finder_ask), and theirs name no volume to match; nor can it be the other side's:
-#   on HFS+ Finder moves trash-me to its Trash with no dialog, Empty Trash is asked once, and what was up is dismissed
+#   spec: tests/lib/parity.sh census_trash_delete -- census_await_dialog is any dialog of Finder's: only the trash steps wait for one now (an eject's alert is
+#     invisible to System Events, census_finder_ask), and theirs name no volume to match; nor can it be the other side's:
+#     on HFS+ Finder moves trash-me to its Trash with no dialog, Empty Trash is asked once, and what was up is dismissed
 census_await_dialog='tell application "System Events" to return exists (first window of process "Finder" whose subrole is "AXDialog" or subrole is "AXSystemDialog")'
 census_await_pane='tell application "System Preferences" to return (id of current pane) is "com.apple.preference.spotlight"'
 
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-13b-brief.md item 2 -- push C's "scratch 1 was ejected" dialog, Finder's,
+# spec: tests/parity-test.sh census_dialogs_never_default -- a "scratch 1 was ejected" dialog of Finder's, on CI,
 #   stayed up for 21 min under every shot: census_dismiss's killall reaches UserNotificationCenter's alerts only.
 #   census_finder_dialogs STEP: up to five of Finder's dialogs (System Events, subrole AXDialog) dismissed by their Cancel
 #   button, else their OK; never by the default button or Return, which on a busy eject's dialog is Force Eject (a forced
@@ -537,7 +533,7 @@ census_await_pane='tell application "System Preferences" to return (id of curren
 #   (no assistive access, or the script failed or hung) or a dialog has neither button, Finder is restarted, which
 #   closes its dialogs (and cancels nothing a census step still needs). Bounded: 30 s, and the restart's 38 (killall 30,
 #   census_pause 6 bounded at 8).
-#   Fix round 1: on 10.9 Finder's eject alerts ("The disk ... wasn't ejected", Try Again / Cancel / Force Eject..., and "...
+#   On 10.9 Finder's eject alerts ("The disk ... wasn't ejected", Try Again / Cancel / Force Eject..., and "...
 #   was ejected") are invisible to System Events (QEMU: neither Finder's windows nor a walk of its UI elements lists
 #   them, on screen though they are). So once a census step asked Finder to eject (census_finder_ask marks it in
 #   $W/census/finder-eject-asked, a file: bounded runs the step in a subshell), the next dismissal restarts Finder whatever System
@@ -591,18 +587,18 @@ census_finder_dialogs() {
   return 0
 }
 
-# census_hfs_only WHAT CMD...: one step on the HFS+ side alone, recorded as parity would (WHAT.hfs.txt)
+# spec: tests/lib/parity.sh census_busy -- census_hfs_only WHAT CMD...: one step on the HFS+ side alone, recorded as parity would (WHAT.hfs.txt)
 census_hfs_only() {
   _ch_what=$1; shift
   parity_run hfs "$PARITY_CTL_MP" "$PARITY_CTL_VOL" "$PARITY_CTL_DISK" "$@" >"$OUT/parity/$_ch_what.hfs.txt"
   echo "# recorded $_ch_what (HFS+ only)"
 }
 
-# ---- item 1: Unicode names ----
-# Python (2.7 in the guest, 3 in the tests) given hex names: create (each file holding its own leaf name, or the errno;
-# a failed name does not stop the next), list (the directory's names as hex bytes, sorted; Finder's .DS_Store and ._
-# files left out, which noappledouble keeps off a linuxfs volume and HFS+ may have) and open (each name: ok and its
-# content, or the errno)
+# spec: tests/lib/parity.sh census_unicode -- Unicode names
+# spec: tests/lib/check-names.py -- Python (2.7 in the guest, 3 in the tests) given hex names: create (each file holding its own leaf name, or the errno;
+#   a failed name does not stop the next), list (the directory's names as hex bytes, sorted; Finder's .DS_Store and ._
+#   files left out, which noappledouble keeps off a linuxfs volume and HFS+ may have) and open (each name: ok and its
+#   content, or the errno)
 census_py_create='import binascii, os, sys
 d = sys.argv[1]
 d = d if isinstance(d, bytes) else os.fsencode(d)
@@ -633,8 +629,8 @@ for h in sys.argv[2:]:
     except (IOError, OSError) as e:
         print(h + " errno " + str(e.errno))'
 
-# census_unicode_steps TAG [ITEM]: on the current pair, in uni-TAG: NFC caf\xc3\xa9 and NFD nai\xcc\x88ve made from the
-#   shell, listed, and each opened by both forms (create then open: the ENXIO of push A); then a Finder New Folder with
+# spec: tests/lib/parity.sh census_unicode -- census_unicode_steps TAG [ITEM]: on the current pair, in uni-TAG: NFC caf\xc3\xa9 and NFD nai\xcc\x88ve made from the
+#   shell, listed, and each opened by both forms (create then open: the ENXIO seen on CI); then a Finder New Folder with
 #   an NFC name and one renamed to another, listed. Each step is ITEM.TAG.* (default unicode, checked).
 census_unicode_steps() {
   _cs_t=$1 _cs_w=${2:-unicode}
@@ -649,7 +645,7 @@ census_unicode_steps() {
     -e 'set name of f to "na" & (character id 239) & "ve-finder"' -e 'end tell'
   parity_ok "$_cs_w.$_cs_t.finder-listdir" "$PARITY_PYTHON" -c "$census_py_list" "@MP@/uni-$_cs_t"
 }
-# census_unicode_paths TAG: the paths census_unicode_steps wrote on FS, as hex (check-names.py's PATH), one per line: the
+# spec: tests/lib/parity.sh census_unicode -- census_unicode_paths TAG: the paths census_unicode_steps wrote on FS, as hex (check-names.py's PATH), one per line: the
 #   two shell names as given (NFC caf\xc3\xa9, NFD nai\xcc\x88ve), and each Finder NFC name whose step exited 0 on FS (a
 #   Finder step that failed there is the smoke's not ok, not a name for the fsck job to miss)
 census_unicode_paths() {
@@ -660,7 +656,7 @@ census_unicode_paths() {
   done
   return 0
 }
-# census_not_run CMD FS WHY: a census call that did not run: for census_unicode in check mode (item 1 gates) not ok, with
+# spec: tests/lib/parity.sh census_unicode_names -- census_not_run CMD FS WHY: a census call that did not run: for census_unicode in check mode (item 1 gates) not ok, with
 #   why, so a filesystem never compared cannot pass; recorded, it is said; any other census's skip was said already
 census_not_run() {
   case $1:${PARITY_MODE_UNICODE:-record} in
@@ -670,7 +666,7 @@ census_not_run() {
   return 0
 }
 
-# census_unicode_names HFS-DISK HFS-MP HFS-VOL: the Linux-made ext4-names.img, attached as $W/img/da-ext4-names.img (the
+# spec: tests/parity-test.sh census_unicode_names_open_both -- census_unicode_names HFS-DISK HFS-MP HFS-VOL: the Linux-made ext4-names.img, attached as $W/img/da-ext4-names.img (the
 #   smoke returns it), against the same names made on HFS+ from the shell: the root's NFC caf\xc3\xa9 and NFD
 #   nai\xcc\x88ve opened by both forms (checked); pair/ listed and opened by both forms, and shown in Finder (parity_shot
 #   names), recorded: HFS+ holds one of pair/'s two names. $OUT/da-ext4-names.names gives the fsck job's check-names.py
@@ -683,7 +679,7 @@ census_unicode_names() {
   census_attach "$W/img/da-ext4-names.img" || { census_not_run census_unicode names "da-ext4-names.img not attached and mounted"; return 1; }
   parity_pair "$1" "$2" "$3" ext4 "$CA_DISK" "$CA_MP" "$CA_VOL"
   parity_ok unicode.names.open-both "$PARITY_PYTHON" -c "$census_py_open" @MP@ 636166c3a9 63616665cc81 6e6169cc887665 6e61c3af7665
-  # only now, with the image mounted and read through linuxfs, is it worth the fsck job's check
+  # spec: tests/parity-test.sh census_unicode_names_open_both -- only now, with the image mounted and read through linuxfs, is it worth the fsck job's check
   printf '%s\n' 636166c3a9 '--kept 6e6169cc887665' '--kept 706169722f636166c3a9' '--kept 706169722f63616665cc81' >"$OUT/da-ext4-names.names"
   parity unicode-pair.names.listdir "$PARITY_PYTHON" -c "$census_py_list" @MP@/pair
   parity unicode-pair.names.open-both "$PARITY_PYTHON" -c "$census_py_open" @MP@ 706169722f636166c3a9 706169722f63616665cc81
@@ -698,7 +694,7 @@ census_unicode_names() {
   census_detach "$CA_DISK" fs "$CA_MP"
 }
 
-# census_unicode FS: item 1 on the HFS+ control against FS (ext4: the smoke's da-ext4.img itself, which the fsck job's
+# spec: tests/parity-test.sh census_unicode_checked -- census_unicode FS: item 1 on the HFS+ control against FS (ext4: the smoke's da-ext4.img itself, which the fsck job's
 #   check-names.py reads with $OUT/da-ext4.names; the others: a copy); for ext4 also the Linux-made names; and once, the
 #   FAT32 control (a copy) against HFS+, recorded (unicode-ctl), that copy then gzipped into OUT as ctl-fat32.img.gz for
 #   the fsck job's check-names.py, which checks Apple's msdosfs wrote NFC (0012 gives vfat and exfat NF_STORE_NFC)
@@ -732,8 +728,8 @@ census_unicode() {
   census_detach "$_cu_hd" apple
 }
 
-# ---- item 3: the plain-attach stall (spike round 4's loop, git show 8a34bc1:tests/smoke-mavericks.sh) ----
-# DiskArbitration with -d logs to $PARITY_DALOG; da_debug_on restarts it so, da_debug_off restores it (diagnostics only:
+# spec: tests/lib/parity.sh census_stall -- the plain-attach stall (the attach loop of git show 8a34bc1:tests/smoke-mavericks.sh)
+# spec: tests/lib/parity.sh census_stall -- DiskArbitration with -d logs to $PARITY_DALOG; da_debug_on restarts it so, da_debug_off restores it (diagnostics only:
 #   without it the loop still counts)
 DADL=/private/tmp/parity-da-debug.plist DADE=/private/tmp/parity-da-debug.log
 da_debug_on() {
@@ -741,7 +737,7 @@ da_debug_on() {
   test -n "$PARITY_DAPL" || { echo "# no diskarbitrationd launchd plist: no debug log"; return 1; }
   bounded 300 sudo -n rm -f "$DADL" "$DADE" </dev/null
   bounded 300 sudo -n cp "$PARITY_DAPL" "$DADL" </dev/null || return 1
-  # spike round 2: the system plist names only Program, so ProgramArguments is built, -d added, stderr kept
+  # spec: tests/lib/parity.sh census_stall -- the system plist names only Program, so ProgramArguments is built, -d added, stderr kept
   bounded 300 sudo -n /usr/libexec/PlistBuddy -c 'Add :ProgramArguments array' -c 'Add :ProgramArguments: string /usr/libexec/diskarbitrationd' \
     -c 'Add :ProgramArguments: string -d' -c "Add :StandardErrorPath string $DADE" -c "Add :StandardOutPath string $DADE" "$DADL" </dev/null 2>&1 | sed 's/^/# PlistBuddy: /'
   bounded 300 sudo -n launchctl unload "$PARITY_DAPL" </dev/null 2>&1 | sed 's/^/# unload: /'
@@ -762,7 +758,7 @@ da_mark() { bounded 100 sudo -n sh -c 'printf "=== %s ===\n" "$1" >> "$2"' _ "$1
 census_dalog_size() { bounded 300 sudo -n sh -c 'wc -c < "$1"' _ "$PARITY_DALOG" 2>/dev/null </dev/null | tr -d ' '; }
 census_dalog_since() { bounded 300 sudo -n tail -c +"$(($1 + 1))" "$PARITY_DALOG" 2>/dev/null </dev/null; }
 
-# census_probe_times: filter of a DiskArbitration debug log: for each whole disk created, each node's first probe
+# spec: tests/lib/parity.sh fl_iter -- census_probe_times: filter of a DiskArbitration debug log: for each whole disk created, each node's first probe
 #   success, "NODE BUNDLE Ns" (seconds after "created disk"), or "DISK none"
 census_probe_times() {
   awk '
@@ -781,7 +777,7 @@ census_probe_times() {
     END { for (i = 1; i <= n; i++) printf "%s", (out[order[i]] != "" ? out[order[i]] : order[i] " none\n") }'
 }
 
-# fl_plain IMAGE LOG: a plain attach, then up to 60 s for the mount; sets PA_DISK PA_MP PA_VERDICT; 1 for a stall
+# spec: tests/lib/parity.sh fl_iter -- fl_plain IMAGE LOG: a plain attach, then up to 60 s for the mount; sets PA_DISK PA_MP PA_VERDICT; 1 for a stall
 fl_plain() {
   PA_DISK= PA_MP=; pa_t0=$(date +%s)
   bounded 6000 hdiutil attach -verbose -imagekey diskimage-class=CRawDiskImage "$1" >"$2" 2>&1 </dev/null; pa_rc=$?
@@ -798,16 +794,16 @@ fl_plain() {
   PA_VERDICT="stalled after $(($(date +%s) - pa_t0)) s: attached as $PA_DISK, never mounted"; return 1
 }
 
-# fl_detach SIDE: fl_plain's disk detached; one that never mounted (a stall) is checked, so it may go as nomount
+# spec: tests/lib/parity.sh fl_iter -- fl_detach SIDE: fl_plain's disk detached; one that never mounted (a stall) is checked, so it may go as nomount
 fl_detach() {
   if test -n "$PA_MP"; then census_detach "$PA_DISK" "$1" "$PA_MP"; else census_detach_checked "$PA_DISK" "$1"; fi >>"$OUT/parity/stall-detach.txt"
 }
 
-# fl_iter VOLUME(hfs|ext4) LOOP(1|2) NUMBER IMAGE: one iteration, appended to stall.txt; 1 for a stall, 2 for a setup failure
+# spec: tests/lib/parity.sh census_stall -- fl_iter VOLUME(hfs|ext4) LOOP(1|2) NUMBER IMAGE: one iteration, appended to stall.txt; 1 for a stall, 2 for a setup failure
 #   loop 1: attach -nomount, the noauto entry (HFS+: written by hand; ext4: linuxfs ignore), diskutil mount, the entry
 #           taken away (linuxfs unignore), eject, then the plain attach that is counted
 #   loop 2: a plain attach, eject, then the plain attach that is counted
-#   Fix round 3: a detach that leaves the disk attached sets FL_LEFT (census_stall then ends the volume's loops); when it
+#   A detach that leaves the disk attached sets FL_LEFT (census_stall then ends the volume's loops); when it
 #   is the setup's (before the counted attach), the iteration is a setup failure: "IMAGE left attached"
 fl_iter() {
   it_vol=$1 it_tag=$1-loop$2-$3 it_img=$4 it_via= it_fu= it_s3= it_mp= FL_LEFT=
@@ -819,7 +815,7 @@ fl_iter() {
     it_dv=$(bounded 900 census_wait_uuid $CA_NODES) || it_dv=
     it_dev=$(printf '%s\n' "$it_dv" | sed -n 1p) it_fu=$(printf '%s\n' "$it_dv" | sed -n 2p)
     if test -z "$it_fu"; then census_detach_checked "$it_disk" "$it_side" || FL_LEFT=1; echo "$it_tag: setup failed: no Volume UUID" >>"$OUT/parity/stall.txt"; return 2; fi
-    census_pause 6   # as round 4 did: the agent's sweep may mount it first
+    census_pause 6   # as the earlier loop did (git show 8a34bc1): the agent's sweep may mount it first
     if test "$(census_info "$it_dev" Mounted)" = Yes; then
       it_mp=$(census_info "$it_dev" "Mount Point"); bounded 6000 diskutil unmount "$it_dev" >/dev/null 2>&1 </dev/null
     fi
@@ -856,7 +852,7 @@ fl_iter() {
   return "$it_ok"
 }
 
-# census_wait_uuid NODE...: waits up to PARITY_POLLS (60) s for a node with a Volume UUID; prints the last such node
+# spec: tests/lib/parity.sh fl_iter -- census_wait_uuid NODE...: waits up to PARITY_POLLS (60) s for a node with a Volume UUID; prints the last such node
 #   (an EFI partition, if diskutil made one, comes before the volume's), then its UUID
 census_wait_uuid() {
   _cv_k=0
@@ -872,11 +868,11 @@ census_wait_uuid() {
   return 1
 }
 
-# census_stall: item 3, PARITY_STALL_N iterations (unset or 0: nothing runs) of each loop on the HFS+ control and
+# spec: tests/parity-test.sh census_stall_zero -- census_stall: item 3, PARITY_STALL_N iterations (unset or 0: nothing runs) of each loop on the HFS+ control and
 #   on ext4, each iteration begun only while census_due (one out of time stops the rest, and the counts say how many
 #   ran); stall.txt has a line per iteration (the verdict and each probe's time), stall-summary.txt the counts and
 #   Fisher's exact p per loop (tests/lib/fisher.py: the volumes differ when p < 0.05).
-#   Fix round 3: an iteration that leaves its disk attached (FL_LEFT, and the image still attached: a linuxfs disk is
+#   An iteration that leaves its disk attached (FL_LEFT, and the image still attached: a linuxfs disk is
 #   never detached by force) ends that volume's loops, loop 2 too: every later attach of the same image would measure
 #   the leftover and count a stall. It is said ("VOL stopped: IMAGE left attached at iteration N of loop L; the rest not
 #   measured"), and Fisher's p is not computed for a loop it cut short or kept from running, with that reason.
@@ -933,11 +929,11 @@ census_stall() {
   done
 }
 
-# ---- item 4: busy volumes ----
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-16e-fix-brief.md -- push E (busy.ext4.cycles, hfs 0 of 20, ext4 2 of 20):
+# spec: tests/lib/parity.sh census_busy -- busy volumes
+# spec: tests/parity-test.sh census_busy_cycles -- on CI (busy.ext4.cycles, hfs 0 of 20, ext4 2 of 20):
 #       at both refusals sudo lsof on the mount point printed nothing a second later; the holder, most likely Finder reading
 #       linuxfs's synthetic /.VolumeIcon.icns (patch 0017), was not recorded, and the HFS+ control had no custom icon
-# census_fsu_start FILE: sudo -n fs_usage -w -f pathname in the background, appending to FILE; the root shell that execs it
+# spec: tests/lib/parity.sh census_fsu_preflight -- census_fsu_start FILE: sudo -n fs_usage -w -f pathname in the background, appending to FILE; the root shell that execs it
 #   leaves its pid in $W/census/fs_usage.pid. It returns once that pid is there and half a second more, fs_usage's moment
 #   to begin tracing, so the mount that follows is seen (1.5 s at most). census_fsu_stop ends it: every start is followed
 #   by a stop
@@ -947,7 +943,7 @@ census_fsu_start() {
   CFSU_ON=1
   bounded 10 census_fsu_pidfile; bounded 10 sleep 0.5
 }
-# census_fsu_stop: the running fs_usage sent INT (as a ^C: it flushes at its exit), awaited; then TERM, awaited; KILLed only
+# spec: tests/parity-test.sh census_fsu_stop_killed -- census_fsu_stop: the running fs_usage sent INT (as a ^C: it flushes at its exit), awaited; then TERM, awaited; KILLed only
 #   if still there, which is said (its unflushed output is lost). 6 s at most: its pid 1, INT 1, its exit 1, TERM 1, its
 #   exit 1, KILL 1
 census_fsu_stop() {
@@ -963,7 +959,7 @@ census_fsu_stop() {
   bounded 10 sudo -n kill -9 "$_cfs_p" >/dev/null 2>&1 </dev/null
   echo "-- fs_usage $_cfs_p did not exit on INT or TERM: KILLed, its unflushed output lost"
 }
-# census_fsu_abort: what the smoke's finish runs (a signal, a die): an fs_usage a census subshell left running (its pid
+# spec: tests/parity-test.sh census_fsu_abort_started -- census_fsu_abort: what the smoke's finish runs (a signal, a die): an fs_usage a census subshell left running (its pid
 #   file is still there: the subshell ended before its stop) stopped as census_fsu_stop does, then any fs_usage left at all
 #   (bounded sudo -n pkill -x fs_usage; only the census runs one on the guest). Silent; 9 s at most
 census_fsu_abort() {
@@ -971,7 +967,7 @@ census_fsu_abort() {
   bounded 30 sudo -n pkill -x fs_usage >/dev/null 2>&1 </dev/null
   return 0
 }
-# census_fsu_preflight: once a smoke, whether the capture can work on this guest, into $OUT/parity/fs_usage-preflight.txt:
+# spec: tests/parity-test.sh census_fsu_preflight_on -- census_fsu_preflight: once a smoke, whether the capture can work on this guest, into $OUT/parity/fs_usage-preflight.txt:
 #   sudo -n sh, sudo -n kill (its -0 on this shell), and fs_usage's first column being HH:MM:SS.frac (census_fsu_cut's cut).
 #   Its last line is "capture: on" or "capture: off (why)"; census_busy_cycles captures only when on (census_fsu_on). Off
 #   skips the capture, never the cycles or their bar. 21 s at most: sh 5, kill 5, fs_usage's start 1.5, a pause 1 (bounded
@@ -987,7 +983,7 @@ census_fsu_preflight() {
     _cfp_f=$W/census/preflight.fs_usage.txt; : >"$_cfp_f"
     census_fsu_start "$_cfp_f"; ls / >/dev/null 2>&1; census_pause 1
     census_fsu_stop >>"$_cfp" 2>&1
-    # only the first column is kept: OUT is uploaded, and fs_usage sees every path on the guest
+    # spec: tests/parity-test.sh census_fsu_preflight_on -- only the first column is kept: OUT is uploaded, and fs_usage sees every path on the guest
     _cfp_c=$(awk 'NR == 1 { print $1 }' "$_cfp_f"); echo "fs_usage first column: ${_cfp_c:-(no lines)}" >>"$_cfp"
     case $_cfp_c in [0-2][0-9]:[0-5][0-9]:[0-5][0-9].[0-9]*) ;; *) _cfp_why="fs_usage's lines do not begin HH:MM:SS.frac" ;; esac
     rm -f "$_cfp_f"
@@ -996,16 +992,16 @@ census_fsu_preflight() {
 }
 census_fsu_on() { test "$(tail -n 1 "$OUT/parity/fs_usage-preflight.txt" 2>/dev/null)" = "capture: on"; }
 census_fsu_pidfile() { while ! test -s "$W/census/fs_usage.pid"; do sleep 0.1; done; }
-# census_pid_gone PID: returns once PID is gone (a zombie counts as gone); run it under bounded
+# spec: tests/lib/parity.sh census_fsu_stop -- census_pid_gone PID: returns once PID is gone (a zombie counts as gone); run it under bounded
 census_pid_gone() { while ps -o stat= -p "$1" 2>/dev/null </dev/null | grep -qv '^ *Z'; do sleep 0.1; done; }
-# census_fsu_cut FILE HH:MM:SS MP: fs_usage's lines in FILE from that time on (its first column) naming MP,
+# spec: tests/lib/parity.sh census_busy_cycles -- census_fsu_cut FILE HH:MM:SS MP: fs_usage's lines in FILE from that time on (its first column) naming MP,
 #   .VolumeIcon.icns or /.vol/ (Finder opens by FSRef, so /.vol paths count). The cut compares clock times as strings, so
 #   a cycle that crosses midnight (mounted 23:59:59, opened at 00:00:01) loses the lines after midnight; the record says
 #   the mark, so such a gap shows
 census_fsu_cut() {
   awk -v t="$2" -v m="$3" '$1 >= t && (index($0, m) || index($0, ".VolumeIcon.icns") || index($0, "/.vol/"))' "$1" 2>/dev/null
 }
-# census_custom_icon MP: yes when MP's root FinderInfo has kHasCustomIcon (0x0400 in fdFlags: byte 8's 0x04), else no
+# spec: tests/lib/parity.sh census_busy_cycles -- census_custom_icon MP: yes when MP's root FinderInfo has kHasCustomIcon (0x0400 in fdFlags: byte 8's 0x04), else no
 census_custom_icon() {
   _cci=$(bounded 50 xattr -px com.apple.FinderInfo "$1" 2>/dev/null </dev/null | tr -s ' \t' '\n\n' | grep . | sed -n 9p)
   case $_cci in
@@ -1014,7 +1010,7 @@ census_custom_icon() {
   esac
 }
 
-# census_busy_cycles NAME IMAGE LOG [ICON]: 20 times, a write and at once diskutil unmount; a busy unmount records who holds
+# spec: tests/parity-test.sh census_busy_cycles -- census_busy_cycles NAME IMAGE LOG [ICON]: 20 times, a write and at once diskutil unmount; a busy unmount records who holds
 #   the volume, is tried once more, and the volume is mounted again. Who holds it: at once, before any pause, the whole of
 #   sudo lsof's table matched on the mount point (no stat of it), and fs_usage's opens on the volume since that cycle's
 #   mount (one fs_usage runs from before the attach, stopped at a refusal or the cycles' end, started again before the
@@ -1071,7 +1067,7 @@ census_busy_cycles() {
     bc_mp=$(printf '%s\n' "$bc_m" | sed -n 2p); census_names_mode "$bc_dev" "$bc_mp"
   done
   census_fsu_stop >>"$3" 2>&1; rm -f "$bc_fsu"
-  # Task 15: whether fseventsd had made .fseventsd, so whether the cycles ran with fsevents on (census_busy_fsevents)
+  # spec: tests/parity-test.sh census_busy_cycles -- whether fseventsd had made .fseventsd, so whether the cycles ran with fsevents on (census_busy_fsevents)
   if bounded 100 test -e "$bc_mp/.fseventsd"; then bc_fe=yes; else bc_fe=no; fi
   echo "$bc_name: fsevents: .fseventsd $bc_fe" >>"$3"
   census_detach "$bc_disk" "$bc_side" "$bc_mp" >>"$3"
@@ -1079,12 +1075,12 @@ census_busy_cycles() {
   echo "$bc_busy $bc_k"
 }
 
-# census_busy_ejects NAME IMAGE OTHER LOG: push A's spurious busy eject, PARITY_BUSY_EJECTS (3) times: IMAGE attached and
+# spec: tests/parity-test.sh census_busy_ejects_checked -- census_busy_ejects NAME IMAGE OTHER LOG: the spurious busy eject seen on CI, PARITY_BUSY_EJECTS (3) times: IMAGE attached and
 #   mounted, then another volume (OTHER, an HFS+ copy) attached and ejected, then IMAGE's disk ejected with nothing open
 #   on it. While a linuxfs mount was named linuxfs@rdiskN (f_mntfromname), DiskArbitration tied it to its disk only until
 #   the next mount or unmount of any volume: then the disk's eject unmounted nothing, and the media eject failed busy
-#   (status 0x10) under the lklfuse still serving the volume (pushes A and C). Since Task 16 (fsname=/dev/<bsd>, and lklfuse
-#   letting go of the disk before the unmount returns) linuxfs is to be busy no more often than HFS+, 0 of 3. A busy
+#   (status 0x10) under the lklfuse still serving the volume (seen on CI). Since the mounts are named fsname=/dev/<bsd>, and lklfuse
+#   lets go of the disk before the unmount returns, linuxfs is to be busy no more often than HFS+, 0 of 3. A busy
 #   eject records census_holders (mount still showing
 #   the volume, DiskArbitration saying not mounted), then frees the volume as a user would (diskutil unmount of its mount
 #   point), waits for its lklfuse to go (census_lklfuse_gone: an eject racing its exit would fail busy too) and ejects
@@ -1122,7 +1118,7 @@ census_busy_ejects() {
   echo "$be_busy $be_k"
 }
 
-# census_root_live: root's records (PARITY_ROOT_STATE, read through sudo) whose pid still runs an lklfuse (one ps), as
+# spec: tests/lib/parity.sh census_lklfuse_gone -- census_root_live: root's records (PARITY_ROOT_STATE, read through sudo) whose pid still runs an lklfuse (one ps), as
 #   "PID<TAB>SOURCE<TAB>MP<TAB>TYPE<TAB>MODE" lines (a record outlives its lklfuse until the CLI next reads them); each read
 #   bounded at 10 s, nothing when either fails
 census_root_live() {
@@ -1131,7 +1127,7 @@ census_root_live() {
   _crl_p=$(bounded 100 ps -axww -o pid=,command= 2>/dev/null </dev/null) || return 0
   printf '%s\n' "$_crl_r" | CRL_PS=$_crl_p awk -F'\t' 'BEGIN { n = split(ENVIRON["CRL_PS"], l, "\n"); for (i = 1; i <= n; i++) if (l[i] ~ /lklfuse/) { split(l[i], w, " "); live[w[1]] = 1 } } $1 in live'
 }
-# census_lklfuse_gone MP: returns once no lklfuse serves MP: root's records first (a root mount's lklfuse serves /dev/fd/N, so
+# spec: tests/parity-test.sh census_lklfuse_gone_waits -- census_lklfuse_gone MP: returns once no lklfuse serves MP: root's records first (a root mount's lklfuse serves /dev/fd/N, so
 #   its pid is waited for), then any whose command's last argument is MP (the user's own); run it under bounded
 census_lklfuse_gone() {
   for _clg_p in $(census_root_live | awk -F'\t' -v m="$1" '$3 == m { print $1 }'); do census_pid_gone "$_clg_p"; done
@@ -1140,9 +1136,9 @@ census_lklfuse_gone() {
   done
 }
 
-# census_busy_bar WHAT MODE FS HFS-COUNTS FS-COUNTS N [HFS-ICON FS-ICON]: item 4(a)'s bar, from two "BUSY RUN" counts: FS
+# spec: tests/parity-test.sh census_busy_bar_notok -- census_busy_bar WHAT MODE FS HFS-COUNTS FS-COUNTS N [HFS-ICON FS-ICON]: item 4(a)'s bar, from two "BUSY RUN" counts: FS
 #   busy no more often than HFS+, each side run N times. With each side's custom icon (yes|no; empty is unknown), sides
-#   that differ, or both unknown, prove nothing (Task 16e-fix: Finder opens a custom icon on each mount). MODE check: ok, or not ok with why
+#   that differ, or both unknown, prove nothing (Finder opens a custom icon on each mount). MODE check: ok, or not ok with why
 #   (a side not run N times, or the icons differing, proves nothing); record: recorded; anything else is not ok, as parity says
 census_busy_bar() {
   _cbb_i= _cbb_none=
@@ -1169,14 +1165,14 @@ census_busy_bar() {
   esac
 }
 
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-15-brief.md Step 1 -- item 4's (a) re-measured with fsevents on.
-# census_busy_fsevents WHAT FS LOG: from census_busy_cycles' "NAME: fsevents: .fseventsd yes|no" lines in LOG, whether
+# spec: tests/parity-test.sh census_busy_fsevents_said -- item 4's (a) re-measured with fsevents on.
+# spec: tests/parity-test.sh census_busy_fsevents_said -- census_busy_fsevents WHAT FS LOG: from census_busy_cycles' "NAME: fsevents: .fseventsd yes|no" lines in LOG, whether
 #   both sides' cycles ran with fsevents on. Its mode is census_fsevents_mode's (PARITY_MODE_FSEVENTS_DA). check: ok when both
 #   said yes, else not ok and why; record: recorded; anything else not ok
 census_busy_fsevents() {
   _cbf_h=$(sed -n 's/^hfs: fsevents: .fseventsd //p' "$3" 2>/dev/null | tail -n 1)
   _cbf_f=$(sed -n "s/^$2: fsevents: .fseventsd //p" "$3" 2>/dev/null | tail -n 1)
-  # .fseventsd stays on disk across the 20 remounts, so "yes" shows fseventsd let in at least once, not on every cycle
+  # spec: tests/parity-test.sh census_busy_fsevents_said -- .fseventsd stays on disk across the 20 remounts, so "yes" shows fseventsd let in at least once, not on every cycle
   _cbf_s="item 4 (a) with fsevents on: .fseventsd on disk after the cycles, so fseventsd let in at least once: hfs ${_cbf_h:-unknown}, $2 ${_cbf_f:-unknown}"
   census_fsevents_mode
   case $CFM in
@@ -1189,9 +1185,9 @@ census_busy_fsevents() {
   esac
 }
 
-# census_kib FILE: FILE's size in KiB, rounded up (0 when it is missing)
+# spec: tests/lib/parity.sh census_busy_up -- census_kib FILE: FILE's size in KiB, rounded up (0 when it is missing)
 census_kib() { _ck=$(wc -c <"$1" 2>/dev/null | tr -d ' '); echo $(((${_ck:-0} + 1023) / 1024)); }
-# census_room KIB RECORD [FLOOR]: whether $W has room for KIB more and FLOOR (PARITY_FREE_FLOOR_KB) besides; df -k's
+# spec: tests/lib/parity.sh census_busy_up -- census_room KIB RECORD [FLOOR]: whether $W has room for KIB more and FLOOR (PARITY_FREE_FLOOR_KB) besides; df -k's
 #   free KiB, the floor and the lklfuse count are appended to RECORD, and CR_SAID says it.
 #   PARITY_FREE_FLOOR_KB, 2 GiB, guards census_busy's fresh copies, which stay attached: what the run still writes
 #   after it is at most the next census's copies at once (trash: HFS+, HFSX and xfs, 576 MiB), the before-login mount
@@ -1217,7 +1213,7 @@ census_room() {
   CR_SAID="$_cro_f KiB free on $W"
 }
 
-# census_busy_up: both volumes of census_busy attached and mounted again, if a step unmounted or ejected one. A linuxfs
+# spec: tests/lib/parity.sh census_busy -- census_busy_up: both volumes of census_busy attached and mounted again, if a step unmounted or ejected one. A linuxfs
 #   disk whose eject fails is left attached (census_detach records it), and the steps go on with a fresh copy of FS
 #   while census_room allows; else they stop for FS.
 census_busy_up() {
@@ -1236,7 +1232,7 @@ census_busy_up() {
   PARITY_CTL_DEV=$bu_hdev PARITY_FS_DEV=$CA_DEV
 }
 
-# census_busy_hold shell|textedit MP...: holds MP/held.txt open, in a background shell (exec 3<) or in TextEdit
+# spec: tests/lib/parity.sh census_busy -- census_busy_hold shell|textedit MP...: holds MP/held.txt open, in a background shell (exec 3<) or in TextEdit
 census_busy_hold() {
   bh_how=$1; shift
   for bh_m; do
@@ -1256,19 +1252,19 @@ census_busy_release() {
   bounded 300 "$AQUA" osascript -e 'tell application "TextEdit" to if it is running then quit saving no' >/dev/null 2>&1 </dev/null
 }
 
-# census_finder_ask STEP MP SCRIPT: SCRIPT by osascript in the console session, in the background; MP's side is
+# spec: tests/lib/parity.sh census_finder_eject -- census_finder_ask STEP MP SCRIPT: SCRIPT by osascript in the console session, in the background; MP's side is
 #   photographed (STEP) once a Finder dialog is up (census_await, up to PARITY_AWAIT_SECS), and osascript is given 20 s
 #   more: one still waiting is held by a dialog, and is said and stopped. What an earlier step or the other side left
-#   up is dismissed first (census_finder_dialogs: push C's HFS+ dialog showed in ext4's shot). Run it under bounded
+#   up is dismissed first (census_finder_dialogs: on CI, HFS+'s dialog showed in ext4's shot). Run it under bounded
 #   (parity does), at 160 s: the dismissal 68, census_dismiss 20, the wait 17, the shot 30, osascript's 20, and the rest.
-#   Fix round 1: when SCRIPT ejects or unmounts, its alert is invisible to System Events on 10.9 (census_finder_dialogs),
-#   so a wait for it would always run out. Fix round 2: push C's HFS+ alert was not up yet 4 s in, so the side is
+#   When SCRIPT ejects or unmounts, its alert is invisible to System Events on 10.9 (census_finder_dialogs),
+#   so a wait for it would always run out. On CI, HFS+'s alert was not up yet 4 s in, so the side is
 #   photographed twice, kept both: STEP-3s after a fixed 3 s (census_pause, bounded at 5), and STEP at 15 s from
 #   osascript's start (census_pause of what is left of the 15, bounded at 2 s over it; none when the first shot took
 #   it all); shots.txt says so. Bound: the dismissal 68, census_dismiss 20, the pause and first shot 35 at their worst
 #   (a shot of 30 leaves no second pause; a quick one leaves at most 14), the second shot 30, osascript's 20: 173, under
-#   the 180 s census_busy gives it; the eject is marked ($W/census/finder-eject-asked) for the next dismissal's Finder restart. Push C's
-#   wrong-side dialog (HFS+'s busy-eject alert in ext4's shot) is closed by that restart, before the other side's ask.
+#   the 180 s census_busy gives it; the eject is marked ($W/census/finder-eject-asked) for the next dismissal's Finder restart. The
+#   wrong-side dialog seen on CI (HFS+'s busy-eject alert in ext4's shot) is closed by that restart, before the other side's ask.
 census_finder_ask() {
   fe_o=$W/census/finder-ask.out
   mkdir -p "$W/census"
@@ -1293,10 +1289,10 @@ census_finder_ask() {
   return "$fe_rc"
 }
 
-# census_finder_eject MP VOL: Finder's eject by AppleScript, its dialog photographed (busy-eject)
+# spec: tests/lib/parity.sh census_busy -- census_finder_eject MP VOL: Finder's eject by AppleScript, its dialog photographed (busy-eject)
 census_finder_eject() { census_finder_ask busy-eject "$1" "tell application \"Finder\" to eject disk \"$2\""; }
 
-# census_busy_parity record|check|da WHAT CMD...: parity WHAT under PARITY_MODE_BUSY as it is, or for this step alone as
+# spec: tests/parity-test.sh census_busy_parity_record -- census_busy_parity record|check|da WHAT CMD...: parity WHAT under PARITY_MODE_BUSY as it is, or for this step alone as
 #   record, or as PARITY_MODE_BUSY_DA (da: a step DiskArbitration's tie decides)
 census_busy_parity() {
   cbp_m=$PARITY_MODE_BUSY
@@ -1306,16 +1302,16 @@ census_busy_parity() {
   return "$cbp_rc"
 }
 
-# census_busy FS: item 4 on the HFS+ control against FS, into busy.FS.cycles.txt. (a) census_busy_cycles on each,
+# spec: tests/parity-test.sh census_busy_modes -- census_busy FS: item 4 on the HFS+ control against FS, into busy.FS.cycles.txt. (a) census_busy_cycles on each,
 #   checked by census_busy_bar (PARITY_MODE_BUSY); then census_busy_ejects on each (another HFS+ copy coming and
 #   going), barred by PARITY_MODE_BUSY_DA. (b) with a file held open (a shell, then TextEdit): diskutil unmount and
 #   eject, and Finder's eject (parity_shot busy-eject); the shell's eject is checked, the others take PARITY_MODE_BUSY_DA.
 #   diskutil unmount force runs on both (census_force_unmount: its words, its status, and whether the volume is gone),
-#   cleared by the hfs-force-eject QEMU kit (preflight F14: on a busy ext4 volume it is clean, like HFS+'s: no panic, the
-#   holder's descriptor revoked, lklfuse ended, the eject after it exit 0); its words are DiskArbitration's (item 6), so it
+#   cleared on QEMU first (on a busy ext4 volume it is clean, like HFS+'s: no panic, the
+#   holder's descriptor revoked, lklfuse ended, the eject after it exit 0); its words are DiskArbitration's (by its tie to the disk), so it
 #   takes PARITY_MODE_BUSY_DA. Force Eject (unmountDisk force, then eject) runs on HFS+ alone unless PARITY_BUSY_FORCE=1, and
 #   is recorded, never checked.
-# census_force_unmount MP: diskutil unmount force MP; its words, its status and whether MP is still mounted printed
+# spec: tests/lib/parity.sh census_busy -- census_force_unmount MP: diskutil unmount force MP; its words, its status and whether MP is still mounted printed
 census_force_unmount() {
   _cfu_o=$(bounded 600 diskutil unmount force "$1" 2>&1 </dev/null); _cfu_rc=$?
   printf '%s\n' "$_cfu_o"
@@ -1327,7 +1323,7 @@ census_busy() {
   census_sysctl "busy-$cb_fs"
   cb_c=$(parity_control hfs) && cb_h=$(census_copy "$cb_c" "busy-hfs-$cb_fs") && cb_o=$(census_copy "$(parity_control hfsx)" "busy-hfsx-other-$cb_fs") &&
     cb_i=$(census_copy "$W/img/$cb_fs.img" "busy-$cb_fs") || { echo "# census_busy $cb_fs: no images"; return 1; }
-  # Task 16e-fix: the control carries the custom volume icon linuxfs serves (the bundle's linuxfs.icns, PARITY_VOLICON_OF)
+  # spec: tests/parity-test.sh census_busy_icon_said -- the control carries the custom volume icon linuxfs serves (the bundle's linuxfs.icns, PARITY_VOLICON_OF)
   cb_vi=
   test -z "${PARITY_VOLICON_OF:-}" || cb_vi=$(printf -- "$PARITY_VOLICON_OF" "$cb_fs")
   if test -z "$cb_vi" || ! test -f "$cb_vi"; then echo "# census_busy $cb_fs: no ${cb_vi:-PARITY_VOLICON_OF}, so the HFS+ control gets no custom icon"; cb_vi=; fi
@@ -1354,8 +1350,8 @@ census_busy() {
     eject) census_busy_parity "$cb_m" "busy.$cb_fs.$cb_how-eject" diskutil eject @DISK@ ;;
     finder-eject)
       census_bound 1800 census_busy_parity "$cb_m" "busy.$cb_fs.finder-eject" census_finder_eject @MP@ @VOL@   # census_finder_ask's eject worst, 173 s (see it)
-      # Task 19b: Finder's refused eject leaves UnmountAssistantAgent (the console user's, not Finder's) trying the
-      #   unmount and eject again every ~3 s for about 30 s, Finder restarted or not (push F2: the control's from 00:35:47
+      # spec: tests/parity-test.sh census_busy_unmount_assistant_stopped -- Finder's refused eject leaves UnmountAssistantAgent (the console user's, not Finder's) trying the
+      #   unmount and eject again every ~3 s for about 30 s, Finder restarted or not (on CI: the control's from 00:35:47
       #   to 00:36:16, ten tries, then it gave up). ext4's, begun 23 s later, was still trying when census_busy_release
       #   let the holder go, and took ext4's disk away a second later, after census_busy_up had found it mounted, so
       #   force-unmount's hold found no volume. The same agent on both sides; only its start differs. It is stopped
@@ -1381,39 +1377,39 @@ census_busy() {
   da_debug_off "busy-$cb_fs"
 }
 
-# ---- the census's shared steps for items 5 to 7 and Later ----
+# spec: tests/lib/parity.sh census_spotlight -- the census's shared steps for items 5 to 7 and Later
 PARITY_SYSLOG=${PARITY_SYSLOG:-/var/log/system.log}
 PARITY_SPOT_SECS=${PARITY_SPOT_SECS:-120}   # census_mdfind: once a second; the tests wait less
 PARITY_ICNS=${PARITY_ICNS:-/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/AlertStopIcon.icns}
-# The guest job has 180 min. Before the smoke: the VM's boot and the installs, about 5. The census begins nothing after
+# spec: tests/parity-test.sh census_worst_default -- The guest job has 180 min. Before the smoke: the VM's boot and the installs, about 5. The census begins nothing after
 #   PARITY_CENSUS_MIN = 132 min from the smoke's start (PARITY_T0, which the smoke sets first), and begins a step only if
-#   at its worst (census_worst_min: the console hung; spotlight 33 and census_finder 31 since Task 16l, busy 32 since Task 16e-fix,
+#   at its worst (census_worst_min: the console hung; spotlight 33, census_finder 31, busy 32,
 #   the sweep and dismissal after each counted in) it ends by 132 + 11 = 143: spotlight begins by 110, busy by 111, census_finder
-#   by 112, trash/tags/case by 115 (28 since Task 19), unicode by 126, a stall iteration by 80. Task 15 adds after the census
+#   by 112, trash/tags/case by 115 (28), unicode by 126, a stall iteration by 80. After the census come
 #   census_refusals_bar (its system.log read bounded at 60 s: 1 min) and the smoke's non-admin mount (290 s at its
-#   bounds since fix round 1: 5 min), so PARITY_CENSUS_MIN went from 135 to 132. Then before login (about 5) and the copyback and uploads
-#   (about 5) remain: 5 + 143 + 1 + 5 + 5 + 5 = 164 of 180, under the 165 allowed. Task 16l adds after the census one step, in
+#   bounds: 5 min), so PARITY_CENSUS_MIN is 132, not 135. Then before login (about 5) and the copyback and uploads
+#   (about 5) remain: 5 + 143 + 1 + 5 + 5 + 5 = 164 of 180, under the 165 allowed. One more step comes after the census, in
 #   the before-login section and within its 5: "the mount daemon was not asked", one read of system.log bounded at 10 s.
 #   The worst case rests on the 300 s bound (bounded 3000) on each hdiutil attach, which caps everything inside it:
-#   DiskArbitration's probe, the mount program, the mount daemon (at most 290 s: root-daemon design N6), and a user path after
+#   DiskArbitration's probe, the mount program, the mount daemon (at most 290 s, its deadline), and a user path after
 #   a late "user" (up to 100 s, then the user path's own bounds, a dialog's wait among them). Those parts are not summed to fit
-#   under 300 s, and need not be (R3): a total past 300 s ends at the attach's bound, as any hung attach does; it does not move
+#   under 300 s, and need not be: a total past 300 s ends at the attach's bound, as any hung attach does; it does not move
 #   the worst case. Typical
 #   steps are shorter: spotlight about 11 (its 120 s mdfind waits, remounts, Finder's refresh, the Privacy shots); a
 #   busy census about 7, or about 11 with a stuck disk at each of its six re-attaches; one trash/tags/case census about
-#   3; one stall iteration under 1. Push A's census, its Finder steps not
+#   3; one stall iteration under 1. One CI run's census, its Finder steps not
 #   run, took 50 min (the stall 30 of them); with them, and stuck disks in both busy censuses, about 90 are expected,
-#   well inside 135. Push C's smoke sets PARITY_STALL_N=50 (push B's set 0; push G's, Task 19, 0 again): the stall's 30 min come first,
+#   well inside 135. With PARITY_STALL_N=50 (the smoke now sets 0) the stall's 30 min come first,
 #   about 90 in all, plus item 2's Finder restart and getinfo-format shot in each census_finder (about 15 s typical, 2.5 of
 #   census_finder's 24 at worst). A stall iteration's worst is 60 min (census_worst_min), and census_stall asks census_due
-#   "stall ..." before each of its 200 iterations, so none begins after minute 80 (63 since Task 13b, the sweep after
+#   "stall ..." before each of its 200 iterations, so none begins after minute 80 (63, the sweep after
 #   it counted) and every one ends by 143 like every other step (164 of 180 in all, as above). A step's larger worst
-#   case (Task 13b's 31, Task 15's 32, Task 16l's 33) moves only when it may begin, never that end.
+#   case (31, 32, 33) moves only when it may begin, never that end.
 PARITY_CENSUS_MIN=${PARITY_CENSUS_MIN:-132}
 
-# census_pair_up CTL-IMAGE FS-IMAGE FS [readonly]: attaches both (the control -readonly when readonly) and makes them
+# spec: tests/parity-test.sh census_pair_up_da_root -- census_pair_up CTL-IMAGE FS-IMAGE FS [readonly]: attaches both (the control -readonly when readonly) and makes them
 #   the pair (PARITY_CTL_DEV and PARITY_FS_DEV the mounted nodes); 1 when either fails, with what did attach ejected;
-#   (Task 16l) and checks the linuxfs volume as the smoke's da_cycle does: census_da_root, since its attach
+#   and checks the linuxfs volume as the smoke's da_cycle does: census_da_root, since its attach
 census_pair_up() {
   census_attach "$1" ${4:-} || return 1
   _cp_hd=$CA_DISK _cp_hm=$CA_MP _cp_hv=$CA_VOL _cp_hdev=$CA_DEV _cp_pos=$(census_log_pos)
@@ -1423,7 +1419,7 @@ census_pair_up() {
   census_da_root "$CA_DEV" "$CA_MP" "$3" "$_cp_pos"
   return 0
 }
-# census_da_root DEV MP FS POS: a DiskArbitration mount of FS at MP from DEV, attached since POS (census_log_pos), is root's and
+# spec: tests/parity-test.sh census_da_root_ok -- census_da_root DEV MP FS POS: a DiskArbitration mount of FS at MP from DEV, attached since POS (census_log_pos), is root's and
 #   true to DiskArbitration: the smoke's da_mount_true, no_mount_failed, da_root_mount and no_owner_pseudo, together one check
 #   bounded at 10 s, said ok, or not ok with what they printed (the first to fail last)
 census_da_root() {
@@ -1431,37 +1427,37 @@ census_da_root() {
   else notok "census $3: $1 on $2 is root's mount, true to DiskArbitration"; printf '%s\n' "$_cdr_o" | sed 's/^/# /'; fi
 }
 census_da_root_checks() { da_mount_true "$1" "$2" "$3" && no_mount_failed "$4" && da_root_mount "$2" "$1" "$3" "$4" && no_owner_pseudo "$2" "$4"; }
-# census_pair_down: the pair ejected (the control as Apple's, the other as linuxfs's); 1 when the latter is left attached
+# spec: tests/lib/parity.sh census_remount_pair -- census_pair_down: the pair ejected (the control as Apple's, the other as linuxfs's); 1 when the latter is left attached
 census_pair_down() {
   census_detach "$PARITY_FS_DISK" fs "$PARITY_FS_MP"; _cpd_rc=$?
   census_detach "$PARITY_CTL_DISK" apple
   return "$_cpd_rc"
 }
-# census_remount_pair CTL-IMAGE FS-IMAGE [readonly]: the pair ejected and attached again
+# spec: tests/lib/parity.sh census_spotlight -- census_remount_pair CTL-IMAGE FS-IMAGE [readonly]: the pair ejected and attached again
 census_remount_pair() {
   census_pair_down || { echo "# census: $PARITY_FS_DISK is still attached, so no remount"; return 1; }
   census_pair_up "$1" "$2" "$PARITY_FS" ${3:-}
 }
-# census_both CMD...: CMD once with each volume of the pair's mount point as its last argument, each output headed
+# spec: tests/lib/parity.sh parity_pair -- census_both CMD...: CMD once with each volume of the pair's mount point as its last argument, each output headed
 census_both() { for _cb_m in "$PARITY_CTL_MP" "$PARITY_FS_MP"; do echo "== $_cb_m"; "$@" "$_cb_m" 2>&1; done; }
-# census_bound TENTHS CMD...: CMD with PARITY_BOUND set to TENTHS, PARITY_BOUND then as it was
+# spec: tests/lib/parity.sh census_busy -- census_bound TENTHS CMD...: CMD with PARITY_BOUND set to TENTHS, PARITY_BOUND then as it was
 census_bound() {
   _cbd_old=${PARITY_BOUND-unset}; PARITY_BOUND=$1; shift
   "$@"; _cbd_rc=$?
   if test "$_cbd_old" = unset; then unset PARITY_BOUND; else PARITY_BOUND=$_cbd_old; fi
   return "$_cbd_rc"
 }
-# census_osa LINE...: an AppleScript in the console session, bounded, its output dropped
+# spec: tests/lib/parity.sh census_refresh -- census_osa LINE...: an AppleScript in the console session, bounded, its output dropped
 census_osa() {
   _co_n=$#
   while test "$_co_n" -gt 0; do set -- "$@" -e "$1"; shift; _co_n=$((_co_n - 1)); done
   bounded 300 "$AQUA" osascript "$@" >/dev/null 2>&1 </dev/null
 }
 census_finder_restart() { bounded 300 "$AQUA" killall Finder >/dev/null 2>&1 </dev/null; census_pause 6; }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-13b-brief.md item 5 -- system.log since a point (push C kept only its
+# spec: tests/parity-test.sh smoke_syslog_shared -- system.log since a point (on CI it kept only its
 #   last 3000 lines, the census's last 9 minutes): the lines after LINES of the file whose first line was FIRST. The
-#   smoke's finish and the census (census_log_since) share it (Task 15 fix round 1: moved here from the smoke).
-#   Fix round 1: 10.9 rotates system.log by size at any time (/etc/asl.conf: rotate=seq compress file_max=5M, by
+#   smoke's finish and the census (census_log_since) share it.
+#   10.9 rotates system.log by size at any time (/etc/asl.conf: rotate=seq compress file_max=5M, by
 #   aslmanager), gzipped, newest first: LOG.0.gz, LOG.1.gz, ... So when it turned over since (its first line
 #   differs), the rotated files are walked back, up to LOG.19 (bounded), to the one FIRST began: its rest, the newer
 #   rotated files, then LOG. A .bz2 (newsyslog's) is read where there is no .gz. When none began with FIRST, that is
@@ -1488,10 +1484,10 @@ syslog_since() {  # LINES FIRST [LOG]
   cat "$_sls_l"
 }
 census_log_lines() { wc -l <"$PARITY_SYSLOG" 2>/dev/null | tr -d ' '; }
-# census_log_pos: system.log's position now, "LINES|FIRST" (its length and its first line), for census_log_since
-#   (Task 19b: printf, never echo, whose xpg_echo on 10.9's /bin/sh rewrites a backslash in that first line)
+# spec: tests/parity-test.sh census_log_pos -- census_log_pos: system.log's position now, "LINES|FIRST" (its length and its first line), for census_log_since
+#   (printf, never echo, whose xpg_echo on 10.9's /bin/sh rewrites a backslash in that first line)
 census_log_pos() { printf '%s|%s\n' "$(census_log_lines)" "$(head -n 1 "$PARITY_SYSLOG" 2>/dev/null)"; }
-# census_log_since POS: system.log after POS (census_log_pos's), read through any turnover since by syslog_since; a bare
+# spec: tests/parity-test.sh census_log_since_backslash -- census_log_since POS: system.log after POS (census_log_pos's), read through any turnover since by syslog_since; a bare
 #   line count (no |) is read in the current file alone
 census_log_since() {
   case $1 in
@@ -1501,8 +1497,8 @@ census_log_since() {
 }
 census_refusal_re='Operation not permitted|Permission denied|EPERM|EACCES'
 
-# ---- item 5: Spotlight and fsevents ----
-# census_mdfind MP NAME SECONDS-FILE: up to PARITY_SPOT_SECS s (by the clock; each mdfind bounded at 10 s) for
+# spec: tests/lib/parity.sh census_spotlight -- Spotlight and fsevents
+# spec: tests/parity-test.sh census_mdfind_not_found -- census_mdfind MP NAME SECONDS-FILE: up to PARITY_SPOT_SECS s (by the clock; each mdfind bounded at 10 s) for
 #   mdfind -onlyin MP to find NAME; the seconds it took go
 #   to SECONDS-FILE (they differ between volumes)
 census_mdfind() {
@@ -1516,11 +1512,11 @@ census_mdfind() {
   done
   echo "not found within $PARITY_SPOT_SECS s"; echo "$1: not found within $PARITY_SPOT_SECS s" >>"$3"; return 1
 }
-# census_dirs MP NAME...: whether each MP/NAME exists
+# spec: tests/lib/parity.sh census_spotlight_steps -- census_dirs MP NAME...: whether each MP/NAME exists
 census_dirs() { _cd_m=$1; shift; for _cd_n; do if test -e "$_cd_m/$_cd_n"; then echo "$_cd_n: yes"; else echo "$_cd_n: no"; fi; done; }
-# census_refusals LINE MP: system.log's refusals after line LINE that name MP
+# spec: tests/parity-test.sh census_refusals_bar_ok -- census_refusals LINE MP: system.log's refusals after line LINE that name MP
 census_refusals() { census_log_since "$1" | grep -E "$census_refusal_re" | grep -F -- "$2"; return 0; }
-# census_refusal_uids: filter: each line, then the uid and user of the process it names (name[pid]:), while it runs
+# spec: tests/lib/parity.sh census_spotlight_steps -- census_refusal_uids: filter: each line, then the uid and user of the process it names (name[pid]:), while it runs
 census_refusal_uids() {
   while IFS= read -r _cr_l; do
     printf '%s\n' "$_cr_l"
@@ -1530,35 +1526,35 @@ census_refusal_uids() {
     echo "#   pid $_cr_p: uid ${_cr_u:-unknown (it has exited)}"
   done
 }
-# census_md_users: the user, uid, pid and command of every mds, mds_stores, mdworker, mdflagwriter and fseventsd
+# spec: tests/lib/parity.sh census_spotlight_steps -- census_md_users: the user, uid, pid and command of every mds, mds_stores, mdworker, mdflagwriter and fseventsd
 census_md_users() {
   ps -axww -o user=,uid=,pid=,command= 2>/dev/null |
     awk '{ c = $4; sub(/.*\//, "", c) } c == "mds" || c == "mds_stores" || c == "mdworker" || c == "mdflagwriter" || c == "fseventsd"'
 }
-# census_eperm_lines POS: system.log's lines after POS in which fseventsd, mds, mds_stores, mdworker or mdflagwriter
+# spec: tests/lib/parity.sh census_refusals_bar -- census_eperm_lines POS: system.log's lines after POS in which fseventsd, mds, mds_stores, mdworker or mdflagwriter
 #   says Operation not permitted
 census_eperm_lines() {
   census_log_since "$1" | grep -E '(fseventsd|mds|mds_stores|mdworker|mdflagwriter)\[[0-9]+\]' | grep 'Operation not permitted'
   return 0
 }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/progress.md Task 15 fix round 1 ruling (m3) -- the bar counts access refusals
-#   by fseventsd, mds and mdworker only: mdflagwriter's, mds_stores's and any tagging one (a tag, label, FinderInfo or
-#   xattr write: item 7's known gap on ext4, btrfs, xfs and f2fs) are recorded, not counted.
-# census_access_refusal: filter: census_eperm_lines' lines that count
+# spec: tests/parity-test.sh census_refusals_bar_ok -- the bar counts access refusals by fseventsd, mds and mdworker only: mdflagwriter's,
+#   mds_stores's and any tagging one (a tag, label, FinderInfo or xattr write: item 7's known gap on ext4, btrfs, xfs and f2fs) are
+#   recorded, not counted.
+# spec: tests/lib/parity.sh census_refusals_bar -- census_access_refusal: filter: census_eperm_lines' lines that count
 census_access_refusal() {
   grep -E '(fseventsd|mds|mdworker)\[[0-9]+\]' | grep -Ev '_kMDItemUserTags|FinderInfo|xattr|[Ll]abel|[Tt]ags'
   return 0
 }
-# census_naming MP: filter: the lines naming MP or a path in it (MP followed by /, ), :, a quote, a comma or the line's
+# spec: tests/lib/parity.sh census_refusals_bar -- census_naming MP: filter: the lines naming MP or a path in it (MP followed by /, ), :, a quote, a comma or the line's
 #   end; so /Volumes/my data never matches /Volumes/my data 3)
 census_naming() {
   awk -v m="$1" '{ s = $0; while ((i = index(s, m)) > 0) { c = substr(s, i + length(m), 1)
       if (c == "" || c == "/" || c == ")" || c == ":" || c == "\047" || c == "\"" || c == ",") { print; next }
       s = substr(s, i + 1) } }'
 }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-15-brief.md Step 1 -- push C saw root's fseventsd refused 15 times, one a
-#   linuxfs mount, before cli/linuxfs passed SHARE_OPT (Task 14).
-# census_refusals_bar POS: every linuxfs census mount point (names-mode.txt's) searched in system.log after POS (the
+# spec: tests/parity-test.sh census_refusals_bar_ok -- on CI, root's fseventsd was refused 15 times, one a
+#   linuxfs mount, before cli/linuxfs passed SHARE_OPT (cli/linuxfs share_opt).
+# spec: tests/parity-test.sh census_refusals_bar_ok -- census_refusals_bar POS: every linuxfs census mount point (names-mode.txt's) searched in system.log after POS (the
 #   census's start, census_log_pos's; read through rotation) for census_eperm_lines naming it. Those census_access_refusal
 #   keeps go to refusals-linuxfs.txt, and the rest (item 7's) to refusals-linuxfs-other.txt, recorded. Its mode is
 #   census_fsevents_mode's (PARITY_MODE_FSEVENTS_DA). check: ok when refusals-linuxfs.txt is empty, not ok with its lines (and when no mount point was recorded: that proves
@@ -1593,7 +1589,7 @@ EOF
   *) notok "$_crb_w"; echo "parity: $CFM_VAR is '$CFM', not record or check"; return 1 ;;
   esac
 }
-# census_refresh MP: a Finder window on MP/refresh (made empty), awaited (census_await), a file made there from the
+# spec: tests/lib/parity.sh census_spotlight -- census_refresh MP: a Finder window on MP/refresh (made empty), awaited (census_await), a file made there from the
 #   shell, 3 s, then Finder's count of its items and a screenshot (refresh)
 census_refresh() {
   rm -rf "$1/refresh"; mkdir "$1/refresh" || return 1
@@ -1607,7 +1603,7 @@ census_refresh() {
   census_osa 'tell application "Finder" to close every window'
   return "$_crf_rc"
 }
-# census_privacy_shot STEP: the Spotlight pane's Privacy tab, photographed for both sides (it lists every volume)
+# spec: tests/lib/parity.sh census_spotlight -- census_privacy_shot STEP: the Spotlight pane's Privacy tab, photographed for both sides (it lists every volume)
 census_privacy_shot() {
   census_osa 'tell application "System Preferences"' 'activate' 'reveal anchor "privacy" of pane id "com.apple.preference.spotlight"' 'end tell'
   census_awaited "$1" both "$census_await_pane"
@@ -1616,9 +1612,9 @@ census_privacy_shot() {
   census_osa 'tell application "System Preferences" to quit'
 }
 
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-13b-brief.md item 7 -- push C's sudo mdutil -i on failed -400 ("unknown
+# spec: tests/parity-test.sh census_index_on_plain -- on CI, sudo mdutil -i on failed -400 ("unknown
 #   indexing state") on the HFS+ control too, and its system.log no longer covered that minute: the cause is not in its
-#   evidence (item-5-findings.md, push C). census_index_on MP: sudo mdutil -i on MP; when it says -400, mdutil -E MP (the
+#   evidence. census_index_on MP: sudo mdutil -i on MP; when it says -400, mdutil -E MP (the
 #   volume's store erased and rebuilt) and -i on once more, each headed: an HFS+ control only, never a linuxfs volume
 census_index_on() {
   echo "== sudo -n mdutil -i on $1"; _cio=$(bounded 300 sudo -n mdutil -i on "$1" 2>&1 </dev/null); _cio_rc=$?
@@ -1627,7 +1623,7 @@ census_index_on() {
   echo "== sudo -n mdutil -E $1"; bounded 300 sudo -n mdutil -E "$1" 2>&1 </dev/null; echo "== status $?"
   echo "== sudo -n mdutil -i on $1, again"; bounded 300 sudo -n mdutil -i on "$1" 2>&1 </dev/null; echo "== status $?"
 }
-# census_spotlight_diag LINE: Spotlight's own state, for why an external volume cannot be indexed: the boot volume's
+# spec: tests/lib/parity.sh census_spotlight_steps -- census_spotlight_diag LINE: Spotlight's own state, for why an external volume cannot be indexed: the boot volume's
 #   indexing, every volume's, mds's launchd job, the root volume's store and never-index marker, its VolumeConfiguration
 #   (the Privacy list), the pair's mount lines (their flags), and system.log's Spotlight lines since LINE
 census_spotlight_diag() {
@@ -1641,11 +1637,10 @@ census_spotlight_diag() {
   return 0
 }
 
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/progress.md "Ruling (Task 15)" -- census_index_mode MP: after census_index_on,
-#   whether the indexing steps are checked: CS_INDEX_MODE check when PARITY_MODE_SPOTLIGHT is check and mdutil -s MP (the
-#   HFS+ control) says indexing is enabled, else record; CS_INDEX_WHY says why. (Task 16e fix round 1, r0 M3) Root's mds is refused
-#   on a DiskArbitration volume as root's fseventsd is, so the indexing steps are recorded too while PARITY_MODE_FSEVENTS_DA is
-#   record (Task 16l put them back to check with it: root mounts them now)
+# spec: tests/parity-test.sh census_index_mode_record -- census_index_mode MP: after census_index_on, whether the indexing steps are
+#   checked: CS_INDEX_MODE check when PARITY_MODE_SPOTLIGHT is check and mdutil -s MP (the HFS+ control) says indexing is enabled, else
+#   record; CS_INDEX_WHY says why. Root's mds is refused on a DiskArbitration volume as root's fseventsd is, so the indexing steps are
+#   recorded too while PARITY_MODE_FSEVENTS_DA is record (it is check: root mounts them now)
 census_index_mode() {
   _cim=$(bounded 300 mdutil -s "$1" 2>&1 </dev/null | parity_norm "$1" "" | tr '\n\t' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
   if test "${PARITY_MODE_SPOTLIGHT:-record}" != check; then CS_INDEX_MODE=record CS_INDEX_WHY="PARITY_MODE_SPOTLIGHT is ${PARITY_MODE_SPOTLIGHT:-record}"
@@ -1657,8 +1652,8 @@ census_index_mode() {
   else CS_INDEX_MODE=record CS_INDEX_WHY="indexing could not be turned on for the HFS+ control (mdutil -s: $_cim)"; fi
 }
 CS_INDEX_MODE=record
-# census_spot_parity index|da|fsevents|record|check WHAT CMD...: parity WHAT with PARITY_MODE_SPOTLIGHT as CS_INDEX_MODE (index:
-#   an indexing step), as PARITY_MODE_SPOTLIGHT_DA while CS_INDEX_MODE is check (da: an indexing step item 6 decides; record
+# spec: tests/parity-test.sh census_spot_parity_index -- census_spot_parity index|da|fsevents|record|check WHAT CMD...: parity WHAT with PARITY_MODE_SPOTLIGHT as CS_INDEX_MODE (index:
+#   an indexing step), as PARITY_MODE_SPOTLIGHT_DA while CS_INDEX_MODE is check (da: an indexing step the mount's name decides; record
 #   otherwise), as census_fsevents_mode's (fsevents: a step that needs root's fseventsd let in), as record, or as it is (check),
 #   then as it was
 census_spot_parity() {
@@ -1677,14 +1672,14 @@ census_spot_parity() {
   return "$csp_rc"
 }
 
-# census_spotlight_steps FS PASS NAME LINE: item 5's steps on the current pair, after sudo mdutil -i on for the HFS+
+# spec: tests/lib/parity.sh census_spotlight -- census_spotlight_steps FS PASS NAME LINE: item 5's steps on the current pair, after sudo mdutil -i on for the HFS+
 #   control alone (index-on, census_index_on), and census_index_mode (said, and in spotlight.FS.PASS.index-mode.txt);
 #   NAME is the file mdfind looks for, LINE system.log's length at the attach; Spotlight's own state in
 #   spotlight.FS.PASS.diagnosis.txt. .fseventsd takes PARITY_MODE_FSEVENTS_DA (census_fsevents_mode); the refusals recorded
 #   (census_refusals_bar is their bar)
 census_spotlight_steps() {
   _ss_t=spotlight.$1.$2
-  # the guest leaves external volumes unindexed ("unknown indexing state"), so HFS+'s control is asked to be indexed
+  # spec: tests/lib/parity.sh census_spotlight -- the guest leaves external volumes unindexed ("unknown indexing state"), so HFS+'s control is asked to be indexed
   census_hfs_only "$_ss_t.index-on" census_index_on @MP@
   census_index_mode "$PARITY_CTL_MP"
   echo "$CS_INDEX_MODE: $CS_INDEX_WHY" >"$OUT/parity/$_ss_t.index-mode.txt"
@@ -1701,7 +1696,7 @@ census_spotlight_steps() {
   for _ss_m in "$PARITY_CTL_MP" "$PARITY_FS_MP"; do echo "== sudo lsof $_ss_m"; bounded 900 sudo -n lsof "$_ss_m" 2>&1 </dev/null; done >"$OUT/parity/$_ss_t.lsof.txt"
 }
 
-# census_fsevents_wait MP...: until MP/.fseventsd exists on every MP, up to 5 s (once a second); 1 when it never did
+# spec: tests/parity-test.sh census_fsevents_wait_there -- census_fsevents_wait MP...: until MP/.fseventsd exists on every MP, up to 5 s (once a second); 1 when it never did
 census_fsevents_wait() {
   _cfw_k=0
   while :; do
@@ -1712,7 +1707,7 @@ census_fsevents_wait() {
     _cfw_k=$((_cfw_k + 1)); sleep 1
   done
 }
-# census_spotlight FS: item 5, twice on fresh copies: read-write HFS+ against FS; then attach -readonly HFS+ against FS
+# spec: tests/parity-test.sh census_spotlight_mode -- census_spotlight FS: item 5, twice on fresh copies: read-write HFS+ against FS; then attach -readonly HFS+ against FS
 #   with ReadOnly on (the file mdfind looks for is made first, read-write). Each pass records census_spotlight_steps,
 #   Finder's refresh (read-write only), then sudo mdutil -i off, a remount, mdutil -s and the Privacy pane; the indexing
 #   steps checked or recorded as census_index_mode found in the pass.
@@ -1727,7 +1722,7 @@ census_spotlight() {
     if test "$sp_pass" = ro; then
       census_pair_up "$sp_h" "$sp_i" "$sp_fs" || { echo "# census_spotlight $sp_fs ro: cannot attach both to make the file"; continue; }
       echo spot >"$PARITY_CTL_MP/$sp_name"; echo spot >"$PARITY_FS_MP/$sp_name"
-      # the ro pass's .fseventsd parity needs fseventsd to have acted during this read-write mount
+      # spec: tests/parity-test.sh census_spotlight_mode -- the ro pass's .fseventsd parity needs fseventsd to have acted during this read-write mount
       bounded 70 census_fsevents_wait "$PARITY_CTL_MP" "$PARITY_FS_MP" ||
         echo "# census_spotlight $sp_fs ro: .fseventsd not on both volumes 5 s after the read-write mount"
       census_pair_down || { echo "# census_spotlight $sp_fs ro: $PARITY_FS_DISK is still attached"; continue; }
@@ -1737,7 +1732,7 @@ census_spotlight() {
     if census_pair_up "$sp_h" "$sp_i" "$sp_fs" $sp_ro; then
       test "$sp_pass" = ro || census_spot_parity record "spotlight.$sp_fs.rw.create" sh -c 'echo spot > "$1/$2"' _ @MP@ "$sp_name"
       census_spotlight_steps "$sp_fs" "$sp_pass" "$sp_name" "${sp_log:-0}"
-      # census_refresh's worst: four 30 s bounds (open, count, shot, close), the window's wait 17 and a 3 s pause
+      # spec: tests/lib/parity.sh census_refresh -- census_refresh's worst: four 30 s bounds (open, count, shot, close), the window's wait 17 and a 3 s pause
       test "$sp_pass" = ro || census_bound 1500 census_spot_parity index "spotlight.$sp_fs.rw.refresh" census_refresh @MP@
       census_spot_parity da "spotlight.$sp_fs.$sp_pass.privacy-off" sudo -n mdutil -i off @MP@
       if census_remount_pair "$sp_h" "$sp_i" $sp_ro; then
@@ -1750,7 +1745,7 @@ census_spotlight() {
   done
 }
 
-# census_before_login MP: before login, mdutil -s and .fseventsd for the mount at MP (record-only), into
+# spec: tests/parity-test.sh census_before_login_mdutil -- census_before_login MP: before login, mdutil -s and .fseventsd for the mount at MP (record-only), into
 #   $OUT/parity/spotlight.before-login.txt
 census_before_login() {
   mkdir -p "$OUT/parity" || return 1
@@ -1761,10 +1756,10 @@ census_before_login() {
   echo "# recorded spotlight.before-login: $(tr '\n' ' ' <"$OUT/parity/spotlight.before-login.txt")"
 }
 
-# ---- item 6: Finder presentation ----
-# census_space MP WHEN: a record of MP's space at WHEN: df -k's size, used and available, and du -sk of .Spotlight-V100 and
+# spec: tests/lib/parity.sh census_finder -- Finder presentation
+# spec: tests/lib/parity.sh census_finder_props -- census_space MP WHEN: a record of MP's space at WHEN: df -k's size, used and available, and du -sk of .Spotlight-V100 and
 #   .fseventsd (mds's and fseventsd's own, so as root), in one sudo bounded at 5 s. Finder's free space on ext4 and xfs is
-#   20 MiB short of df's (item 6): a df that drops when Finder asks, or what those two hold, says where it goes
+#   20 MiB short of df's (census_finder_free): a df that drops when Finder asks, or what those two hold, says where it goes
 census_space() {
   _cs_o=$(bounded 50 sudo -n sh -c 'df -P -k "$1" 2>&1 | awk "NR == 2 { print \"df\", \$2, \$3, \$4 }"
     for d in .Spotlight-V100 .fseventsd; do printf "du %s: %s\n" "$d" "$(du -sk "$1/$d" 2>&1 | cut -f 1 | tr "\n" " ")"; done' _ "$1" 2>&1 </dev/null)
@@ -1773,7 +1768,7 @@ census_space() {
     echo "-- $2: du -sk $_cs_d: $(printf '%s\n' "$_cs_o" | sed -n "s/^du $_cs_d: //p")"
   done
 }
-# census_finder_props MP RAW-FILE: Finder's ejectable, local volume and ignore privileges, and whether its capacity and
+# spec: tests/parity-test.sh census_finder_props_no_ignore -- census_finder_props MP RAW-FILE: Finder's ejectable, local volume and ignore privileges, and whether its capacity and
 #   free space match df -k's; the raw values (and format) are appended to RAW-FILE, with census_space before and after
 #   Finder's query
 census_finder_props() {
@@ -1785,17 +1780,17 @@ census_finder_props() {
   { echo "Finder (ejectable|local volume|ignore privileges|capacity|free space|format): $_fp_o"; echo "df -k (size, available): $_fp_df"
     census_space "$1" "after Finder's query"; } >>"$2"
   if test "$_fp_rc" -ne 0; then echo "Finder: $_fp_o"; return "$_fp_rc"; fi
-  # (ignore privileges and free space are records of their own, census_finder_ignore's and census_finder_free's: Task 19)
+  # spec: tests/parity-test.sh census_finder_props_no_ignore -- (ignore privileges and free space are records of their own, census_finder_ignore's and census_finder_free's)
   printf '%s\n' "$_fp_o" | awk -F'|' -v df="$_fp_df" '{
     n = split(df, k, " "); c = $4 + 0
     print "ejectable: " $1; print "local volume: " $2
     d = c - k[1] * 1024; if (d < 0) d = -d; print "capacity equals df -k size (within 1 KiB): " (n == 2 && d < 1024 ? "yes" : "no")
   }'
 }
-# spec: .superpowers/QUEUE.md "Finder's free space on ext4 and xfs" -- census_finder_free MP RAW-FILE: Finder's free space for MP
+# spec: tests/parity-test.sh census_finder_free_recorded -- census_finder_free MP RAW-FILE: Finder's free space for MP
 #   against df -k's available, from what census_finder_props put in RAW-FILE: Finder shows (f_bavail - 1) x f_bsize - 20 MiB on
-#   ext4 and xfs (item-6 findings, push C), cause unknown, lklfuse_statfs exact. The open QUEUE item, so a record of its own
-#   (Task 19 fix round 1, the controller's ruling), against df -k and, by its two sides, against HFS+; census_space's df/du
+#   ext4 and xfs (seen on CI), cause unknown, lklfuse_statfs exact. An open question, so a record of its own,
+#   against df -k and, by its two sides, against HFS+; census_space's df/du
 #   records beside it say whose the 20 MiB are
 census_finder_free() {
   awk -v m="$1" '$0 == "== " m { p = 1; next } /^== / { p = 0 }
@@ -1807,21 +1802,21 @@ census_finder_free() {
       printf "Finder free space minus df -k available: %.0f bytes\n", d
     }' "$2"
 }
-# spec: .superpowers/QUEUE.md "Ignore ownership" on linuxfs volumes -- census_finder_ignore MP RAW-FILE: Finder's ignore privileges
-#   for MP, from what census_finder_props put in RAW-FILE (no second question to Finder). HFS+ says true; a linuxfs volume false,
-#   since mount_macfuse has no noowners and the kext never sets MNT_IGNORE_OWNERSHIP (task-16b-report.md): macFUSE's to change
-#   (fuse-gg), so a record of its own, never part of the checked properties
+# spec: tests/parity-test.sh census_finder_ignore_recorded -- census_finder_ignore MP RAW-FILE: Finder's ignore privileges for MP, from what
+#   census_finder_props put in RAW-FILE (no second question to Finder). HFS+ says true; a linuxfs volume false, since mount_macfuse has no
+#   noowners and the kext never sets MNT_IGNORE_OWNERSHIP: macFUSE's to change, so a record of its own, never part of the checked properties
 census_finder_ignore() {
   awk -v m="$1" '$0 == "== " m { p = 1; next } /^== / { p = 0 } p && /^Finder \(/ { sub(/^[^:]*: /, ""); split($0, a, "|"); print "ignore privileges: " a[3]; exit }' "$2"
 }
-# census_du_fields MP|DEVICE: the fields 10.9's diskutil info prints that bear on Finder's presentation (it has no
+# spec: tests/lib/parity.sh census_du_fields_dev -- census_du_fields MP|DEVICE: the fields 10.9's diskutil info prints that bear on Finder's presentation (it has no
 #   Removable Media or Device Location): Protocol, Read-Only Media, Ejectable, Whole and Internal
+# platform: guarded macOS-only call -- the census runs it on the Mac; parity-test.sh, against its stub diskutil first on PATH
 census_du_fields() { diskutil info "$1" 2>&1 </dev/null | grep -E '^ *(Protocol|Read-Only Media|Ejectable|Whole|Internal):' | sed 's/^ *//; s/:  */: /'; }
-# census_side_dev MP: the device of the pair's volume mounted at MP (diskutil info MP says nothing on linuxfs)
+# spec: tests/lib/parity.sh census_du_fields_dev -- census_side_dev MP: the device of the pair's volume mounted at MP (diskutil info MP says nothing on linuxfs)
 census_side_dev() { if test "$1" = "$PARITY_CTL_MP"; then echo "$PARITY_CTL_DEV"; else echo "$PARITY_FS_DEV"; fi; }
-# census_du_fields_dev MP: census_du_fields of the device of the volume at MP
+# spec: tests/lib/parity.sh census_finder -- census_du_fields_dev MP: census_du_fields of the device of the volume at MP
 census_du_fields_dev() { census_du_fields "$(census_side_dev "$1")"; }
-# census_du_raw FILE: the whole of diskutil info, by mount point and by device, for each side of the pair, into FILE
+# spec: tests/lib/parity.sh census_finder -- census_du_raw FILE: the whole of diskutil info, by mount point and by device, for each side of the pair, into FILE
 census_du_raw() {
   for _cdr_m in "$PARITY_CTL_MP" "$PARITY_FS_MP"; do
     for _cdr_a in "$_cdr_m" "$(census_side_dev "$_cdr_m")"; do
@@ -1829,9 +1824,9 @@ census_du_raw() {
     done
   done >"$1"
 }
-# FinderInfo with kHasCustomIcon (0x0400) in fdFlags, bytes 8 and 9 of the 32
+# platform: FinderInfo with kHasCustomIcon (0x0400) in fdFlags, bytes 8 and 9 of the 32
 census_finderinfo_icon=0000000000000000040000000000000000000000000000000000000000000000
-# census_volume_icon MP [ICNS]: ICNS (default PARITY_ICNS) as MP/.VolumeIcon.icns, and the root's FinderInfo custom-icon flag
+# spec: tests/lib/parity.sh census_shot -- census_volume_icon MP [ICNS]: ICNS (default PARITY_ICNS) as MP/.VolumeIcon.icns, and the root's FinderInfo custom-icon flag
 #   set, read back
 census_volume_icon() {
   cp "${2:-$PARITY_ICNS}" "$1/.VolumeIcon.icns" && xattr -wx com.apple.FinderInfo "$census_finderinfo_icon" "$1"; _vi_rc=$?
@@ -1839,7 +1834,7 @@ census_volume_icon() {
   echo "FinderInfo: $(xattr -px com.apple.FinderInfo "$1" 2>&1 | tr -s ' \n' '  ')"
   return "$_vi_rc"
 }
-# census_finder_view SIDE STEP open|info: a Finder window (open) or Get Info window (info) on SIDE's volume, awaited
+# spec: tests/lib/parity.sh census_finder -- census_finder_view SIDE STEP open|info: a Finder window (open) or Get Info window (info) on SIDE's volume, awaited
 #   (census_await) and 1 s more, the screenshot STEP, and every window closed
 census_finder_view() {
   if test "$1" = hfs; then _fv_m=$PARITY_CTL_MP _fv_n=hfs; else _fv_m=$PARITY_FS_MP _fv_n=$PARITY_FS; fi
@@ -1851,14 +1846,14 @@ census_finder_view() {
   census_shot "$2" "$1"
   census_osa 'tell application "Finder" to close every window'
 }
-# census_desktop true|false STEP: ShowExternalHardDrivesOnDesktop set, Finder restarted, the Desktop photographed
+# spec: tests/lib/parity.sh census_finder -- census_desktop true|false STEP: ShowExternalHardDrivesOnDesktop set, Finder restarted, the Desktop photographed
 census_desktop() {
   bounded 300 "$AQUA" defaults write com.apple.finder ShowExternalHardDrivesOnDesktop -bool "$1" >/dev/null 2>&1 </dev/null
   census_finder_restart
   census_shot "$2" hfs; census_shot "$2" fs
 }
 
-# census_finder FS: item 6 on the HFS+ control against FS: the sidebar and Get Info, photographed for each (and item 2's
+# spec: tests/parity-test.sh census_finder_gpt -- census_finder FS: item 6 on the HFS+ control against FS: the sidebar and Get Info, photographed for each (and item 2's
 #   Get Info of FS alone, getinfo-format, after a Finder restart); Finder's
 #   properties against df -k (raw values in finder.FS.raw.txt, with census_space before and after Finder's query and
 #   beside each getinfo shot); diskutil info's fields by mount point and by device (the
@@ -1868,7 +1863,7 @@ census_desktop() {
 census_finder() {
   cf_fs=$1
   census_sysctl "finder-$cf_fs"
-  # Task 19: the control is GPT-partitioned (diskutil's Whole: No), so FS's GPT-wrapped image from IN (Whole: No too), when
+  # spec: tests/parity-test.sh census_finder_gpt -- the control is GPT-partitioned (diskutil's Whole: No), so FS's GPT-wrapped image from IN (Whole: No too), when
   #   IN has it; else the bare image, and why Whole may differ, said
   cf_gz=${IN:-}/gpt-$cf_fs.img.gz
   if test -f "$cf_gz"; then echo "# census_finder $cf_fs: IN's gpt-$cf_fs.img.gz, partitioned as the HFS+ control is"
@@ -1886,7 +1881,7 @@ census_finder() {
   parity "finder.$cf_fs.diskutil-info" census_du_fields @MP@
   parity "finder.$cf_fs.diskutil-info-dev" census_du_fields_dev @MP@
   census_du_raw "$OUT/parity/finder.$cf_fs.diskutil-info-raw.txt"
-  # spec: docs/superpowers/specs/2026-11-25-hfs-parity-design.md item 2 -- Finder, restarted first (it reads the bundles'
+  # spec: tests/parity-test.sh census_finder_gpt -- Finder, restarted first (it reads the bundles'
   #       FSNames when it starts), shows FS's Get Info: its Format line must be the FSName, which proves the fssubtype
   census_finder_restart
   census_finder_view fs getinfo-format info
@@ -1910,10 +1905,10 @@ census_finder() {
   census_pair_down
 }
 
-# ---- item 7: Trash, tags and labels, case-sensitivity ----
-# census_trash_delete MP: MP/trash-me made, then deleted by Finder (census_finder_ask: a "delete immediately?" dialog
+# spec: tests/lib/parity.sh census_trash_tags_case -- Trash, tags and labels, case-sensitivity
+# spec: tests/parity-test.sh census_trash_delete_kinds -- census_trash_delete MP: MP/trash-me made, then deleted by Finder (census_finder_ask: a "delete immediately?" dialog
 #   leaves osascript waiting, photographed as trash-delete)
-#   Task 19: Finder's answer is printed without the kinds it names each item by (document file, folder, item, disk): on HFS+
+#   Finder's answer is printed without the kinds it names each item by (document file, folder, item, disk): on HFS+
 #   .Trashes is d-wx-wx-wt (Apple's mode for it, census_trashes_dir's record), so Finder names 501 an item; where the file went is
 #   what is compared. Finder's own answer goes to trash.FS.finder-delete-raw.txt, each side's headed by its mount point
 census_trash_delete() {
@@ -1926,43 +1921,43 @@ census_trash_delete() {
   rm -f "$W/census/trash-delete.out"
   return "$_ctd_rc"
 }
-# census_trashes MP UID: .Trashes/UID (spec item 7: the user's own trash): its mode, owner and group, then what it holds, less
-#   Finder's .DS_Store and ._ files, which noappledouble keeps off a linuxfs volume (an anti-goal keeps noappledouble)
+# spec: tests/parity-test.sh census_trashes_uid_only -- census_trashes MP UID: .Trashes/UID (the user's own trash): its mode, owner and group, then what it holds, less
+#   Finder's .DS_Store and ._ files, which noappledouble keeps off a linuxfs volume (linuxfs always mounts with noappledouble)
 census_trashes() {
   if test -e "$1/.Trashes/$2"; then stat -f '%N %Sp %u:%g' "$1/.Trashes/$2" 2>&1; else echo "$1/.Trashes/$2: absent"; fi
   echo "-- in .Trashes/$2:"; ls -A "$1/.Trashes/$2" 2>&1 | grep -v -e '^\.DS_Store$' -e '^\._'
   return 0
 }
-# census_trashes_dir MP: .Trashes itself, its mode, owner and group: a record (push C: HFS+'s d-wx-wx-wt was made when the control
+# spec: tests/parity-test.sh census_trashes_dir -- census_trashes_dir MP: .Trashes itself, its mode, owner and group: a record (on CI: HFS+'s d-wx-wx-wt was made when the control
 #   was erased, a linuxfs volume's by Finder's first delete, drwxrwxrwt: Apple's choice of mode, not linuxfs's)
 census_trashes_dir() {
   if test -e "$1/.Trashes"; then stat -f '%N %Sp %u:%g' "$1/.Trashes" 2>&1; else echo "$1/.Trashes: absent"; fi
   return 0
 }
-# census_finder_trash: what Finder's Trash holds, every volume's, as POSIX paths (one osascript, bounded at 30 s): before Empty
-#   Trash, whether Finder counts the linuxfs volume's .Trashes/<uid> in it (push C and E: Empty Trash left it full)
+# spec: tests/lib/parity.sh census_trash_tags_case -- census_finder_trash: what Finder's Trash holds, every volume's, as POSIX paths (one osascript, bounded at 30 s): before Empty
+#   Trash, whether Finder counts the linuxfs volume's .Trashes/<uid> in it (on CI, Empty Trash left it full)
 census_finder_trash() {
   bounded 300 "$AQUA" osascript -e 'set o to ""' -e 'tell application "Finder"' -e 'repeat with i in (every item of trash)' \
     -e 'set o to o & (POSIX path of (i as alias)) & linefeed' -e 'end repeat' -e 'end tell' -e 'return o' 2>&1 </dev/null
   echo "== status $?"
 }
-# a binary plist of the one-tag array ("Parity"), as com.apple.metadata:_kMDItemUserTags holds it (plutil -convert binary1)
+# platform: a binary plist of the one-tag array ("Parity"), as com.apple.metadata:_kMDItemUserTags holds it (plutil -convert binary1)
 census_tag_plist=62706c6973743030a10156506172697479080a0000000000000101000000000000000200000000000000000000000000000011
-# census_tag_set MP: MP/tagged made, given the tag by xattr -wx and the label red (label index 2) by Finder
+# spec: tests/lib/parity.sh census_trash_tags_case -- census_tag_set MP: MP/tagged made, given the tag by xattr -wx and the label red (label index 2) by Finder
 census_tag_set() {
   echo tagged >"$1/tagged" || return 1
   xattr -wx com.apple.metadata:_kMDItemUserTags "$census_tag_plist" "$1/tagged" 2>&1; echo "tag (xattr -wx): exit $?"
   "$AQUA" osascript -e "tell application \"Finder\" to set label index of (POSIX file \"$1/tagged\" as alias) to 2" 2>&1 </dev/null
   echo "label (Finder): exit $?"
 }
-# census_xattrs FILE: FILE's xattrs by name, in order (listxattr's order is each filesystem's own, and Finder's tags and labels
+# spec: tests/parity-test.sh census_xattrs_sorted -- census_xattrs FILE: FILE's xattrs by name, in order (listxattr's order is each filesystem's own, and Finder's tags and labels
 #   do not depend on it; HFS+ lists FinderInfo first), each with its value as xattr -px gives it, on one line
 census_xattrs() {
   xattr "$1" 2>&1 | LC_ALL=C sort | while IFS= read -r _cx_n; do
     echo "$_cx_n: $(xattr -px "$_cx_n" "$1" 2>&1 | tr -s ' \n' '  ' | sed 's/^ *//; s/ *$//')"
   done
 }
-# census_py_xattr FILE N...: setxattr user.parity-big of N bytes on FILE, for each N in order, the attribute removed
+# spec: tests/parity-test.sh census_ttc_oversized_bound -- census_py_xattr FILE N...: setxattr user.parity-big of N bytes on FILE, for each N in order, the attribute removed
 #   before each (so each size has the volume's space to itself) and after the last: "N bytes: ok", or its errno and
 #   then "stopped at the first refusal" (no larger size is tried). By Python's xattr
 #   (10.9's /usr/bin/python has it) or os.setxattr (Python 3 on Linux), as no exec argument carries 1 MiB (10.9's
@@ -1995,19 +1990,19 @@ for n in sys.argv[2:]:
         print("%d bytes: no memory for the value in this Python" % n); print("stopped at the first refusal"); break
 if put:
     clear()'
-# The sizes, ascending. 10.9's VFS caps an xattr at INT32_MAX (XATTR_MAXSIZE in Kernel.framework's sys/xattr.h, checked
+# spec: tests/parity-test.sh census_ttc_oversized_bound -- The sizes, ascending. 10.9's VFS caps an xattr at INT32_MAX (XATTR_MAXSIZE in Kernel.framework's sys/xattr.h, checked
 #   on a 10.9 box), so HFS+ is bounded by its free space, not a size: 4 MiB was accepted on the dev box. 64 MiB and a
 #   byte pass the 64 MiB cap later xnu has, on the control's own space (about 124 MiB free; each size is written
 #   alone); 128 MiB is the whole control image, so HFS+ must refuse it (ENOSPC, or whatever it says). Memory: one
 #   128 MiB value at most; time: bounded by census_bound in census_trash_tags_case.
 PARITY_XATTR_SIZES=${PARITY_XATTR_SIZES:-131072 131073 262144 1048576 4194304 16777216 67108864 67108865 134217728}
-# census_xattr_big MP: census_py_xattr on MP/big-xattr with PARITY_XATTR_SIZES, to find HFS+'s limit and its error
+# spec: tests/lib/parity.sh census_trash_tags_case -- census_xattr_big MP: census_py_xattr on MP/big-xattr with PARITY_XATTR_SIZES, to find HFS+'s limit and its error
 census_xattr_big() {
   echo big >"$1/big-xattr" || return 1
   # shellcheck disable=SC2086  # the sizes are words
   "$PARITY_PYTHON" -c "$census_py_xattr" "$1/big-xattr" $PARITY_XATTR_SIZES 2>&1
 }
-# spec: the controller's ruling (Task 17 concern 2) -- an oversized xattr gives ENOSPC, the census records Finder's reaction and
+# spec: tests/parity-test.sh census_ttc_big_said -- an oversized xattr gives ENOSPC, the census records Finder's reaction and
 #   HFS+'s, recorded, not gated. census_big_src: once a census, $W/census/big-src, on the boot volume (HFS+), with an xattr
 #   parity-big of 256 KiB (ext4's block holds 4): by Python's xattr (10.9's) or os.setxattr (Python 3 on Linux, as user.)
 census_py_big='import sys
@@ -2019,7 +2014,7 @@ try:
 except ImportError:
     import os
     os.setxattr(p, "user.parity-big", v)'
-#   (Task 19 fix round 1: big-src.ok marks the xattr made; a failure leaves no big-src for a later call to reuse)
+# spec: tests/parity-test.sh census_big_src_fails -- big-src.ok marks the xattr made; a failure leaves no big-src for a later call to reuse
 census_big_src() {
   test -f "$W/census/big-src.ok" && test -f "$W/census/big-src" && return 0
   rm -f "$W/census/big-src" "$W/census/big-src.ok"
@@ -2027,7 +2022,7 @@ census_big_src() {
     bounded 300 "$PARITY_PYTHON" -c "$census_py_big" "$W/census/big-src" </dev/null; then : >"$W/census/big-src.ok"
   else rm -f "$W/census/big-src"; return 1; fi
 }
-# census_finder_copy MP: Finder duplicates big-src onto MP (census_finder_ask: a dialog photographed as oversized-finder), then
+# spec: tests/lib/parity.sh census_trash_tags_case -- census_finder_copy MP: Finder duplicates big-src onto MP (census_finder_ask: a dialog photographed as oversized-finder), then
 #   what landed: the copy's size and its xattrs' names and sizes, and the copy is removed
 census_finder_copy() {
   census_finder_ask oversized-finder "$1" "tell application \"Finder\" to duplicate (POSIX file \"$W/census/big-src\" as alias) to (POSIX file \"$1\" as alias) with replacing"
@@ -2045,9 +2040,9 @@ try:
 except (IOError, OSError) as e:
     print("errno " + str(e.errno))'
 
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-18-report.md concern 1 -- census_case_bar FS: pathconf(_PC_CASE_SENSITIVE) on
-#   FS's volume, read from case.FS.pathconf.FS.txt, is 1 (case-sensitive, as HFSX) for ext4, btrfs, xfs, f2fs and NTFS, and 0
-#   (case-insensitive, as HFS+) for the APFS image (mkapfs's default: patch 0014's nocase); under PARITY_MODE_CASE
+# spec: tests/lib/parity.sh census_trash_tags_case -- census_case_bar FS: pathconf(_PC_CASE_SENSITIVE) on FS's volume, read from
+#   case.FS.pathconf.FS.txt, is 1 (case-sensitive, as HFSX) for ext4, btrfs, xfs, f2fs and NTFS, and 0 (case-insensitive, as HFS+) for the
+#   APFS image (mkapfs's default: patch 0014's nocase); checked when PARITY_MODE_CASE is check, else only recorded
 census_case_bar() {
   if test "$1" = apfs; then _ccb_w=0 _ccb_l="0, case-insensitive like HFS+"; else _ccb_w=1 _ccb_l="1, case-sensitive like HFSX"; fi
   _ccb_g=$(sed -n 's/^pathconf(_PC_CASE_SENSITIVE) = //p' "$OUT/parity/case.$1.pathconf.$1.txt" 2>/dev/null)
@@ -2055,28 +2050,28 @@ census_case_bar() {
   elif test "$_ccb_g" = "$_ccb_w"; then ok "census $1: pathconf(_PC_CASE_SENSITIVE) is $_ccb_l"
   else notok "census $1: pathconf(_PC_CASE_SENSITIVE) is $_ccb_l (it is ${_ccb_g:-unknown})"; fi
 }
-# census_case FS PAIRED-WITH WHAT: the case step: parity WHAT of pathconf, checked when FS matches the control it is paired with
+# spec: tests/lib/parity.sh census_trash_tags_case -- census_case FS PAIRED-WITH WHAT: the case step: parity WHAT of pathconf, checked when FS matches the control it is paired with
 #   (hfs or hfsx: the case-sensitive filesystems match HFSX, case-insensitive APFS matches HFS+), else recorded
 census_case() {
   if test "$1" = apfs; then _cc_m=hfs; else _cc_m=hfsx; fi
   if test "$2" = "$_cc_m"; then parity "$3" "$PARITY_PYTHON" -c "$census_py_pathconf" @MP@
   else census_record "$3" "$PARITY_PYTHON" -c "$census_py_pathconf" @MP@; fi
 }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-17-report.md section 5 -- the APFS fixture's tagged file (osx.N on Linux) is
+# spec: tests/parity-test.sh census_ttc_apfs_fixture -- the APFS fixture's tagged file (osx.N on Linux) is
 #   checked once the maintainer regenerates enc.img with make-apfs-fixtures.sh (tests/fixtures/apfs/tagged.txt arrives with it);
-#   until then the controller's ruling keeps it a record, said in tags.apfs.fixture.txt
+#   until then it stays a record, said in tags.apfs.fixture.txt
 PARITY_APFS_TAGGED=${PARITY_APFS_TAGGED:-$PARITY_LIB/../fixtures/apfs/tagged.txt}
 census_apfs_tagged() {
   mkdir -p "$OUT/parity"
   if test -f "$PARITY_APFS_TAGGED"; then
-    echo "tests/fixtures/apfs/tagged.txt: present: the regenerated fixture has arrived; its tagged file is not yet read by the census (Task 19 records it)" >"$OUT/parity/tags.apfs.fixture.txt"
+    echo "tests/fixtures/apfs/tagged.txt: present: the regenerated fixture has arrived; its tagged file is not read by the census yet: only this line is recorded" >"$OUT/parity/tags.apfs.fixture.txt"
   else
     echo "tests/fixtures/apfs/tagged.txt: absent: enc.img is not regenerated yet (make-apfs-fixtures.sh needs macOS 10.13 or later), so the APFS tag mapping (osx.N) is recorded, not checked" >"$OUT/parity/tags.apfs.fixture.txt"
   fi
   echo "# recorded tags.apfs.fixture: $(cat "$OUT/parity/tags.apfs.fixture.txt")"
 }
 
-# census_trash_tags_case FS: item 7 on the HFS+ control against FS. Trash: Finder's delete (trash-delete photographed),
+# spec: tests/parity-test.sh census_ttc_case_bar -- census_trash_tags_case FS: item 7 on the HFS+ control against FS. Trash: Finder's delete (trash-delete photographed),
 #   .Trashes/<uid> (and .Trashes itself, a record), what Finder's Trash holds (trash.FS.finder-trash.txt), then empty trash (once:
 #   it empties every volume; trash.FS.empty-trash.txt) and what is left. Tags: a tag and a label, their xattrs by name, again
 #   after a remount; the oversized xattr and Finder's copy of one (records). Case: pathconf against HFS+ (case.FS.pathconf) and
@@ -2093,7 +2088,7 @@ census_trash_tags_case() {
     echo "# census_trash_tags_case apfs: read-only, so the case step alone"
     census_apfs_tagged
   else
-    # census_finder_ask's worst, 160 s (see it)
+    # spec: tests/lib/parity.sh census_finder_ask -- census_finder_ask's worst, 160 s (see it)
     census_bound 1600 parity "trash.$tt_fs.finder-delete" census_trash_delete @MP@
     if grep -q '^osascript still waiting' "$OUT/parity/trash.$tt_fs.finder-delete-raw.txt"; then
       census_finder_restart   # a dialog was left up
@@ -2115,19 +2110,19 @@ end tell' >"$OUT/parity/trash.$tt_fs.empty-trash.txt" 2>&1
     parity "tags.$tt_fs.read" census_xattrs @MP@/tagged
     if census_remount_pair "$tt_h" "$tt_i"; then
       parity "tags.$tt_fs.after-remount" census_xattrs @MP@/tagged
-      # Task 19 fix round 1 (I2, the controller's ruling): the oversized records after the read after the remount, so a dialog
+      # spec: tests/parity-test.sh census_ttc_oversized_after_remount -- the oversized records after the read after the remount, so a dialog
       #   left up over Finder's copy never holds the volume from that eject. Up to 128 MiB written to a disk image (0.94 s on
       #   the dev box): 1 min a side, 2 for the step
       census_bound 600 census_record "tags.$tt_fs.oversized" census_xattr_big @MP@
       if census_big_src >/dev/null 2>&1; then census_bound 1600 census_record "tags.$tt_fs.oversized-finder" census_finder_copy @MP@
       else echo "# census_trash_tags_case $tt_fs: no big-src (its 256 KiB xattr could not be made), so no Finder copy of one"; fi
-      # Finder's copy-error dialog is the expected answer on a linuxfs volume: a waiting osascript means it is still up
+      # spec: tests/parity-test.sh census_ttc_big_copy -- Finder's copy-error dialog is the expected answer on a linuxfs volume: a waiting osascript means it is still up
       if cat "$OUT/parity/tags.$tt_fs.oversized-finder."*.txt 2>/dev/null | grep -q '^osascript still waiting'; then census_finder_restart; fi
     else
       notok "parity tags.$tt_fs.after-remount: no remount, so no tags read after one"
       tt_live=$(census_image_disk "$tt_i")
       if test -n "$tt_live" && { test "$tt_live" != "$PARITY_FS_DISK" || test "$(census_info "$PARITY_FS_MP" "Mount Point")" != "$PARITY_FS_MP"; }; then
-        # no live linuxfs mount to ask: a new attach that never mounted and could not be detached, or the old disk unmounted but not ejected
+        # spec: tests/parity-test.sh census_ttc_stale_said -- no live linuxfs mount to ask: a new attach that never mounted and could not be detached, or the old disk unmounted but not ejected
         echo "# census_trash_tags_case $tt_fs: $tt_live is attached but not mounted as the pair's volume, so no case step"; return 1
       elif test -n "$tt_live"; then   # its eject failed: it is still mounted; the control comes back
         census_attach "$tt_h" || { echo "# census_trash_tags_case $tt_fs: no HFS+ control again, so no case step"; return 1; }
@@ -2149,13 +2144,13 @@ end tell' >"$OUT/parity/trash.$tt_fs.empty-trash.txt" 2>&1
   census_pair_down
 }
 
-# ---- Later: Time Machine (record-only, never checked) ----
-# census_later: Later's Time Machine record: the HFS+ control beside the exFAT control, then beside ext4: Time Machine's
+# spec: tests/lib/parity.sh census_later -- Later: Time Machine (record-only, never checked)
+# spec: tests/parity-test.sh census_later_no_isexcluded -- census_later: Later's Time Machine record: the HFS+ control beside the exFAT control, then beside ext4: Time Machine's
 #   offer photographed 5 s after each attach (tm-offer), not awaited (it may never come for a linuxfs volume, and nothing
 #   says System Events sees it on 10.9, where Finder's own eject alerts are invisible to it), and that said in shots.txt
 #   (census_tm_shot). No destination is ever set: that would replace the guest's, and
 #   backupd could remount a macFUSE volume (QEMU first). Without one, tmutil isexcluded says [Excluded] for every volume
-#   (push A: HFS+, exFAT and ext4 alike), so it is not asked; later.tm-excluded.txt says so.
+#   (on CI: HFS+, exFAT and ext4 alike), so it is not asked; later.tm-excluded.txt says so.
 census_tm_shot() {   # SIDE NAME
   census_pause 5; mkdir -p "$OUT/parity"
   echo "tm-offer $2: not awaited: the offer may never come for linuxfs, and System Events is not known to see it on 10.9; photographed after 5 s" >>"$OUT/parity/shots.txt"
@@ -2182,10 +2177,10 @@ census_later() {
   census_detach "$cl_hd" apple
 }
 
-# ---- all of it ----
-# census_worst_min CMD: the minutes census step CMD may take at its worst, with the console hung (every AppleScript, aqua
+# spec: tests/lib/parity.sh parity_census_all -- all of it
+# spec: tests/parity-test.sh census_worst_default -- census_worst_min CMD: the minutes census step CMD may take at its worst, with the console hung (every AppleScript, aqua
 #   call and screenshot at its bound; disks attaching and ejecting as usual). Counted from each function's bounds:
-#   Before Task 13b: census_unicode 13 (two Finder steps of 60 s a side on ext4 and on FAT32, the pair window and its
+#   Each function's own bounds: census_unicode 13 (two Finder steps of 60 s a side on ext4 and on FAT32, the pair window and its
 #   shots); census_busy 23: the steps before census_busy_ejects (a stuck disk at each re-attach, about 9, TextEdit,
 #   Finder's eject and seven quits), 17; census_busy_ejects' attempts, up to twice PARITY_BUSY_EJECTS (3) on each side, 12
 #   at about 15 s, 3; each linuxfs busy eject (3 at most) 10 s more and census_lklfuse_gone's 30 s bound, 2;
@@ -2196,7 +2191,7 @@ census_later() {
 #   1's bounds are attach -nomount 300 s, the UUID wait 60, the pause 6, diskutil unmount 600, ignore 600, diskutil mount
 #   600, the mount wait 130, unignore 600, the fstab edit 30, the counted attach 600 and its mount wait 90 = 3616 s, 60
 #   min, the (usually quick) detaches aside; loop 2's two attaches are about 25.
-#   Task 13b adds, in seconds (fix round 1's figures): census_after at each census_on step's end (and census_later's),
+#   The steps between add, in seconds: census_after at each census_on step's end (and census_later's),
 #   205: census_sweep 137 (hdiutil info 2, its 60 s budget, then the disk begun last, at its worst a linuxfs one still
 #   mounted: mount 1, its unmount 2, census_lklfuse_gone 30, a failing census_detach 42 (two ejects of 10, two
 #   census_holders of 10, the pause 2); one with no mount line is less: mount 1, ps 1, census_detach 42) and
@@ -2204,45 +2199,45 @@ census_later() {
 #   the restart after an eject asked of Finder is that one); census_after after the stall, its sweep alone, 137; a
 #   census_awaited window, pane or dialog wait, 17, in place of a pause 2 s longer than the 1 kept (census_finder_view,
 #   names, privacy: 15 net) or of census_refresh's 3 (14 net) or census_finder_ask's 4 s (13 net); an eject's
-#   census_finder_ask takes no wait but two shots, at 3 s and 15 s (fix round 2): at worst the pause and first shot
+#   census_finder_ask takes no wait but two shots, at 3 s and 15 s: at worst the pause and first shot
 #   35, the second shot 30, for the 4 s and one shot of 30 before, 31 net; census_finder_ask's own
 #   dismissal, 68; census_index_on's -E and second -i on, 60 a pass, and census_spotlight_diag, 10 a pass; tm-offer's
 #   note, nothing. So:
 #   census_unicode 13 + (2 names waits 30 + 205) / 60 = 16.9, 17;
-#   census_busy 23 + (2 Finder ejects 2 x (68 + 31) = 198 + 205 + about 45 names-mode reads, 5) / 60 = 29.8, 31 (fix round 3:
-#   one minute over, since 29.8 leaves too thin a margin under 30); Task 15's .fseventsd test after each side's cycles,
+#   census_busy 23 + (2 Finder ejects 2 x (68 + 31) = 198 + 205 + about 45 names-mode reads, 5) / 60 = 29.8, 31 (
+#   one minute over, since 29.8 leaves too thin a margin under 30); the .fseventsd test after each side's cycles,
 #   bounded at 10 s: 29.8 + 20 / 60 = 30.1, still 31;
-#   Task 16e-fix adds to census_busy, in seconds: each side's fs_usage start, 1.5 (its pid, then half a second), and stop
-#   at the cycles' end, 6 (census_fsu_stop's bounds since fix round 1, INT then TERM), 15; each side's census_custom_icon,
+#   The fs_usage capture adds to census_busy, in seconds: each side's fs_usage start, 1.5 (its pid, then half a second), and stop
+#   at the cycles' end, 6 (census_fsu_stop's bounds, INT then TERM), 15; each side's census_custom_icon,
 #   5, 10; the control's icon and one more unmount and mount, disks as usual, about 5; at each refusal, the whole lsof
 #   table, 10, an fs_usage stop, 6, and its start again, 1.5: refusals were never counted at their bounds (each already
-#   carries lsof's 90 s and the retry's 60), so at push E's rate, 2, 35; census_fsu_preflight, once a smoke, 21: 15 + 10 +
+#   carries lsof's 90 s and the retry's 60), so at the rate CI saw, 2, 35; census_fsu_preflight, once a smoke, 21: 15 + 10 +
 #   5 + 35 + 21 = 86, 30.1 + 86 / 60 = 31.5: 32. busy begins by 111; the end (143) does not move, so 164 of 180 stays. The smoke's finish runs census_fsu_abort every
 #   time: with no pid file left, its pkill alone, 3 s at most, inside the copyback's 5 (9 s at most after a signal);
-#   census_spotlight 24 + (2 refresh waits 28 + 2 panes 30 + 2 x 60 + 2 x 10 + 205) / 60 = 30.7, 31; Task 15 adds
-#   census_index_mode's mdutil -s, 30 a pass (bounded 300), and nothing that waits on the console (.fseventsd's own step,
-#   a test -e); fix round 1 adds the ro pass's census_fsevents_wait, bounded at 7 s: 30.7 + (60 + 7) / 60 = 31.8, 32;
-#   census_finder 24 + (7 views 105 + 205) / 60 = 29.2, 30; Task 16b fix round 1 adds census_space six times (before and
+#   census_spotlight 24 + (2 refresh waits 28 + 2 panes 30 + 2 x 60 + 2 x 10 + 205) / 60 = 30.7, 31; then
+#   census_index_mode's mdutil -s adds 30 a pass (bounded 300), and nothing that waits on the console (.fseventsd's own step,
+#   a test -e); the ro pass's census_fsevents_wait, bounded at 7 s: 30.7 + (60 + 7) / 60 = 31.8, 32;
+#   census_finder 24 + (7 views 105 + 205) / 60 = 29.2, 30; census_space adds six times (before and
 #   after each side's Finder query, beside each side's Get Info), one sudo of df and du bounded at 5 s: 29.2 + 30 / 60 =
 #   29.7, still 30;
 #   census_trash_tags_case 13 + (3 census_finder_ask 3 x (68 + 13) = 243 + 205) / 60 = 20.5, 21;
-#   Task 16l adds census_da_root (bounded at 10 s) to each census_pair_up whose linuxfs attach mounts: spotlight's five
+#   census_da_root adds (bounded at 10 s) to each census_pair_up whose linuxfs attach mounts: spotlight's five
 #   (each pass's pair and remount, and the ro pass's first pair, which makes the file), 31.8 + 50 / 60 = 32.6, 33;
-#   census_finder's one, 29.7 + 10 / 60 = 29.9, 31 (29.8 was too thin a margin under 30 in fix round 3 above); trash/tags/
+#   census_finder's one, 29.7 + 10 / 60 = 29.9, 31 (29.8 was too thin a margin under 30 above); trash/tags/
 #   case's two (its pair, then the remount's or the recovery's pair_up, never both), 20.5 + 20 / 60 = 20.8, 22 (as thin);
 #   busy, unicode, later and the stall make no pair (census_attach alone) and do not move. census_lklfuse_gone's and
 #   census_lklfuse_on's read of root's records (sudo and ps, 10 s each) is inside census_lklfuse_gone's 30 s bound, and
 #   adds 20 s to census_sweep_disk's path with no mount line (64 s, under the 137 counted), and to census_detach_checked's
-#   other callers (r0 M2): census_attach's not-mounted path and the stall's setup-failure detaches, each counted aside (the
+#   other callers: census_attach's not-mounted path and the stall's setup-failure detaches, each counted aside (the
 #   stall's would fit its iteration's 63 regardless: 62.3 + 20 / 60 = 62.6); census_names_mode's sudo cat of _linuxfs's log
 #   after each root attach (bounded at 10 s; about 45 a busy census, one a stall iteration) is a local read, counted as
-#   typical within the names reads' 5 s, as they are, not at its bound (r1 m3);
-#   Task 19 adds to census_trash_tags_case, in seconds: census_finder_trash's osascript, 30; census_big_src's Python, 30 (once a
+#   typical within the names reads' 5 s, as they are, not at its bound;
+#   The Trash's listing, the oversized xattr and its copy add to census_trash_tags_case, in seconds: census_finder_trash's osascript, 30; census_big_src's Python, 30 (once a
 #   census, counted on each); Finder's copy of big-src on each side (census_finder_copy: census_finder_ask, 160 at its worst
-#   under its census_bound, and the copy's reads), 2 x 160; and (fix round 1) a Finder restart after them, 38: 418, 20.8 + 418
+#   under its census_bound, and the copy's reads), 2 x 160; and a Finder restart after them, 38: 418, 20.8 + 418
 #   / 60 = 27.8, 28. trash/tags/case now begins by 115; census_finder's GPT image (census_unpack) at its 60 s bound: 29.9 + 1
 #   = 30.9, still 31;
-#   Task 19b adds to census_busy the killall of UnmountAssistantAgent after Finder's eject step, bounded at 10 s: 31.5 + 10 /
+#   Stopping UnmountAssistantAgent adds to census_busy the killall of UnmountAssistantAgent after Finder's eject step, bounded at 10 s: 31.5 + 10 /
 #   60 = 31.7, still 32, so 164 of 180 stays;
 #   census_later 5 + 205 / 60 = 8.4, 9;
 #   a stall iteration 60 + 137 / 60 = 62.3, 63 (counted on each, though only the last is followed by the sweep);
@@ -2259,7 +2254,7 @@ census_worst_min() {
   *) echo 11 ;;
   esac
 }
-# census_due WHAT...: true while within PARITY_CENSUS_MIN minutes of CA_T0 (the smoke's start; with no CA_T0, always),
+# spec: tests/parity-test.sh census_due_worst_skips -- census_due WHAT...: true while within PARITY_CENSUS_MIN minutes of CA_T0 (the smoke's start; with no CA_T0, always),
 #   and while WHAT's first word, at its worst (census_worst_min), would end by PARITY_CENSUS_MIN + 11; else it says it
 #   skips WHAT, and why, which it also leaves in CD_WHY. A census step is never cut short: the guest job's timeout would
 #   lose every record, the smoke's too.
@@ -2274,9 +2269,9 @@ census_due() {
   else return 0; fi
   echo "# census: $CD_WHY, skipped: $*"; return 1
 }
-# census_on FS CMD...: CMD, when there is time and FS's image ($W/img/FS.img); NTFS with NTFSTakeover on, so linuxfs
+# spec: tests/parity-test.sh census_on_unicode_time_notok -- census_on FS CMD...: CMD, when there is time and FS's image ($W/img/FS.img); NTFS with NTFSTakeover on, so linuxfs
 #   mounts it rather than Apple's ntfs, and put back as it was after
-# census_step_room IMAGE WHAT...: room on $W for one census step's copies (up to four 128 MiB control copies and two of
+# spec: tests/lib/parity.sh parity_census_all -- census_step_room IMAGE WHAT...: room on $W for one census step's copies (up to four 128 MiB control copies and two of
 #   IMAGE: spotlight's two passes) over PARITY_START_FLOOR_KB, recorded in census-room.txt; short of it, the step is
 #   skipped and that said
 census_step_room() {
@@ -2307,9 +2302,9 @@ census_on() {
   census_clean
   return "$_con_rc"
 }
-# census_info_ok TEXT: TEXT is hdiutil info's own answer (its framework and driver lines head it)
+# spec: tests/lib/parity.sh census_clean -- census_info_ok TEXT: TEXT is hdiutil info's own answer (its framework and driver lines head it)
 census_info_ok() { printf '%s\n' "$1" | grep -q '^framework *:' && printf '%s\n' "$1" | grep -q '^driver *:'; }
-# census_clean: the census's copies no longer attached removed (each is up to 320 MB, on the guest's own disk)
+# spec: tests/parity-test.sh census_clean_info_fails -- census_clean: the census's copies no longer attached removed (each is up to 320 MB, on the guest's own disk)
 #   (nothing, when hdiutil info fails or does not answer as itself)
 census_clean() {
   _ccl_i=$(bounded 600 hdiutil info 2>/dev/null </dev/null) && census_info_ok "$_ccl_i" || { echo "# census: hdiutil info failed, so no copy is removed"; return 1; }
@@ -2319,9 +2314,9 @@ census_clean() {
     printf '%s\n' "$_ccl_att" | grep -qxF -- "$_ccl_f" || rm -f "$_ccl_f"
   done
 }
-# census_left_attached: every census or control image still attached, and census_unicode's two $W/img images (da-ext4,
+# spec: tests/lib/parity.sh parity_census_all -- census_left_attached: every census or control image still attached, and census_unicode's two $W/img images (da-ext4,
 #   da-ext4-names) (a linuxfs disk whose eject failed is never detached by force), into $OUT/parity/census-left-attached.txt ("none" when none is) and said
-# census_attached: every census or control image attached, and census_unicode's two $W/img images, "DISK PATH" a line;
+# spec: tests/lib/parity.sh census_sweep -- census_attached: every census or control image attached, and census_unicode's two $W/img images, "DISK PATH" a line;
 #   1 when hdiutil info fails or does not answer as itself
 census_attached() {
   _cat_i=$(bounded 600 hdiutil info 2>/dev/null </dev/null) && census_info_ok "$_cat_i" || return 1
@@ -2329,9 +2324,9 @@ census_attached() {
     /^image-path/ { p = $0; sub(/^image-path[ \t]*:[ \t]*/, "", p); cur = (index(p, c) == 1 || index(p, k) == 1 || p == e || p == n); next }
     cur && /^\/dev\/disk[0-9]+[ \t]/ { print $1 " " p; cur = 0 }'
 }
-# spec: .superpowers/sdd/2026-11-25-hfs-parity/task-13b-brief.md item 4 -- push C left 12 linuxfs disks attached (their
+# spec: tests/parity-test.sh census_sweep_linuxfs -- on CI, 12 linuxfs disks were left attached (their
 #   ejects failed busy once DiskArbitration untied them, item 4).
-# census_sweep STEP BEFORE: every census disk attached now and not in BEFORE (census_attached's lines before STEP) is
+# spec: tests/parity-test.sh census_sweep_linuxfs -- census_sweep STEP BEFORE: every census disk attached now and not in BEFORE (census_attached's lines before STEP) is
 #   freed, each begun only within PARITY_SWEEP_SECS (60) of the sweep's start: a linuxfs volume still mounted (census_fs_mp:
 #   one of the six types from the disk or a slice, whatever DiskArbitration says) is unmounted by its mount point, its lklfuse waited for (30 s), then
 #   the disk ejected (census_detach fs: never by force); a disk of Apple's mounted is ejected (census_detach apple). One
@@ -2359,14 +2354,14 @@ census_sweep() {
   IFS=$_csw_ifs
   return 0
 }
-# census_apple_image PATH: PATH is an image of Apple's filesystems: a control ($W/ctl/) or a copy of one (census_copy's
+# spec: tests/lib/parity.sh census_sweep_disk -- census_apple_image PATH: PATH is an image of Apple's filesystems: a control ($W/ctl/) or a copy of one (census_copy's
 #   names: ctl-fat32, *-hfs, *-hfs-*, *-hfsx-*, *-exfat); anything else is taken as linuxfs
 census_apple_image() {
   case $1 in "$W/ctl/"*) return 0 ;; esac
   case ${1##*/} in ctl-fat32.img | *-hfs.img | *-hfs-*.img | *-hfsx-*.img | *-exfat.img) return 0 ;; esac
   return 1
 }
-# census_lklfuse_on DISK: a live lklfuse's root record (census_root_live) names DISK's raw device as its source, or an
+# spec: tests/parity-test.sh census_lklfuse_on_record -- census_lklfuse_on DISK: a live lklfuse's root record (census_root_live) names DISK's raw device as its source, or an
 #   lklfuse's command does (/dev/rDISK, or a slice /dev/rDISKsN): 0 when one does, 1 when none does, 2 when ps cannot say
 census_lklfuse_on() {
   census_root_live | awk -F'\t' -v r="/dev/r${1#/dev/}" '$2 == r || (index($2, r "s") == 1 && substr($2, length(r) + 2) ~ /^[0-9]+$/) { f = 1 } END { exit !f }' && return 0
@@ -2374,7 +2369,7 @@ census_lklfuse_on() {
   test -n "$_clo_p" || return 2
   printf '%s\n' "$_clo_p" | awk -v r="/dev/r${1#/dev/}" '/lklfuse/ && !/awk/ { for (i = 1; i <= NF; i++) if ($i == r || index($i, r "s") == 1) f = 1 } END { exit !f }'
 }
-# census_sweep_disk DISK PATH: census_sweep's work on one disk, attached from image PATH; says what became of it
+# spec: tests/lib/parity.sh census_sweep -- census_sweep_disk DISK PATH: census_sweep's work on one disk, attached from image PATH; says what became of it
 census_sweep_disk() {
   _csd_n=${1#/dev/}
   _csd_ml=$(bounded 100 mount 2>/dev/null </dev/null) && printf '%s\n' "$_csd_ml" | grep -q ' on / (' ||
@@ -2388,7 +2383,7 @@ census_sweep_disk() {
     if census_detach "$1" fs "$_csd_mp" >/dev/null 2>&1; then echo "linuxfs at $_csd_mp: unmounted by its mount point, then ejected"; return 0
     else echo "linuxfs at $_csd_mp: unmounted by its mount point; left attached"; return 1; fi
   fi
-  # no linuxfs mount line: is a live lklfuse on it, or may one be?
+  # spec: tests/lib/parity.sh census_sweep -- no linuxfs mount line: is a live lklfuse on it, or may one be?
   if printf '%s\n' "$_csd_ml" | awk -v d="$_csd_n" 'index($0, "/dev/" d " on ") == 1 || index($0, "/dev/" d "s") == 1 { f = 1 } END { exit !f }'; then
     _csd_a="mounted by Apple's filesystems"
   else _csd_a="no mount line"; fi
@@ -2407,7 +2402,7 @@ census_sweep_disk() {
     else echo "nothing mounted, no lklfuse on it, an image of Apple's; left attached"; return 1; fi
   fi
 }
-# census_after STEP BEFORE [nodialogs]: between census steps: census_sweep, then (unless nodialogs) census_finder_dialogs
+# spec: tests/lib/parity.sh parity_census_all -- census_after STEP BEFORE [nodialogs]: between census steps: census_sweep, then (unless nodialogs) census_finder_dialogs
 census_after() {
   census_sweep "$1" "$2"
   test "${3:-}" = nodialogs || census_finder_dialogs "$1"
@@ -2421,7 +2416,7 @@ census_left_attached() {
   echo "# census: left attached (not detached by force): $(printf '%s\n' "$_cla" | tr '\n' ' ')"
 }
 
-# parity_census_all: the census, record-only: the four controls made, then item 3 (PARITY_STALL_N, 50 unless set; first,
+# spec: tests/parity-test.sh census_sweep_after_stall -- parity_census_all: the census, record-only: the four controls made, then item 3 (PARITY_STALL_N, 50 unless set; first,
 #   as the longest), items 1 and 7 on ext4, btrfs, xfs, f2fs and NTFS, item 4 on ext4 and xfs, item 5 on ext4, item 6 on
 #   those and APFS, item 7's case step on APFS too, then Later. Nothing is begun past PARITY_CENSUS_MIN (132) minutes
 #   from the smoke's start (PARITY_T0; the census's own start without it). Nothing runs when $W lacks room for the
@@ -2430,7 +2425,7 @@ census_left_attached() {
 parity_census_all() {
   : "${PARITY_STALL_N:=50}"
   CA_T0=${PARITY_T0:-$(date +%s)} CA_LOG0=$(census_log_pos)
-  # room for the four 128 MiB controls (each step checks its own copies: census_step_room)
+  # spec: tests/parity-test.sh census_sweep_after_stall -- room for the four 128 MiB controls (each step checks its own copies: census_step_room)
   if ! census_room $((4 * 131072)) "$OUT/parity/census-room.txt" "$PARITY_START_FLOOR_KB"; then
     echo "# census: $CR_SAID: no census" | tee -a "$OUT/parity/census-room.txt"
     for ca_fs in ext4 btrfs xfs f2fs ntfs; do census_not_run census_unicode "$ca_fs" "no room on $W for the census"; done

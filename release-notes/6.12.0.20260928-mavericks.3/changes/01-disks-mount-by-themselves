@@ -1,0 +1,1 @@
+Connected Linux disks now mount by themselves, show in Disk Utility and diskutil like any other disk, and can mount before anyone logs in.

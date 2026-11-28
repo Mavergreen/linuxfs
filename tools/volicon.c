@@ -1,7 +1,7 @@
 /*
  * platform: macOS-only -- CoreGraphics draws and ImageIO reads and writes .icns, on Mac OS X 10.9
  *   usage: linuxfs-volicon BASE.icns TUX.png OUT.icns
- *          linuxfs's volume icon (spec: item 6's amendment): every representation of BASE (each size at each DPI, @2x
+ *          linuxfs's volume icon (README.md, Volume icon): every representation of BASE (each size at each DPI, @2x
  *          too), with Tux drawn into its lower-right corner, written as OUT with the same representations. The pkg's
  *          postinstall runs it on the target Mac with that Mac's own External.icns (IOStorageFamily.kext), so no Apple
  *          artwork is shipped, and writes each macfuse_<fs>.fs bundle's Contents/Resources/linuxfs.icns, which linuxfs

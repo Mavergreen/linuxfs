@@ -1,5 +1,5 @@
 #!/usr/bin/python
-# A stand-in keychain keeper for fs-test.sh. usage: kcstub.py SOCKET LOG MODE
+# platform: host-agnostic -- a stand-in keychain keeper for fs-test.sh. usage: kcstub.py SOCKET LOG MODE
 #   MODE: none | offered PW | saved PW | hang (accepts, never answers) | stale (binds SOCKET and exits: nothing listens)
 # Appends each request to LOG as one line, tabs and newlines turned into spaces ("find disk9", "save disk9 pw").
 import os, socket, sys

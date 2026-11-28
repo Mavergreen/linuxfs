@@ -43,5 +43,5 @@ echo "# ok: $(grep -c '^ok' results.txt), not ok: $r" | tee -a results.txt
 RUN
 cp "$ROOT/tests/p3-bundle-README" "$D/README"
 find "$D" -name '._*' -delete
-(cd "$D" && find . -type f ! -name SHA256SUMS | sort | xargs shasum -a 256 > SHA256SUMS)
+(cd "$D" && find . -type f ! -name SHA256SUMS | sort | xargs shasum -a 256 > SHA256SUMS) || exit 1
 echo "p3-bundle: $D ($(du -sh "$D" | cut -f1))"

@@ -606,7 +606,7 @@ static int refuse(const char *what, const char *reason)
 	return 1;
 }
 
-/* SIGTERM, the daemon's deadline (root-daemon design I4, N3): the handler only sets this flag, and is installed without SA_RESTART, so
+/* SIGTERM, the daemon's deadline: the handler only sets this flag, and is installed without SA_RESTART, so
  * a poll, read, recv or sleep it lands in returns early (EINTR) and every wait checks the flag before going round. It never unmounts,
  * opens or does anything with a path: lock_disk briefly fchdirs into the locks' directory. */
 static volatile sig_atomic_t stopping;
@@ -942,7 +942,7 @@ static int mounted_on(const char *fs, const char *mnt, const char *bsd)
  * cannot be read. Root mounts only where nothing is, so that its failure path (mounted_on) can only ever find its own mount:
  * f_owner 0 tells root's mount from a user's, not one root mount from another. A whole disk and its partitions exclude each
  * other: a stale superblock at the start of a partitioned disk must never be mounted over its mounted partitions. Sibling
- * partitions do not (final review r0 C1): each is its own volume, as HFS+'s are, and a disk with an HFS+ and an ext4 partition
+ * partitions do not: each is its own volume, as HFS+'s are, and a disk with an HFS+ and an ext4 partition
  * mounts both. The window this leaves: from this check to mount_macfuse's mount(2), seconds (the CLI's READY_WAIT_S, then
  * DEVICE_WAIT_S), anything that does not take the disk's locks (diskarbitrationd, or a user's own mount of a disk image) can
  * still mount the disk elsewhere or MNT's directory over. The disk is then mounted twice; the failure path still unmounts only
@@ -1077,7 +1077,7 @@ static int lock_disk(const char *fs, const char *whole, int op)
 	return hi;
 }
 
-/* The locks for a mount of BSD, in two levels (final review r0 C1): a whole disk takes its own lock exclusive; a partition takes
+/* The locks for a mount of BSD, in two levels: a whole disk takes its own lock exclusive; a partition takes
  * its whole disk's lock shared, then its own exclusive. So the whole disk and its partitions exclude each other, one partition
  * mounts once at a time, and sibling partitions mount side by side. *PART is the partition's descriptor, or -1 for a whole disk.
  * The whole disk's descriptor, or -1 having refused (nothing held). */
@@ -1218,7 +1218,7 @@ static int send_device(int sock, int dev)
 /* SIGTERM to process group pgid; then, once every process of it has ended (its leader reaped, when it has not been yet: running) or
  * after GROUP_WAIT_S (and never past cleanup_end), SIGKILL to whatever of it is left. Under the daemon's SIGTERM too: lklfuse
  * SIGKILLed before LKL's umount leaves a dirty volume (an NTFS one comes up read-only next time), and the failure path's CLEANUP_S
- * has room for it (task-16j-findings-r0.md I2, the controller's ruling). A leader reaped already (running 0) leaves the group's pgid
+ * has room for it. A leader reaped already (running 0) leaves the group's pgid
  * unusable by anyone else while any member lives, so kill(-pgid) still reaches only what was the CLI's (its lklfuse, its sleepers) */
 static void stop_group(pid_t pgid, int running)
 {
@@ -1276,11 +1276,11 @@ static int mount_by_root(const char *fs, const struct mountreq *req, const char 
 	if (!nm)
 		return refuse(fs, "no such filesystem");
 	/* fsname=/dev/BSD, as HFS+'s mount is named: DiskArbitration ties the volume to its disk only through f_mntfromname (with
-	 * linuxfs@BSD it lost the tie at the next mount or unmount of any volume, and its ejects failed 0x10: item 4), and so do
-	 * diskutil info and Finder's external-disk presentation (item 6) */
+	 * linuxfs@BSD it lost the tie at the next mount or unmount of any volume, and its ejects failed 0x10), and so do
+	 * diskutil info and Finder's external-disk presentation */
 	/* nosuid and nodev always: DiskArbitration asks both for every external disk, and only mount_macfuse running as a user
 	 * gets them by itself (XNU adds them to a user's mount); root's had nodev only by macFUSE's own doing, unasked. With
-	 * owners (item 6, "Ignore ownership"), every user sees Linux's own ids through allow_other, so the kernel
+	 * owners (README.md, Ownership: "Ignore ownership" unchecked), every user sees Linux's own ids through allow_other, so the kernel
 	 * checks them (default_permissions): lklfuse, LKL's root, checks nothing itself. */
 	if (snprintf(opts, sizeof opts, "allow_other,nosuid,nodev%s,local,volname=%s,fsname=/dev/%s,noappledouble,fstypename=%s,fssubtype=%d%s",
 		     req->owners ? ",default_permissions" : "", vol, bsd, nm->fstypename, nm->subtype, ro ? ",rdonly" : "") >= (int)sizeof opts)
@@ -1380,7 +1380,7 @@ static int mount_by_root(const char *fs, const struct mountreq *req, const char 
 	if (cpid > 0) {
 		setpgid(cpid, cpid);
 		/* the daemon reads this from the drained output: at its deadline's SIGKILL it also kills what is left of this group
-		 * that runs as _linuxfs (N5). Before login it goes to DiskArbitration's log, harmlessly */
+		 * that runs as _linuxfs. Before login it goes to DiskArbitration's log, harmlessly */
 		fprintf(stderr, "cli-pgid %d\n", (int)cpid);
 	}
 	close(ch[1]);
@@ -1491,8 +1491,8 @@ static int mount_by_root(const char *fs, const struct mountreq *req, const char 
 		if (hpid > 0 && waitpid(hpid, &w, WNOHANG) == hpid)
 			hpid = -1;
 	}
-	/* SIGTERM from here on is held (blocked) to the end: once ok is decided the program exits 0 with its mount, never 1 beside it
-	 * (task-16j-findings-r0.md I1); a SIGTERM before this line is the flag, and the failure path undoes everything. The daemon
+	/* SIGTERM from here on is held (blocked) to the end: once ok is decided the program exits 0 with its mount, never 1 beside it;
+	 * a SIGTERM before this line is the flag, and the failure path undoes everything. The daemon
 	 * judges an exit 0 after its SIGTERM by the mount table, as any other */
 	{
 		sigset_t term;
@@ -1812,7 +1812,7 @@ static int top_mount(const char *mnt, char type[MFSTYPENAMELEN], char from[MAXPA
 }
 
 /* Whether the topmost mount on MNT is one of FS's (its macfuse_<fs> type) from /dev/BSD, whoever owns it: the user path's exit gate,
- * so that DiskArbitration never records a mount that is not there (push D: an lklfuse ended by macFUSE's refusal of an asynchronous
+ * so that DiskArbitration never records a mount that is not there (as CI saw: an lklfuse ended by macFUSE's refusal of an asynchronous
  * mount could still say 0). */
 static int user_mounted(const char *fs, const char *mnt, const char *bsd)
 {
@@ -1836,7 +1836,7 @@ static int roots_mounted(const char *fs, const char *mnt, const char *bsd)
 	return top_mount(mnt, type, from, &owner) && fsrules_mount_is_roots(fs, bsd, type, from, owner);
 }
 
-/* ---- asking root's mount daemon (tools/mountd.c; root-daemon design §1) --------------------------------------------------------- */
+/* ---- asking root's mount daemon (tools/mountd.c) --------------------------------------------------------------------------- */
 
 #define MOUNTD_SOCK "/var/run/dev.mavergreen.linuxfs.mountd.sock"
 #define MOUNTD_HI_S 5	/* for hi (or user), which the daemon writes before it takes a slot */
@@ -1928,7 +1928,7 @@ static int ask_line(int fd, struct askbuf *a, char *line, size_t len, long long 
 }
 
 /* A reply line's kind: 'h' hi, 'b' begin, 'k' ok, 'u' user (with or without a reason), 'n' no (*rc its status through 1..255:
- * anything else, 0 included, is 1, M2), or 0: anything else */
+ * anything else, 0 included, is 1), or 0: anything else */
 static int ask_kind(const char *l, int *rc)
 {
 	char *e;
@@ -1960,8 +1960,8 @@ static int ask_kind(const char *l, int *rc)
  *   read: /var/run is root:daemon 0775, so a process in group daemon could put its own listener at the path. Any other peer is no
  *   daemon, and gets nothing of the request.
  * - Before "begin": "hi" within MOUNTD_HI_S, then the request line; "user" or "no" is the answer; EOF, a garbled line, or nothing from
- *   hi to begin for MOUNTD_CLIENT_PREBEGIN (LINUXFS_MOUNTD_PREBEGIN_WAIT) is no daemon (R2, I5).
- * - After "begin": "ok" or "no"; anything else, EOF, or nothing by MOUNTD_CLIENT_WAIT in all (LINUXFS_MOUNTD_WAIT) is lost (N6). */
+ *   hi to begin for MOUNTD_CLIENT_PREBEGIN (LINUXFS_MOUNTD_PREBEGIN_WAIT) is no daemon.
+ * - After "begin": "ok" or "no"; anything else, EOF, or nothing by MOUNTD_CLIENT_WAIT in all (LINUXFS_MOUNTD_WAIT) is lost. */
 static int ask_mountd(const char *fs, const struct mountreq *req, const char *bsd, int *rc)
 {
 	const char *path = test_env("LINUXFS_MOUNTD_SOCK"), *pu = test_env("LINUXFS_MOUNTD_PEER_UID"), *p;
@@ -2093,7 +2093,7 @@ static int ask_mountd(const char *fs, const struct mountreq *req, const char *bs
 			}
 			continue;
 		}
-		if (k == 'k') {	/* ok before begin claims a mount: never the user's own path over it (findings m1) */
+		if (k == 'k') {	/* ok before begin claims a mount: never the user's own path over it */
 			out = MA_LOST;
 			ask_say(fs, "the mount daemon said ok before begin: failed");
 			break;
@@ -2148,7 +2148,7 @@ static int mount_role(const char *fs, int argc, char **argv)
 #endif
 		return mount_as_root(fs, &req);
 	bsd = strncmp(req.dev, "/dev/", 5) == 0 ? req.dev + 5 : req.dev;
-	/* root's daemon first (root-daemon design §1): a mount made by root, as before login, has fsevents and Spotlight. Only "user", or
+	/* root's daemon first: a mount made by root, as before login, has fsevents and Spotlight. Only "user", or
 	 * no daemon (nothing reached it, or nothing was touched before begin), takes the user's own path below */
 	switch (ask_mountd(fs, &req, bsd, &rc)) {
 	case MA_OK:

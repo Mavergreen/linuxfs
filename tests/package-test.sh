@@ -51,7 +51,7 @@ for e in "$P/libexec/lklfuse	100755	0/0" "$P/libexec/mavergreen/pre-uninstall	10
   "$P/libexec/linuxfs-agent	100755	0/0" "./Library/LaunchAgents/dev.mavergreen.linuxfs.agent.plist	100644	0/0"; do
   grep -qxF "$e" "$T/list" || fail "the payload lacks: $e"
 done
-# spec: root-daemon-design.md, spec §6 -- the mount daemon is root-run code, so it is where root's code goes, with its LaunchDaemon
+# spec: build/stage.sh -- the mount daemon is root-run code, so it is where root's code goes, with its LaunchDaemon
 M=dev.mavergreen.linuxfs.mountd
 for e in "./Library/PrivilegedHelperTools/$M	100755	0/0" "./Library/LaunchDaemons/$M.plist	100644	0/0"; do
   grep -qxF "$e" "$T/list" || fail "the payload lacks: $e"
@@ -60,10 +60,10 @@ done
 awk -F'\t' '$3 != "0/0" || ($2 !~ /^12/ && substr($2, length($2) - 1, 2) ~ /[2367]/) { print }' "$T/list" > "$T/bad"
 [ ! -s "$T/bad" ] || { cat "$T/bad" >&2; fail "payload entries not 0/0, or writable by group or other"; }
 grep -q "$P/libexec/linuxfs-helper\|$P/libexec/[^	]*helper" "$T/list" && fail "the root helper is under the prefix (root-run code may not be under /usr/local)"
-mkdir -p "$T/plist"; (cd "$T/plist" && gzip -dc < "$comp/Payload" | cpio -id --quiet "./Library/LaunchDaemons/$H.plist" 2>/dev/null)
+mkdir -p "$T/plist"; (cd "$T/plist" && gzip -dc < "$comp/Payload" | cpio -id --quiet "./Library/LaunchDaemons/$H.plist" 2>/dev/null) || fail "the payload has no $H.plist to extract"
 pl="$T/plist/Library/LaunchDaemons/$H.plist"
-(cd "$T/plist" && gzip -dc < "$comp/Payload" | cpio -id --quiet "./Library/LaunchDaemons/$M.plist" 2>/dev/null)
-# spec: §6 -- launchd owns the socket and starts the daemon on demand: exactly these keys, no RunAtLoad and no KeepAlive
+(cd "$T/plist" && gzip -dc < "$comp/Payload" | cpio -id --quiet "./Library/LaunchDaemons/$M.plist" 2>/dev/null) || fail "cannot extract $M.plist from the payload"
+# spec: packaging/dev.mavergreen.linuxfs.mountd.plist -- launchd owns the socket and starts the daemon on demand: exactly these keys, no RunAtLoad and no KeepAlive
 python3 -I - "$T/plist/Library/LaunchDaemons/$M.plist" <<'PY' || fail "$M.plist is wrong"
 import plistlib, sys
 d = plistlib.load(open(sys.argv[1], "rb"))
@@ -78,11 +78,12 @@ need(d["AbandonProcessGroup"] is True, "AbandonProcessGroup %r" % d["AbandonProc
 need(d["StandardErrorPath"] == "/var/log/dev.mavergreen.linuxfs.mountd.log", "StandardErrorPath %r" % d["StandardErrorPath"])
 need("RunAtLoad" not in d and "KeepAlive" not in d, "RunAtLoad or KeepAlive")
 PY
+# platform: guarded macOS-only call -- command -v plutil: Linux has none, so the lint runs on a Mac alone
 if command -v plutil > /dev/null 2>&1; then plutil -lint "$T/plist/Library/LaunchDaemons/$M.plist" > /dev/null || fail "plutil -lint refuses $M.plist"; fi
 grep -q "<string>$H</string>" "$pl" 2>/dev/null || fail "the daemon's Label is not $H"
 grep -q "<string>/Library/PrivilegedHelperTools/$H</string>" "$pl" 2>/dev/null || fail "the daemon does not run /Library/PrivilegedHelperTools/$H"
 A=dev.mavergreen.linuxfs.agent
-(cd "$T/plist" && gzip -dc < "$comp/Payload" | cpio -id --quiet "./Library/LaunchAgents/$A.plist" 2>/dev/null)
+(cd "$T/plist" && gzip -dc < "$comp/Payload" | cpio -id --quiet "./Library/LaunchAgents/$A.plist" 2>/dev/null) || fail "the payload has no $A.plist to extract"
 al="$T/plist/Library/LaunchAgents/$A.plist"
 grep -q "<string>$A</string>" "$al" 2>/dev/null || fail "the agent's Label is not $A"
 grep -q "<string>$LINUXFS_PREFIX/libexec/linuxfs-agent</string>" "$al" 2>/dev/null || fail "the agent does not run libexec/linuxfs-agent"
@@ -138,19 +139,19 @@ fi
 for prog in lklfuse linuxfs linuxfs-probe linuxfs-open linuxfs-volicon; do
   grep -qxF "$D/$prog	100755	0/0" "$T/list" || fail "the payload lacks $D/$prog (0755)"
 done
-# spec: item 6's amendment (the volume icon) -- Tux, for the postinstall's linuxfs-volicon, root's like the program that reads it
+# spec: README.md "Volume icon" -- Tux, for the postinstall's linuxfs-volicon, root's like the program that reads it
 grep -qxF "$D/tux.png	100644	0/0" "$T/list" || fail "the payload lacks $D/tux.png (0644)"
-# Simon Budig's terms for the drawing: "redistribution is free but has to include this README/Copyright notice", so it goes beside it
+# spec: art/README -- Simon Budig's terms for the drawing: "redistribution is free but has to include this README/Copyright notice", so it goes beside it
 grep -qxF "$D/tux.README	100644	0/0" "$T/list" || fail "the payload lacks $D/tux.README (0644), Tux's copyright notice"
-mkdir -p "$T/tuxr"; (cd "$T/tuxr" && gzip -dc < "$comp/Payload" | cpio -id --quiet "$D/tux.README" 2>/dev/null)
+mkdir -p "$T/tuxr"; (cd "$T/tuxr" && gzip -dc < "$comp/Payload" | cpio -id --quiet "$D/tux.README" 2>/dev/null) || fail "cannot extract $D/tux.README from the payload"
 { tr '\n' ' ' < "$T/tuxr/$D/tux.README"; } 2>/dev/null | grep -q 'These drawings are copyrighted by Larry Ewing and Simon Budig (penguin-variant.sk also by Anja Gerwinski), redistribution is free but has to include this README/Copyright notice.' ||
   fail "$D/tux.README does not carry Simon Budig's README/Copyright notice"
 grep -q 'lewing@isc.tamu.edu.*The GIMP' "$T/tuxr/$D/tux.README" 2>/dev/null || fail "$D/tux.README does not credit Larry Ewing and The GIMP"
 n="$(grep -c "^$D/" "$T/list" || :)"
 [ "$n" -eq 7 ] || fail "$D holds $n entries, not five programs, Tux and its notice"
-# spec: item 6's amendment -- no Apple artwork and no composite in the pkg: each Mac makes its own from its own External.icns
+# spec: README.md "Volume icon" -- no Apple artwork and no composite in the pkg: each Mac makes its own from its own External.icns
 ! grep -q '\.icns	' "$T/list" || fail "the payload has an .icns: $(grep '\.icns	' "$T/list" | tr '\n' ' ')"
-mkdir -p "$T/bundles"; (cd "$T/bundles" && gzip -dc < "$comp/Payload" | cpio -id --quiet "$S/*")
+mkdir -p "$T/bundles"; (cd "$T/bundles" && gzip -dc < "$comp/Payload" | cpio -id --quiet "$S/*") || fail "the payload's bundles under $S do not extract"
 while IFS='	' read -r fs ptype bundle ftn pers fsname sub; do
   ip="$T/bundles/System/Library/Filesystems/$bundle.fs/Contents/Info.plist"
   python3 -I - "$ip" "$fs" "$bundle" "$pers" "$fsname" "$sub" "$V" <<'PY' || fail "$bundle.fs/Contents/Info.plist is wrong"
@@ -176,6 +177,7 @@ need(sorted(mt) == sorted(want), "FSMediaTypes %r" % sorted(mt))
 for m in mt.values():
     need(m["FSProbeExecutable"] == bundle + ".util" and m["FSProbeOrder"] == 900 and m["FSProbeArguments"] == "-p", "probe keys")
 PY
+  # platform: guarded macOS-only call -- command -v plutil, on the same line
   if command -v plutil > /dev/null 2>&1; then plutil -lint "$ip" > /dev/null || fail "plutil -lint refuses $bundle.fs's Info.plist"; fi
 done < "$T/names"
 # spec: build/fs-bundles.sh -- a filesystem name over 6 characters (the kernel's fstypename limit) is refused, exit 2
@@ -236,7 +238,7 @@ want "dscl . -create /Users/_linuxfs IsHidden 1" "IsHidden"
 want "touch /private/var/db/linuxfs/.created-group" "the made group is marked"
 [ "$(tail -n 1 "$T/calls")" = "killall diskarbitrationd" ] || fail "postinstall does not restart diskarbitrationd last: $(tail -n 1 "$T/calls")"
 grep -n 'launchctl load' "$T/calls" > /dev/null || fail "postinstall did not load the helper"
-# spec: §6 -- the postinstall unloads, then load -w's the mount daemon, after the helper and before DiskArbitration restarts
+# spec: packaging/postinstall-hook -- the postinstall unloads, then load -w's the mount daemon, after the helper and before DiskArbitration restarts
 ml=$(grep -nxF "launchctl load -w /Library/LaunchDaemons/$M.plist" "$T/calls" | cut -d: -f1)
 mu=$(grep -nxF "launchctl unload /Library/LaunchDaemons/$M.plist" "$T/calls" | cut -d: -f1)
 hl=$(grep -nxF "launchctl load -w /Library/LaunchDaemons/$H.plist" "$T/calls" | cut -d: -f1)
@@ -277,7 +279,7 @@ mig=$(grep -n 'helper --migrate-prefs' "$T/calls" | cut -d: -f1); agl=$(grep -n 
 [ "$(grep -n 'Ignore:my data' "$T/calls" | cut -d: -f1)" -lt "$agl" ] || fail "postinstall loads the agent before deleting the converted keys"
 PH_USER=root run_post "root 0" "wheel 0" 250 1 || fail "postinstall failed with root at the console"
 grep -q 'sudo -u' "$T/calls" && fail "postinstall ran defaults as root for the user's domain"
-# spec: item 6's amendment (the volume icon) -- each bundle's linuxfs.icns, made from this Mac's External.icns and the pkg's Tux,
+# spec: packaging/postinstall-hook -- each bundle's linuxfs.icns, made from this Mac's External.icns and the pkg's Tux,
 #       before DiskArbitration restarts; a failure is said and the install goes on (the volumes keep macFUSE's icon)
 EXT=/System/Library/Extensions/IOStorageFamily.kext/Contents/Resources/External.icns
 TUXP=/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d/tux.png
@@ -303,7 +305,7 @@ printf '#!/bin/sh\nprintf "%%s\\n" "  PID COMMAND" "  412 %s/libexec/lklfuse -f 
 chmod 755 "$T/bin/ps"
 # spec: packaging/pre-uninstall -- the helper's --noauto-remove-all is a stub that logs (the real one would edit this machine's /etc/fstab)
 printf '#!/bin/sh\necho "helper $*" >> "%s/launchctl.calls"\n' "$T" > "$T/bin/helper"; chmod 755 "$T/bin/helper"
-# spec: §6 -- pre-uninstall's lock directory is LINUXFS_PKG_TEST_LOCKDIR here (as 16f's is LINUXFS_FS_TEST_LOCKDIR), owned by this
+# spec: packaging/pre-uninstall -- pre-uninstall's lock directory is LINUXFS_PKG_TEST_LOCKDIR here (as tests/fs-test.sh's is LINUXFS_FS_TEST_LOCKDIR), owned by this
 #       user rather than root, its wait is LINUXFS_PKG_TEST_WAIT seconds when set, and the mount daemon it looks for in ps is
 #       under the test root; the shipped script holds only the real values, which a root-run script may not take from the
 #       environment. launchctl is a stub from the first run on.
@@ -344,7 +346,7 @@ PATH="$T/bin:$PATH" MAVERGREEN_ROOT=/ sh "$h" > /dev/null 2>&1 || fail "pre-unin
 for c in "dscl . -delete /Users/_linuxfs" "rm -rf /private/var/db/linuxfs"; do
   grep -qxF "$c" "$T/acct.calls" 2>/dev/null || fail "pre-uninstall did not run: $c"
 done
-# spec: item 6's amendment -- the volume icons the postinstall made are not in the pkg's receipt, so they go here, with the bundles
+# spec: packaging/pre-uninstall -- the volume icons the postinstall made are not in the pkg's receipt, so they go here, with the bundles
 while IFS='	' read -r fs ptype bundle rest; do
   grep -qxF "rm -f /System/Library/Filesystems/$bundle.fs/Contents/Resources/linuxfs.icns" "$T/acct.calls" ||
     fail "pre-uninstall does not remove $bundle.fs's linuxfs.icns"
@@ -359,11 +361,11 @@ PATH="$T/bin:$PATH" MAVERGREEN_ROOT=/ sh "$h" > /dev/null 2>&1
 grep -q "launchctl bsexec 77 .*launchctl unload .*/Library/LaunchAgents/dev.mavergreen.linuxfs.agent.plist" "$T/launchctl.calls" ||
   fail "pre-uninstall does not unload the agent in the console session"
 
-# spec: §6, root-daemon-design.md M12, N8, R4, m1' -- pre-uninstall unloads the mount daemon first, waits (polling each second,
+# spec: packaging/pre-uninstall -- pre-uninstall unloads the mount daemon first, waits (polling each second,
 #       30 s at most) while a request already runs -- a mountd process by its full path, one of the six mount_macfuse_<fs>, or a
 #       disk's lock held, probed with a shared non-blocking flock in a directory that is root's (here: this user's), 0700 and not
 #       a symlink -- then checks lklfuse; if a request still runs or the check refuses, it loads mountd again and exits 1.
-#       Only root's processes count, by both effective and real uid (m3, n1: argv[0] is anyone's to choose, and a setuid-root
+#       Only root's processes count, by both effective and real uid (argv[0] is anyone's to choose, and a setuid-root
 #       program anyone starts has euid 0). ps prints $T/ps.out, UID RUID COMMAND per line, printing the columns asked for (uid=
 #       alone, uid= and ruid=, or command= alone, as the lklfuse check asks), and fails with PS_FAIL set; the lock
 #       holders are perl, each bounded by its own sleep, waited for (bounded) to hold before a run. launchctl's load fails with
@@ -441,15 +443,15 @@ for p in /System/Library/Filesystems/macfuse_ext4.fs/Contents/Resources/mount_ma
   printf '%s\n' "0 0 /sbin/launchd" "0 0 $p -o rdonly disk9 /Volumes/x" > "$T/ps.out"
   LINUXFS_PKG_TEST_WAIT=2; export LINUXFS_PKG_TEST_WAIT
   uninst; under_way "while ${p##*/} runs"
-  # the same command line as another user's (m3) is not a request: it goes on at once
+  # spec: packaging/pre-uninstall -- the same command line as another user's is not a request: it goes on at once
   printf '%s\n' "0 0 /sbin/launchd" "501 501 $p -o rdonly disk9 /Volumes/x" > "$T/ps.out"
   uninst; went_on "with ${p##*/} running as uid 501, not root"
-  # n1: a setuid-root program a user started under that name (euid 0, ruid 501) is not a request either
+  # spec: packaging/pre-uninstall -- a setuid-root program a user started under that name (euid 0, ruid 501) is not a request either
   printf '%s\n' "0 0 /sbin/launchd" "0 501 $p -o rdonly disk9 /Volumes/x" > "$T/ps.out"
   uninst; went_on "with ${p##*/} running as euid 0 but ruid 501"
   unset LINUXFS_PKG_TEST_WAIT
 done
-# m5: a reload of mountd that fails is said, and the refusal still exits non-zero
+# spec: packaging/pre-uninstall -- a reload of mountd that fails is said, and the refusal still exits non-zero
 printf '%s\n' "0 0 /sbin/launchd" "0 0 $R" > "$T/ps.out"
 LINUXFS_PKG_TEST_WAIT=1 LAUNCHCTL_LOAD_FAIL=1; export LINUXFS_PKG_TEST_WAIT LAUNCHCTL_LOAD_FAIL
 uninst
@@ -460,24 +462,24 @@ uninst
 test "$urc" -ne 0 || fail "pre-uninstall exits 0 though a volume is mounted and mountd's reload failed"
 grep -q 'could not load the mount daemon again' "$T/u.out" || fail "pre-uninstall does not say mountd's reload failed (a volume mounted): $(cat "$T/u.out")"
 unset LINUXFS_PKG_TEST_WAIT LAUNCHCTL_LOAD_FAIL
-# m4: ps failing is said, and fails open: it goes on
+# spec: packaging/pre-uninstall -- ps failing is said, and fails open: it goes on
 PS_FAIL=1; export PS_FAIL
 uninst; went_on "with ps failing"
 grep -q 'linuxfs: could not list the processes' "$T/u.out" || fail "pre-uninstall does not say it could not list the processes: $(cat "$T/u.out")"
 unset PS_FAIL
-# controls: macFUSE's own mount_macfuse, a name outside the six, and a mountd of the same name elsewhere are not linuxfs's requests
+# spec: packaging/pre-uninstall -- controls: macFUSE's own mount_macfuse, a name outside the six, and a mountd of the same name elsewhere are not linuxfs's requests
 printf '%s\n' "0 0 /sbin/launchd" "0 0 /Library/Filesystems/macfuse.fs/Contents/Resources/mount_macfuse -o x y /Volumes/z" \
   "0 0 /usr/local/bin/mount_macfuse_foo /Volumes/w" "0 0 $T/elsewhere/$M" > "$T/ps.out"
 LINUXFS_PKG_TEST_WAIT=2; export LINUXFS_PKG_TEST_WAIT
 uninst; went_on "with only processes that are not linuxfs's requests"
 unset LINUXFS_PKG_TEST_WAIT
 printf '%s\n' "0 0 /sbin/launchd" > "$T/ps.out"
-# a FIFO where a lock file goes is skipped, not opened to wait on (O_NONBLOCK, then regular files only)
+# spec: packaging/pre-uninstall -- a FIFO where a lock file goes is skipped, not opened to wait on (O_NONBLOCK, then regular files only)
 mkfifo "$L/dev.mavergreen.linuxfs.mount.disk8.lock"
 LINUXFS_PKG_TEST_WAIT=2; export LINUXFS_PKG_TEST_WAIT
 uninst; went_on "with a FIFO among the lock files"
 unset LINUXFS_PKG_TEST_WAIT
-# a lock directory that is not root's alone (here: this user's) 0700, or is a symlink, is skipped, never probed, and kept
+# spec: packaging/pre-uninstall -- a lock directory that is not root's alone (here: this user's) 0700, or is a symlink, is skipped, never probed, and kept
 mv "$L" "$T/locks.real"; ln -s "$T/locks.real" "$L"
 holder LOCK_EX 6 "$T/locks.real/dev.mavergreen.linuxfs.mount.disk9.lock"
 uninst

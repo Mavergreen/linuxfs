@@ -49,12 +49,12 @@ T=$(printf '\t')
 out=$("$D/open" "$D/zero.img" /bin/echo 2>&1); rc=$?
 [ $rc -eq 1 ] && echo "$out" | grep -q "no filesystem linuxfs knows"; ok $? "an unknown filesystem is refused, and the program not run"
 # spec: tools/helper.c --
-#       review M2: a disk that never answers (a FIFO with no writer: open blocks) must not hold up anyone else,
+#       a disk that never answers (a FIFO with no writer: open blocks) must not hold up anyone else,
 #       and the stuck request must end by itself
 mkfifo "$D/stuck"
 start=$(date +%s); LINUXFS_OPEN_TIMEOUT=10 "$D/open" --probe "$D/stuck" > "$D/stuck.out" 2>&1 & sp=$!
 sleep 1
-[ "$("$D/open" --probe "$D/ext4.img")" = "ext4${T}helped" ]; ok $? "a stuck request does not hold up the next (M2)"
+[ "$("$D/open" --probe "$D/ext4.img")" = "ext4${T}helped" ]; ok $? "a stuck request does not hold up the next"
 wait $sp; rc=$?; took=$(($(date +%s) - start))
 [ $rc -ne 0 ] && [ $took -le 8 ]; ok $? "the stuck request ends by itself, refused (exit $rc after ${took}s)"
 perl -MIO::Socket::UNIX -e '$s = IO::Socket::UNIX->new(Type => SOCK_STREAM(), Local => $ARGV[0], Listen => 1) or die; $c = $s->accept; sleep 30' "$D/mute.sock" & mp=$!
@@ -109,7 +109,7 @@ ok $? "root closing the channel without sending: exit 1, cleanly, the program do
 s0=$(date +%s); out=$(LINUXFS_OPEN_CHAN_TIMEOUT=2 cr_t none --fuse-chan 6:4 "$e" /bin/echo ran); t=$(( $(date +%s) - s0 ))
 echo "$out" | grep -q 'no macFUSE device within 2 s' && echo "$out" | grep -q '^exit 1$' && [ $t -lt 5 ]; ok $? "no device at all: exit 1 at the test build's bound, in $t s"
 # spec: tools/open.c chan_wait_s -- LINUXFS_OPEN_CHAN_TIMEOUT exists only in the test build, and only shortens
-! strings "$D/open" | grep -q LINUXFS_OPEN_CHAN_TIMEOUT; ok $? "the shipped linuxfs-open carries no LINUXFS_OPEN_CHAN_TIMEOUT"
+! strings "$D/open" | grep -q LINUXFS_OPEN_CHAN_TIMEOUT || false; ok $? "the shipped linuxfs-open carries no LINUXFS_OPEN_CHAN_TIMEOUT"
 # spec: tools/open.c fuse_chan -- the lock stays held across the exec on fd 7: lklfuse's own open of /dev/fd/7 shares it, and no
 #       other process can take it while the program runs
 cat > "$D/lockprobe.pl" <<'EOP'
@@ -190,7 +190,7 @@ LINUXFS_FSTAB=$D/no-fstab "$D/helper" --noauto-remove-all; rc=$?
 ln -s "$F" "$D/link-fstab"
 LINUXFS_FSTAB=$D/link-fstab "$D/helper" --noauto-remove-all 2> "$D/rmall.err"; rc=$?
 [ $rc -eq 1 ] && grep -q symlink "$D/rmall.err"; ok $? "a refusal is printed and exits 1 (rc $rc: $(cat "$D/rmall.err"))"
-# spec: item 5 amendment, §1 step 2 and §5 (controller's ruling) -- the helper hands out only the user's disks: open, probe and
+# spec: tools/helper.c -- the helper hands out only the user's disks: open, probe and
 #       uuid of a disk whose node is neither root's nor the caller's are refused, "no another user's disk". The test build
 #       (-DLINUXFS_HELPER_TEST) reads LINUXFS_HELPER_TEST_NODE_UID for the node's owner, since a test cannot chown
 th() { LINUXFS_HELPER_TEST_NODE_UID=$1 "$D/helper-t" --socket "$D/t$1.sock" --test-files --timeout 3 & thp="$thp $!"; }
@@ -215,7 +215,7 @@ test $rc -eq 0 && test "$out" = "ext4${T}helped"; ok $? "a disk whose node is ro
 out=$(tor 0 --probe "$D/ext4.img"); rc=$?
 test $rc -eq 0 && test "$out" = "ext4${T}helped"; ok $? "and probed (rc $rc: '$out')"
 kill $thp 2>/dev/null; wait $thp 2>/dev/null; thp=
-! strings "$D/helper" | grep -q LINUXFS_HELPER_TEST_; ok $? "the shipped linuxfs-helper carries no LINUXFS_HELPER_TEST_ string"
+! strings "$D/helper" | grep -q LINUXFS_HELPER_TEST_ || false; ok $? "the shipped linuxfs-helper carries no LINUXFS_HELPER_TEST_ string"
 strings "$D/helper-t" | grep -q LINUXFS_HELPER_TEST_NODE_UID; ok $? "the test build does (so the check above can fail)"
 kill $hp; wait $hp 2>/dev/null
 "$D/open" --probe "$D/ext4.img" > /dev/null 2>&1; [ $? -eq 3 ]; ok $? "with no helper listening, exit 3"

@@ -31,6 +31,10 @@ files only. A change there is a repackage cut deliberately (`workflow_dispatch` 
 - macfuse: components/macfuse/version
 - clang22: components/clang22/version
 
+## Versioning
+
+- port
+
 ## Conformance deviations
 
 - native-build:kernel: the LKL kernel is built by Linux's kbuild on a Linux host (build/linux-host.sh) and converted to Mach-O by build/elf2macho.py (python3), so the build does not run natively on 10.9; exit: a Mach-O output format in LKL's arch/lkl, or kbuild running on 10.9 with clang22

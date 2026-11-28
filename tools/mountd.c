@@ -1,5 +1,5 @@
 /*
- * dev.mavergreen.linuxfs.mountd, the root mount daemon (linuxfs-mountd). Spec: item 5's amendment, §1 and §5.
+ * dev.mavergreen.linuxfs.mountd, the root mount daemon (linuxfs-mountd); tools/mountd.h judges what it may do.
  * usage: linuxfs-mountd            (run by launchd as dev.mavergreen.linuxfs.mountd, on demand, through its Sockets)
  *
  * Its judging functions (mountd.h) decide from facts the daemon gathers and change nothing. The daemon's main is built only
@@ -21,9 +21,9 @@
  * failure to start.
  *
  * The parent takes at most ACCEPT_BATCH connections per pass, so a flood never keeps it from reaping, dispatching, SIGTERM
- * or the idle exit (I1). A queued request is served only if its uid is still the console user's (m2).
+ * or the idle exit. A queued request is served only if its uid is still the console user's.
  *
- * The work (the child, after the parse; spec §1): DiskArbitration describes the disk (within DA_WAIT s); /dev/BSD's owner and
+ * The work (the child, after the parse): DiskArbitration describes the disk (within DA_WAIT s); /dev/BSD's owner and
  * device, the mount table, a superblock probe of /dev/rBSD and the console user's preferences go to mountd_judge; the mount
  * point is opened without following a symlink, flocked for the request's life (two disks never stack on one), and judged
  * (mountd_mnt_facts). Until then nothing is changed, and a SIGALRM handler answers "user" when it takes longer than
@@ -117,7 +117,7 @@ int mountd_parse(const char *buf, size_t len, struct mountd_req *r, const char *
 		if ((unsigned char)q.mnt[i] < 0x20 || (unsigned char)q.mnt[i] == 0x7f)
 			return -1;
 	/* a well-formed request for a mount point not directly under /Volumes is none root serves, and nothing is wrong with it: the
-	 * user's own mount (16j fix round 1, the controller's ruling), 1 */
+	 * user's own mount, 1 */
 	name = q.mnt + strlen(VOLUMES);
 	if (strncmp(q.mnt, VOLUMES, strlen(VOLUMES)) != 0 || !*name || strchr(name, '/') || strcmp(name, ".") == 0 ||
 	    strcmp(name, "..") == 0) {
@@ -391,19 +391,19 @@ size_t mountd_reply(char *buf, size_t len, enum mountd_verdict v, int rc, const 
 #include "probe.h"
 #include "trust.h"
 
-#define LISTENER "Listener"	/* the plist's Sockets key (16k) */
+#define LISTENER "Listener"	/* the plist's Sockets key */
 #define CHILDREN_MAX 64	/* room for the slots (MOUNTD_SLOTS, or the test build's --max) */
 #define QUEUE_MAX 64	/* room for the queue, over every uid */
 #define REFUSAL_EVERY_MS 10000	/* a refused uid is logged at most this often */
 #define REFUSALS 16	/* uids remembered for that */
-#define ACCEPT_BATCH 16	/* connections taken per pass of the loop (I1) */
+#define ACCEPT_BATCH 16	/* connections taken per pass of the loop */
 
-#define DA_WAIT 15	/* seconds DiskArbitration may take (M6), of MOUNTD_PREBEGIN */
+#define DA_WAIT 15	/* seconds DiskArbitration may take, of MOUNTD_PREBEGIN */
 #define RUN_USER "_linuxfs"	/* who runs the CLI and lklfuse: the only uid the group kill reaches in the CLI's group */
 #define PROGRAM_FMT "/System/Library/Filesystems/macfuse_%s.fs/Contents/Resources/mount_macfuse_%s"
 #define PROGRAM_PATH "PATH=/usr/bin:/bin:/usr/sbin:/sbin"
-#define OUTPUT_LOGGED (64 * 1024)	/* the program's output to syslog; the rest is drained unread (M5) */
-#define TOO_SLOW_EXIT 3	/* the child's status when it answered "too slow" from its SIGALRM handler (m2) */
+#define OUTPUT_LOGGED (64 * 1024)	/* the program's output to syslog; the rest is drained unread */
+#define TOO_SLOW_EXIT 3	/* the child's status when it answered "too slow" from its SIGALRM handler */
 
 struct limits { int slots_uid, slots, queue, queue_wait, idle, status; uid_t console; int console_given; int deadline, grace; };
 static struct limits lim = { MOUNTD_SLOTS_UID, MOUNTD_SLOTS, MOUNTD_QUEUE, MOUNTD_QUEUE_WAIT, MOUNTD_IDLE, 0, 0, 0,
@@ -442,7 +442,7 @@ static long long now_ms(void)
 #define FACILITY LOG_DAEMON
 
 /* one line to syslog. The test build also writes it to stderr, for the tests to read; it still calls syslog, so its
- * children are forked from a parent that has used syslog (ASL), as the shipped daemon's are (m5). */
+ * children are forked from a parent that has used syslog (ASL), as the shipped daemon's are. */
 static void say_at(int pri, const char *fmt, va_list ap)
 {
 #ifdef LINUXFS_MOUNTD_TEST
@@ -578,7 +578,7 @@ static uid_t console_uid(void)
 
 /* ---- the child ---- */
 
-/* The one request line from C into BUF (LEN bytes), under one MOUNTD_REQUEST bound in all (M4: not per read): its length,
+/* The one request line from C into BUF (LEN bytes), under one MOUNTD_REQUEST bound in all (not per read): its length,
  * up to and including its LF, or what came before EOF or before LEN filled (mountd_parse refuses those); -1 when the time
  * ran out. */
 static ssize_t read_request(int c, char *buf, size_t len)
@@ -609,7 +609,7 @@ static ssize_t read_request(int c, char *buf, size_t len)
 	return (ssize_t)got;
 }
 
-/* ---- the child's work (16i): describe, judge, adopt, spawn, reply ---- */
+/* ---- the child's work: describe, judge, adopt, spawn, reply ---- */
 
 static int conn = -1;	/* the request's connection, for the pre-begin alarm */
 static struct {
@@ -620,7 +620,7 @@ static struct {
 	struct stat was;	/* its fstat before adoption */
 } job;
 
-/* Before begin (N2): nothing has been changed, so the mount program's own path is safe. A handler, since a blocked mach_msg
+/* Before begin: nothing has been changed, so the mount program's own path is safe. A handler, since a blocked mach_msg
  * (DiskArbitration) is not reliably interrupted: the reply, then out, with a status the parent logs. */
 static void too_slow(int sig)
 {
@@ -630,14 +630,14 @@ static void too_slow(int sig)
 	if (write(conn, r, sizeof r - 1) < 0) {
 		/* the peer is gone: nothing to do */
 	}
-	_exit(TOO_SLOW_EXIT);	/* syslog is not safe here: the parent logs it (m2) */
+	_exit(TOO_SLOW_EXIT);	/* syslog is not safe here: the parent logs it */
 }
 
 static void give_back(int fd, const char *mnt, uid_t peer, const struct stat *was);
 static int anything_on(const char *mnt);
 
 /* The reply V/RC/WHY, the one result line to syslog, and the end of the child (the mount point's lock with it). A refused
- * request whose mount point was adopted gives it back when nothing is mounted on it (m5): the root path failed, the user's
+ * request whose mount point was adopted gives it back when nothing is mounted on it: the root path failed, the user's
  * path will not run, and the user must be able to reuse or remove it. */
 static void __attribute__((noreturn)) finish(enum mountd_verdict v, int rc, const char *why)
 {
@@ -701,7 +701,7 @@ static void trim(char *s)
 
 /* DiskArbitration's description of BSD into D (all but node_uid); with PRINT, each key it reads as KEY=VALUE on stdout
  * (the test build's --describe). removable is 1 always: DiskArbitration-266, 10.9's, probes with the literals "removable
- * readonly" (DAFileSystem.c, DAFileSystemProbe), so that is what the util saw (item-5-findings.md). 0, or -1 when
+ * readonly" (DAFileSystem.c, DAFileSystemProbe), so that is what the util saw. 0, or -1 when
  * DiskArbitration does not know the disk. */
 static int da_describe(const char *bsd, struct mountd_disk *d, int print)
 {
@@ -843,8 +843,8 @@ static int mnt_table(struct statfs **m)
 }
 
 /* Whether anything mounted refuses BSD (*from_disk: fsrules_mount_blocks, BSD itself or its whole disk, and for a whole disk any of
- * its partitions; a sibling partition never: final review r0 C1), and anything on MNT (*on_mnt), as root's mount program checks
- * (16f): 0, or -1 when the table cannot be read */
+ * its partitions; a sibling partition never), and anything on MNT (*on_mnt), as root's mount program checks
+ * (tools/fs.c mounted_already): 0, or -1 when the table cannot be read */
 static int table_facts(const char *bsd, const char *mnt, int *from_disk, int *on_mnt)
 {
 	struct statfs *m;
@@ -888,7 +888,7 @@ static int anything_on(const char *mnt)
 /* Whether the directory open on FD is empty (1), not (0), or cannot be read (-1). 10.9 has no fdopendir: the child stands in
  * the directory itself (fchdir, so a rename of MNT changes nothing) and reads ".", then goes back to /. One entry is
  * forgiven: a regular file (lstat, so never a symlink) named AUTODISKMOUNTED, which 10.9's diskarbitrationd leaves in each
- * mount point it makes (push F). Any other entry, or that name as anything but a regular file, is not empty. */
+ * mount point it makes. Any other entry, or that name as anything but a regular file, is not empty. */
 #define AUTODISKMOUNTED ".autodiskmounted"
 static int dir_empty(int fd)
 {
@@ -914,7 +914,7 @@ static int dir_empty(int fd)
 	return n;
 }
 
-/* MNT, open on FD and adopted, back to PEER with its group and mode before (WAS) (N9, m4); the test build says
+/* MNT, open on FD and adopted, back to PEER with its group and mode before (WAS); the test build says
  * "giveback MNT UID GID MODE" */
 static void give_back(int fd, const char *mnt, uid_t peer, const struct stat *was)
 {
@@ -927,7 +927,7 @@ static void give_back(int fd, const char *mnt, uid_t peer, const struct stat *wa
 #endif
 }
 
-/* Adoption (M1, N9): MNT, open on FD and the peer's (WAS: its fstat before begin), becomes root's and 0755; then it must still
+/* Adoption: MNT, open on FD and the peer's (WAS: its fstat before begin), becomes root's and 0755; then it must still
  * be the same directory, root's, 0755 and empty (mountd_adopted). 0; or -1 with *why, the directory given back to PEER with
  * its mode. The test build says "adopt MNT" instead of changing it, and takes its own uid for root's. */
 static int adopt(int fd, const char *mnt, uid_t peer, const struct stat *was, const char **why)
@@ -1019,7 +1019,7 @@ static pid_t spawn_program(const struct mountd_req *r, const char *mnt, int *out
 	posix_spawnattr_setsigdefault(&at, &def);
 	sigemptyset(&none);
 	posix_spawnattr_setsigmask(&at, &none);
-	gettimeofday(since, NULL);	/* the CLI's group starts after this (I1) */
+	gettimeofday(since, NULL);	/* the CLI's group starts after this */
 	e = posix_spawn(&pid, resolved, &fa, &at, argv, envp);
 	posix_spawn_file_actions_destroy(&fa);
 	posix_spawnattr_destroy(&at);
@@ -1132,7 +1132,7 @@ static int kill_snapshot(const struct mountd_snap *s)
 }
 
 /* The program's output, as it comes: the first OUTPUT_LOGGED bytes to syslog, a line at a time, and the first "cli-pgid N"
- * line's N into *cli (N5). Lines past LINE_MAX bytes are cut. */
+ * line's N into *cli. Lines past LINE_MAX bytes are cut. */
 struct output { char line[1024]; size_t len, logged; int cut; pid_t cli; const char *name; };
 
 static void output_line(struct output *o)
@@ -1169,7 +1169,7 @@ static void output_take(struct output *o, const char *buf, size_t n)
 }
 
 /* Before any no after the program ran: root's mount of the disk left on MNT (topmost, fsrules_mount_is_roots) is unmounted, so a no
- * never stands beside an orphaned mount nobody would own (16j findings I1: a program SIGTERMed or SIGKILLed after its mount landed,
+ * never stands beside an orphaned mount nobody would own (a program SIGTERMed or SIGKILLed after its mount landed,
  * or one that failed without undoing it). The disk's lock and MNT's flock keep any other request's mount off MNT. The test build
  * says "unmount MNT" instead. */
 static void undo_orphan(const struct mountd_req *r, const char *mnt)
@@ -1192,9 +1192,9 @@ static void __attribute__((noreturn)) refuse_after(const struct mountd_req *r, c
 	finish(MD_REFUSE, rc, why);
 }
 
-/* The mount program PID, its output on OUT, to the end or the deadline (I4): a timed loop of poll and waitpid. At
+/* The mount program PID, its output on OUT, to the end or the deadline: a timed loop of poll and waitpid. At
  * lim.deadline, SIGTERM to the program (the root path cleans up); lim.grace later, SIGKILL to its process group and to the
- * snapshot of the CLI's group (N5, R1, I1: mountd_snap_refresh, once a second, members since SINCE), and "deadline". Then the
+ * snapshot of the CLI's group (mountd_snap_refresh, once a second, members since SINCE), and "deadline". Then the
  * reply. */
 static void await(const struct mountd_req *r, const char *mnt, pid_t pid, int out, dev_t rdev, const struct timeval *since)
 {
@@ -1269,7 +1269,7 @@ static void await(const struct mountd_req *r, const char *mnt, pid_t pid, int ou
 	}
 	if (o.len)
 		output_line(&o);
-	/* after SIGTERM, an exit 0 is judged as any other (the program holds SIGTERM once its mount is decided: 16j findings I1); any
+	/* after SIGTERM, an exit 0 is judged as any other (the program holds SIGTERM once its mount is decided: tools/fs.c mount_by_root); any
 	 * other end is the deadline's no, with root's mount, if left, unmounted first */
 	if (term_at >= 0) {
 		shout("mountd: %s on %s: the mount program ended after SIGTERM (%s)", r->bsd, r->mnt,
@@ -1293,7 +1293,7 @@ static void await(const struct mountd_req *r, const char *mnt, pid_t pid, int ou
 	finish(MD_MOUNT, 0, "");
 }
 
-/* One parsed request R from PEER on C: the spec's §1, in order. Before begin nothing is changed, and SIGALRM's handler
+/* One parsed request R from PEER on C: mountd_judge's checks, in order. Before begin nothing is changed, and SIGALRM's handler
  * answers "user" (too slow) if DiskArbitration (DA_WAIT s) or the rest (MOUNTD_PREBEGIN in all) takes too long. */
 static void work(int c, uid_t peer, const struct mountd_req *r)
 {
@@ -1326,7 +1326,7 @@ static void work(int c, uid_t peer, const struct mountd_req *r)
 	sigemptyset(&sa.sa_mask);
 	sigaction(SIGALRM, &sa, NULL);
 
-	/* 1. DiskArbitration, under its own bound (M6) */
+	/* 1. DiskArbitration, under its own bound */
 	memset(&d, 0, sizeof d);
 	alarm(DA_WAIT);
 	t0 = now_ms();
@@ -1337,7 +1337,7 @@ static void work(int c, uid_t peer, const struct mountd_req *r)
 	job.da_ms = now_ms() - t0;
 	alarm(MOUNTD_PREBEGIN - DA_WAIT);
 
-	/* 2. the node (its owner, and its device, kept: M8) and the mount table */
+	/* 2. the node (its owner, and its device, kept) and the mount table */
 	snprintf(path, sizeof path, "/dev/%s", r->bsd);
 	if (stat(path, &node) != 0 || !S_ISBLK(node.st_mode))
 		finish(MD_REFUSE, 1, "the disk's node cannot be read");
@@ -1359,14 +1359,14 @@ static void work(int c, uid_t peer, const struct mountd_req *r)
 		close(fd);
 	}
 	prefs_read(&p);
-	/* m6: the preferences are the console user's now; they must be the peer's */
+	/* the preferences are the console user's now; they must be the peer's */
 	if (console_uid() != peer)
 		finish(MD_USER, 0, "the console changed: your own mount");
 	v = mountd_judge(r, &d, peer, type, flags, &p, from_disk, on_mnt, &rc, &why);
 	if (v != MD_MOUNT)
 		finish(v, rc, why);
 
-	/* 4. the mount point: opened without following a symlink, locked for the request's life (M10), then judged */
+	/* 4. the mount point: opened without following a symlink, locked for the request's life, then judged */
 	mfd = open(mnt, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_NONBLOCK | O_NOCTTY);
 	if (mfd < 0)
 		finish(MD_REFUSE, 1, "the mount point is missing, a symlink or not a directory");
@@ -1379,7 +1379,7 @@ static void work(int c, uid_t peer, const struct mountd_req *r)
 	if (mountd_mnt_facts(&opened, &entry, &vols, empty, peer, &adopting, &why) != 0)
 		finish(MD_REFUSE, 1, why);
 
-	/* 5. begin (I5): nothing above changed anything; what follows may. No alarm from here: the deadline is await's. */
+	/* 5. begin: nothing above changed anything; what follows may. No alarm from here: the deadline is await's. */
 	alarm(0);
 	signal(SIGALRM, SIG_IGN);
 	if (write(c, "begin\n", 6) != 6) {
@@ -1413,15 +1413,15 @@ static void serve(int c, uid_t uid)
 	ssize_t n;
 	int fd, top = getdtablesize();
 
-	/* hygiene (M5): nothing of the parent's but C and 0-2; default signals and no mask. SIGALRM is left as it is: the
-	 * work (16i) gives it a handler before begin (N2). */
+	/* hygiene: nothing of the parent's but C and 0-2; default signals and no mask. SIGALRM is left as it is: the
+	 * work gives it a handler before begin. */
 	closelog();	/* its socket is closed below, and a descriptor the work opens must never be taken for it */
 	for (fd = 3; fd < top; fd++)
 		if (fd != c)
 			close(fd);
-	openlog(IDENT, LOG_PID, FACILITY);	/* m4: the parent's ident and facility, not libc's defaults */
+	openlog(IDENT, LOG_PID, FACILITY);	/* the parent's ident and facility, not libc's defaults */
 	signal(SIGCHLD, SIG_DFL);
-	/* m3: a peer that left is EPIPE, never a death before the result line. Ignored rather than SO_NOSIGPIPE alone: XNU
+	/* a peer that left is EPIPE, never a death before the result line. Ignored rather than SO_NOSIGPIPE alone: XNU
 	 * refuses socket options (EINVAL) once the peer has shut the socket both ways, which is just when it matters. The
 	 * mount program still gets SIGPIPE's default (posix_spawn's SETSIGDEF). */
 	signal(SIGPIPE, SIG_IGN);
@@ -1490,7 +1490,7 @@ static void reap(void)
 	while ((pid = waitpid(-1, &st, WNOHANG)) > 0)
 		for (i = 0; i < nkids; i++)
 			if (kids[i].pid == pid) {
-				/* m2: its SIGALRM handler could not log; its request line (LOG_PID) names the disk */
+				/* its SIGALRM handler could not log; its request line (LOG_PID) names the disk */
 				if (WIFEXITED(st) && WEXITSTATUS(st) == TOO_SLOW_EXIT)
 					say("mountd: child %d (uid %u): too slow (before begin)", (int)pid, (unsigned)kids[i].uid);
 				kids[i] = kids[--nkids];
@@ -1514,7 +1514,7 @@ static void dispatch(void)
 
 	for (i = 0; i < nqueued && nkids < lim.slots;)
 		if (mountd_peer(queue[i].uid, console) != MP_SERVE) {
-			/* m2: the console changed while it waited (a fast user switch): its own path, and no child */
+			/* the console changed while it waited (a fast user switch): its own path, and no child */
 			int c = queue[i].fd;
 			uid_t uid = queue[i].uid;
 
@@ -1565,7 +1565,7 @@ static const char *peer_cred(int c, struct xucred *xu)
 	return NULL;
 }
 
-/* One accepted connection: the peer first (I3), before any slot is counted. */
+/* One accepted connection: the peer first, before any slot is counted. */
 static void arrive(int c)
 {
 	struct xucred xu;
@@ -1576,7 +1576,7 @@ static void arrive(int c)
 
 	fcntl(c, F_SETFL, fcntl(c, F_GETFL) | O_NONBLOCK);
 	{
-		int one = 1;	/* the socket's own guard as well (m3); it fails only on a peer already gone */
+		int one = 1;	/* the socket's own guard as well; it fails only on a peer already gone */
 
 		setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 	}
@@ -1641,7 +1641,7 @@ static int check_in(void)
 
 #ifdef LINUXFS_MOUNTD_TEST
 /* --describe BSD: the fields the daemon reads from DiskArbitration, as KEY=VALUE lines, read as the daemon reads them: in a
- * child forked from a parent that has used syslog (M6, m5). 0, or 1 when DiskArbitration does not know BSD. */
+ * child forked from a parent that has used syslog. 0, or 1 when DiskArbitration does not know BSD. */
 static int describe_main(const char *bsd)
 {
 	struct mountd_disk d;
@@ -1789,7 +1789,7 @@ int main(int argc, char **argv)
 		p.events = POLLIN;
 		if (poll(&p, 1, wait < 0 ? 0 : (int)wait) <= 0)
 			continue;
-		/* I1: a bounded batch, then back to the top (reap, dispatch, SIGTERM, idle), so a flood of connections from
+		/* a bounded batch, then back to the top (reap, dispatch, SIGTERM, idle), so a flood of connections from
 		 * any uid cannot hold the parent here */
 		for (k = 0; k < ACCEPT_BATCH && (c = accept(s, NULL, NULL)) >= 0; k++)
 			arrive(c);

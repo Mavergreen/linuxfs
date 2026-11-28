@@ -26,5 +26,5 @@ sh "$ROOT/build/linux-host.sh" sh -c '
   rm -f "$2/manifest"
   for f in "$2"/*.img; do gzip -9 "$f"; done
 ' _ "$ROOT" "$D/images"
-(cd "$D" && shasum -a 256 bin/* images/* gate0b-darwin.sh run.sh README > SHA256SUMS)
+(cd "$D" && shasum -a 256 bin/* images/* gate0b-darwin.sh run.sh README > SHA256SUMS) || exit 1
 du -sh "$D"

@@ -38,7 +38,7 @@ echo "# lklfuse: $(cat "$W/verdict")"
 ok $rc "SIGTERM ends lklfuse within 3 s while it serves /dev/fd/4"
 grep -q '^exited [0-9]* status=0$' "$W/verdict"
 ok $? "lklfuse ends with status 0 (the loop ended, LKL halted)"
-! grep -q 'SIGTERM-BLOCKED' "$W/stderr"
+! grep -q 'SIGTERM-BLOCKED' "$W/stderr" || false
 ok $? "no sigprocmask in lklfuse leaves SIGTERM blocked"
 echo "1..$n"
 [ "$bad" = 0 ] || sed 's/^/# stderr: /' "$W/stderr" | grep -v '^# stderr: \[' | head -10

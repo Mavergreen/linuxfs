@@ -8,7 +8,7 @@
 #          removes the volume icons the postinstall made in the bundles (not in the receipt, so they would keep the bundles'
 #          directories), and removes the _linuxfs account and its home when nothing runs as it. An lklfuse under the .d directory counts as mounted too.
 #          The mount daemon is unloaded first, so no root mount can start during the check; then it waits, polling each second
-#          for up to 30 s, while a request already runs (spec §6: its processes are abandoned process groups, which unloading
+#          for up to 30 s, while a request already runs (its processes are abandoned process groups, which unloading
 #          does not stop): a mountd process (by its full path) or a mount_macfuse_<fs> (one of the six), either of them
 #          root's (effective and real uid 0), or a disk's lock held. If one still runs ("a mount is under way"), or a volume
 #          is mounted, it loads mountd again (saying so if that fails) and exits 1. A check that cannot run (ps, awk or perl

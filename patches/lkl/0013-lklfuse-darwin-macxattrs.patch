@@ -1,7 +1,7 @@
 lklfuse: on Darwin, Mac xattrs are user.N, or kept in netatalk's or Samba's scheme where the volume already uses one
 
 Linux takes only namespaced xattr names, so a Mac name such as com.apple.FinderInfo or
-com.apple.metadata:_kMDItemUserTags failed (EPERM through macFUSE; the census, push A, saw Finder tags and labels lost
+com.apple.metadata:_kMDItemUserTags failed (EPERM through macFUSE; the census on CI saw Finder tags and labels lost
 on ext4, btrfs, xfs and f2fs), and with noappledouble nothing caught it. On Darwin a Mac name N is now stored as the
 Linux name user.N, always: names with no dot, names already starting with user., and names like security.foo too. Linux
 user.X is shown to the Mac as X; Linux's other namespaces (security, trusted, system, POSIX ACLs) are neither shown nor
@@ -14,7 +14,7 @@ changed where it is; a new name still goes to user.N; a name there both ways is 
 Every other name outside user. (WSL's $LXUID and the like among them) stays hidden.
 
 Volumes that netatalk or Samba (vfs_fruit) have served keep a Mac file's metadata their own ways (netatalk 4.6.1's and
-Samba 4.25.1's sources, recorded in the item's findings):
+Samba 4.25.1's sources):
 - netatalk, and Samba's fruit:metadata=netatalk: the Finder Info is 32 bytes of an AppleDouble blob,
   user.org.netatalk.Metadata (402 bytes in netatalk's layout, Finder Info at 122), and other xattrs are user.N;
 - Samba's fruit:metadata=stream over streams_xattr: the Finder Info is 32 bytes at 16 of the AFP_AfpInfo stream (60
@@ -64,14 +64,14 @@ diff -ru a/tools/lkl/lklfuse.c b/tools/lkl/lklfuse.c
  }
 +
 +/*
-+ * Mac xattrs (spec: item 7). Linux takes only namespaced names, so a Mac name N is stored as the Linux name user.N,
++ * Mac xattrs. Linux takes only namespaced names, so a Mac name N is stored as the Linux name user.N,
 + * always (on apfs, osx.N: macOS's own names, as the Linux driver shows them). Linux user.X is shown to the Mac as X;
 + * Linux's other namespaces (security, trusted, system) are neither shown nor writable, so nothing can clash. One legacy
 + * scheme: before this, linuxfs passed Mac names through, and NTFS (whose ntfs3 takes any name) kept them bare. A bare
 + * com.apple.* name is shown as itself and read and changed where it is; a new one is still user.N, and a name there
 + * both ways is its user.N. Every other name outside user. (WSL's $LX* among them) stays hidden. Volumes
-+ * netatalk or Samba (vfs_fruit) have served keep a Mac file's metadata their own ways (item-7-findings.md has the
-+ * encodings, from their sources):
++ * netatalk or Samba (vfs_fruit) have served keep a Mac file's metadata their own ways (the
++ * encodings are from their sources):
 + * - netatalk, and fruit:metadata=netatalk: the Finder Info is 32 bytes of an AppleDouble blob, user.org.netatalk.Metadata
 + *   (402 bytes, Finder Info at 122, in netatalk's own layout), and the file's other xattrs are user.N, as ours;
 + * - fruit:metadata=stream, over streams_xattr: the Finder Info is 32 bytes at 16 of the AFP_AfpInfo stream (60 bytes),
@@ -85,7 +85,7 @@ diff -ru a/tools/lkl/lklfuse.c b/tools/lkl/lklfuse.c
 + * maps back to it. Inside a blob or AfpInfo only the Finder Info's 32 bytes are ever written, and one that is malformed
 + * is neither read (ENOATTR) nor written (EIO), so another server's data is never damaged. As on HFS+, an all-zero
 + * Finder Info is none, wherever it is kept, a Finder Info is 32 bytes (ERANGE otherwise), and a value the filesystem
-+ * cannot hold is refused with ENOSPC, the only refusal HFS+ gave (item-7-findings.md, push C).
++ * cannot hold is refused with ENOSPC, the only refusal HFS+ gave on CI.
 + */
 +enum lklfuse_xscheme { XS_OURS, XS_NETATALK, XS_FRUIT_STREAM };
 +static const char *lklfuse_xpre = "user.";	/* the Linux namespace Mac names live in */

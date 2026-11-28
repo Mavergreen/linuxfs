@@ -13,7 +13,7 @@ set -eu
 A=$1 K=$2 TAG=$3 X=${4:-}
 D=$K/fs/apfs
 rm -rf "$D"; mkdir -p "$D"
-(cd "$A" && find . -name '*.[ch]' | while read -r f; do mkdir -p "$D/$(dirname "$f")"; cp "$f" "$D/$f"; done)
+(cd "$A" && find . -name '*.[ch]' | while read -r f; do mkdir -p "$D/$(dirname "$f")" && cp "$f" "$D/$f" || exit 1; done) || exit 1
 objs=$(sed -n '/^apfs-y/,/[^\\]$/p' "$A/Makefile" | sed 's/^apfs-y[[:space:]]*:=//; s/\\$//' | tr -s ' \t\n' ' ')
 [ -n "$objs" ] || { echo "graft-apfs.sh: no apfs-y object list in $A/Makefile" >&2; exit 1; }
 if [ -n "$X" ]; then

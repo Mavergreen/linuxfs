@@ -29,7 +29,7 @@
 #          1 on failure, 2 on misuse, 3 when preferences say not to mount, 4 when an encrypted volume's password is
 #          missing or wrong.
 set -u
-# spec: item 5 census (pushes A and C): of everything refused on a linuxfs volume, only root's fseventsd (uid 0) was, every time
+# spec: tests/lib/parity.sh census_refusals_bar -- in the Spotlight census on CI, of everything refused on a linuxfs volume, only root's fseventsd (uid 0) was, every time
 #   (15+ mounts). `_spotlight` (uid 89) could not be tested: `mdutil -i on` fails with -400 in the CI guest even on HFS+. So
 #   allow_root, which lets root's fseventsd and mds in. If a later run shows uid 89 refused, this becomes allow_other.
 SHARE_OPT=allow_root
@@ -41,7 +41,7 @@ OPENER=${LINUXFS_OPEN:-$PREFIX/libexec/linuxfs-open}
 STATE=${LINUXFS_STATE:-$HOME/Library/Caches/dev.mavergreen.linuxfs/mounts}
 LOGS=${LINUXFS_LOGS:-$HOME/Library/Logs/linuxfs}
 VOLUMES=${LINUXFS_VOLUMES:-/Volumes}
-LOCKS=${LINUXFS_LOCKS:-$HOME/Library/Caches/dev.mavergreen.linuxfs/locks}   # the user's own, never /tmp (review I2)
+LOCKS=${LINUXFS_LOCKS:-$HOME/Library/Caches/dev.mavergreen.linuxfs/locks}   # the user's own, never /tmp
 WAIT=${LINUXFS_WAIT:-100}
 AGENT=${LINUXFS_AGENT:-$PREFIX/libexec/linuxfs-agent}
 DOMAIN=${LINUXFS_DOMAIN:-dev.mavergreen.linuxfs}
@@ -120,7 +120,7 @@ ours_on() {
 
 # STATE holds one file per running lklfuse, named by its pid: source, mount point, type, mode (rw|ro).
 # A record counts only while its pid is still that lklfuse, running on that mount point: after a reboot, or
-# a crash, the pid may be some other process's (review M7).
+# a crash, the pid may be some other process's.
 records() {
   [ -d "$STATE" ] || return 0
   for f in "$STATE"/*; do
@@ -167,10 +167,10 @@ device_nodes() {
 }
 
 # A name a volume can carry, a directory can be called and an lklfuse -o value can hold: no / or : (paths),
-# no , = or \ (they would end the option and start another: review I1), no control characters (they
+# no , = or \ (they would end the option and start another), no control characters (they
 # would reach DiskArbitration's stdout), no leading ., not empty.
 # Empty unless it is UTF-8 (the Mac names folders in it); at most 200 characters, cut at a character
-# whatever the caller's locale (review M5).
+# whatever the caller's locale.
 safe_name() {
   printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 > /dev/null 2>&1 || return 0
   printf '%s' "$1" | LC_ALL=C tr '/:,=\\' '-----' | LC_ALL=C tr '\001-\037\177' '[-*]' | LC_ALL=C sed 's/^\.*//' | LC_ALL=en_US.UTF-8 cut -c 1-200
@@ -230,7 +230,7 @@ run_lklfuse() { # SOURCE MOUNTPOINT OPTIONS [OPENER-DEVICE [SECOND-OPENER-DEVICE
   i=0
   while ! is_mounted "$2"; do
     # ended before its mount appeared: a failure, whatever its status (macFUSE's libfuse mounts asynchronously, and a refused mount
-    # can end lklfuse with 0: push D's phantom mounts)
+    # can end lklfuse with 0: the phantom mounts CI saw)
     if ! kill -0 "$pid" 2>/dev/null; then
       wait "$pid"; _rc=$?
       echo "lklfuse exited (status $_rc) before the mount appeared" >> "$log"
@@ -323,10 +323,10 @@ cmd_mount() {
     at=$(mac_mount_of "$blk")
     [ -z "$at" ] || die "$blk is mounted by the Mac at $at; eject it first (diskutil unmount $blk)"
     src=$raw lockname=${raw#/dev/}
-    # DiskArbitration's mount is named for its disk, as HFS+'s is (item 6): DiskArbitration, diskutil and Finder tie the volume to
+    # DiskArbitration's mount is named for its disk, as HFS+'s is: DiskArbitration, diskutil and Finder tie the volume to
     # its disk only through the mount's source, f_mntfromname
     [ "${LINUXFS_DA:-}" != 1 ] || fsn=$blk
-    # review M6: a disk hdiutil attached from an image is that image, so it takes the image file's lock
+    # a disk hdiutil attached from an image is that image, so it takes the image file's lock
     # (with the partition's number), and mounting the file and the device at once is refused
     whole=${blk%s[0-9]*}; img=$(image_of "$whole")
     if [ -n "$img" ] && [ -f "$img" ]; then
@@ -339,7 +339,7 @@ cmd_mount() {
     [ -f "$target" ] || die "$target: no such image or device"
     src=$(cd "$(dirname "$target")" && pwd)/$(basename "$target")
     lockname=$(image_lock "$src")
-    # final review r0 I1: an image hdiutil attached is its disk, which root mounts (served by _linuxfs, whose locks are not this
+    # an image hdiutil attached is its disk, which root mounts (served by _linuxfs, whose locks are not this
     # user's), so serving the file too would be a second writer. Refused here, by its disk's name; lklfuse's own lock on the image
     # (patch 0019) refuses whatever slips between this and its start, and makes a later attach fail
     att=$(attached_as "$src")
@@ -422,7 +422,7 @@ cmd_mount() {
   opts="type=$type,lock=$lockopt"
   vi=$(volicon_opt "$type"); [ -z "$vi" ] || opts="$opts,$vi"
   # an APFS volume case-insensitive as a whole (the probe's nocase): lklfuse tells macFUSE so; every other volume reports
-  # case-sensitive (spec: item 7, case-sensitivity). lklfuse answers macFUSE's init, so this holds with root's device too.
+  # case-sensitive. lklfuse answers macFUSE's init, so this holds with root's device too.
   case " $flags " in *" nocase "*) opts="$opts,nocase" ;; esac
   # the mount's own options (the kernel's): root gave them to mount_macfuse when it made the mount lklfuse serves
   if [ -z "$fusefd" ]; then
@@ -434,7 +434,7 @@ cmd_mount() {
       if [ "${LINUXFS_ALL_USERS:-}" != 1 ]; then sh_opt=$(share_opt); [ -z "$sh_opt" ] || opts="$opts,$sh_opt"; fi ;;
     esac
   fi
-  # da-mount --owners (spec: item 6, "Ignore ownership" unchecked): Linux's own ids, which the kernel checks (default_permissions;
+  # da-mount --owners (README.md, Ownership: "Ignore ownership" unchecked): Linux's own ids, which the kernel checks (default_permissions;
   # lklfuse, LKL's root, checks nothing itself). With root's device, root gave default_permissions to mount_macfuse. What a
   # user makes is that user's, as on HFS+ (owner=caller: the FUSE request's ids), never LKL's root.
   if [ -n "$da_owners" ]; then
@@ -598,7 +598,7 @@ cmd_automount() {
 # or a Fusion second device, or a main device whose second never came. DiskArbitration passes the same options for a plug-in
 # and for diskutil mount (noowners for an external disk, then an /etc/fstab or vsdb entry's own, such as owners), so nothing
 # here depends on how the mount was asked for: a volume that is not to mount by itself has an /etc/fstab noauto entry, and
-# DiskArbitration never runs the mount program for it at plug-in. --owners: the mount was asked for with owners (spec: item 6).
+# DiskArbitration never runs the mount program for it at plug-in. --owners: the mount was asked for with owners (README.md, Ownership).
 cmd_da_mount() {
   [ "${LINUXFS_DA:-}" = 1 ] || usage
   ro= pws=
@@ -664,7 +664,7 @@ bundle_of() { case $1 in ext4|btrfs|xfs|f2fs|apfs) echo "macfuse_$1" ;; ntfs3) e
 # fstypename and fssubtype for what the probe calls TYPE; nothing for the filesystems the Mac mounts itself.
 fstype_opts() { case $1 in ext4) echo fstypename=ext4,fssubtype=7 ;; ntfs3) echo fstypename=ntfs,fssubtype=8 ;; btrfs) echo fstypename=btrfs,fssubtype=9 ;;
   xfs) echo fstypename=xfs,fssubtype=10 ;; f2fs) echo fstypename=f2fs,fssubtype=11 ;; apfs) echo fstypename=apfs,fssubtype=12 ;; esac; }
-# The volume icon lklfuse shows while a volume has none of its own (spec: item 6's amendment): volicon= the bundle's linuxfs.icns,
+# The volume icon lklfuse shows while a volume has none of its own (README.md, Volume icon): volicon= the bundle's linuxfs.icns,
 # which the postinstall made, for what the probe calls TYPE (ext4's for exFAT and FAT, which no bundle mounts); nothing unless it is
 # a regular file, not a symlink, ICON_OWNER's (root's), and writable by no one else, so no one but root chooses what lklfuse serves.
 volicon_opt() { # TYPE
@@ -678,7 +678,7 @@ volicon_opt() { # TYPE
 # SHARE_OPT when macFUSE's tunables let this process share the mount with root: allow_other is 1, or (not on DiskArbitration's path)
 # the process's own groups hold admin_group. macFUSE judges the process's credential, so the groups are the kernel's
 # (linuxfs-probe --groups), never id -G, which prints the directory's list for the user. On DiskArbitration's path (LINUXFS_DA=1)
-# the process has diskarbitrationd's groups, not the user's (push-d-debug.md), so only allow_other, which the kernel honours
+# the process has diskarbitrationd's groups, not the user's, so only allow_other, which the kernel honours
 # whatever the groups, counts. Nothing when neither holds, or sysctl or the probe fails or says nothing.
 share_opt() {
   _ao=$(sysctl -n vfs.generic.macfuse.tunables.allow_other 2>/dev/null | tr -d '[:space:]')

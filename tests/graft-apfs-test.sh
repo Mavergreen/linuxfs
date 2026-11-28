@@ -40,4 +40,16 @@ grep -q 'select CRYPTO_LIB_AES' "$K/fs/apfs/Kconfig" && grep -q 'select CRYPTO_L
 s1=$(sum); sh "$ROOT/build/graft-apfs.sh" "$A" "$K" v0.3.9 "$X"; [ "$(sum)" = "$s1" ]; ok $? "a second graft with them changes nothing"
 printf -- '--- a/super.c\n+++ b/super.c\n@@ -1 +1,2 @@\n /* not there */\n+x\n' > "$X/patches/0002-stale.patch"
 sh "$ROOT/build/graft-apfs.sh" "$A" "$K" v0.3.9 "$X" 2>/dev/null; [ $? -ne 0 ]; ok $? "a patch that does not apply stops the graft"
+# spec: build/graft-apfs.sh -- a copy that fails stops the graft, even when a later copy works: the stand-in cp
+#       fails its first call and runs /bin/cp for the rest
+mkdir -p "$T/failcp"
+cat > "$T/failcp/cp" <<STUB
+#!/bin/sh
+if test ! -f "$T/cp.failed"; then : > "$T/cp.failed"; exit 1; fi
+exec /bin/cp "\$@"
+STUB
+chmod 755 "$T/failcp/cp"
+rm -rf "$T/k2"; cp -R "$K" "$T/k2"
+PATH="$T/failcp:$PATH" sh "$ROOT/build/graft-apfs.sh" "$A" "$T/k2" v0.3.9 2>/dev/null; test $? -ne 0; ok $? "a copy that fails mid-loop stops the graft"
+test -f "$T/cp.failed"; ok $? "and the stand-in cp did fail one copy"
 echo "1..$n"; exit $bad
