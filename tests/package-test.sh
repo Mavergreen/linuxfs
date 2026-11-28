@@ -184,7 +184,8 @@ done < "$T/names"
 LINUXFS_TEST_EXTRA_FSTYPENAME=squashfs sh "$REPO_ROOT/build/fs-bundles.sh" --version "$V" --out "$T/over" > "$T/over.out" 2>&1 && rc=0 || rc=$?
 [ $rc -eq 2 ] && grep -q 'fs-bundles.sh: fstypename squashfs is over 6 characters' "$T/over.out" || fail "a 7-character fstypename is not refused with exit 2 (rc $rc: $(cat "$T/over.out"))"
 LINUXFS_TEST_EXTRA_FSTYPENAME=ext2 sh "$REPO_ROOT/build/fs-bundles.sh" --version "$V" --out "$T/six" > /dev/null 2>&1 || fail "a short extra fstypename is refused"
-grep -q 'killall diskarbitrationd' "$comp/Scripts/postinstall" || fail "the postinstall does not restart diskarbitrationd"
+# platform: 10.9's diskarbitrationd ignores SIGTERM, so killall cannot restart it, and it probes a newly installed bundle without a restart
+grep -q 'killall diskarbitrationd' "$comp/Scripts/postinstall" && fail "the postinstall still runs killall diskarbitrationd, which 10.9 ignores"
 grep -q 'dscl \. -create /Users/_linuxfs' "$comp/Scripts/postinstall" || fail "the postinstall does not create _linuxfs with dscl"
 
 printf '## Linux Filesystems %s for Mavericks (%s)\n\n### What changed\n\n- Test.\n' "$UP" "$V" > "$T/dist/RELEASE_NOTES.md"
@@ -236,15 +237,13 @@ want "dscl . -create /Users/_linuxfs UserShell /usr/bin/false" "UserShell"
 want "dscl . -create /Users/_linuxfs NFSHomeDirectory /var/empty" "NFSHomeDirectory"
 want "dscl . -create /Users/_linuxfs IsHidden 1" "IsHidden"
 want "touch /private/var/db/linuxfs/.created-group" "the made group is marked"
-[ "$(tail -n 1 "$T/calls")" = "killall diskarbitrationd" ] || fail "postinstall does not restart diskarbitrationd last: $(tail -n 1 "$T/calls")"
 grep -n 'launchctl load' "$T/calls" > /dev/null || fail "postinstall did not load the helper"
-# spec: packaging/postinstall-hook -- the postinstall unloads, then load -w's the mount daemon, after the helper and before DiskArbitration restarts
+# spec: packaging/postinstall-hook -- the postinstall unloads, then load -w's the mount daemon, after the helper
 ml=$(grep -nxF "launchctl load -w /Library/LaunchDaemons/$M.plist" "$T/calls" | cut -d: -f1)
 mu=$(grep -nxF "launchctl unload /Library/LaunchDaemons/$M.plist" "$T/calls" | cut -d: -f1)
 hl=$(grep -nxF "launchctl load -w /Library/LaunchDaemons/$H.plist" "$T/calls" | cut -d: -f1)
-kl=$(grep -nxF "killall diskarbitrationd" "$T/calls" | cut -d: -f1)
-test -n "$ml" && test -n "$mu" && test -n "$hl" && test -n "$kl" && test "$hl" -lt "$mu" && test "$mu" -lt "$ml" && test "$ml" -lt "$kl" ||
-  fail "postinstall does not unload, then load -w, the mount daemon after the helper and before restarting DiskArbitration (helper $hl, unload $mu, load $ml, killall $kl)"
+test -n "$ml" && test -n "$mu" && test -n "$hl" && test "$hl" -lt "$mu" && test "$mu" -lt "$ml" ||
+  fail "postinstall does not unload, then load -w, the mount daemon after the helper (helper $hl, unload $mu, load $ml)"
 run_post "root 0" "wheel 0" 250 0 || fail "postinstall failed with the group already there"
 grep -q 'create /Groups/_linuxfs' "$T/calls" && fail "postinstall remade an existing _linuxfs group"
 want "dscl . -create /Users/_linuxfs PrimaryGroupID 250" "the existing group is reused"
@@ -252,7 +251,7 @@ grep -q 'touch ' "$T/calls" && fail "postinstall marked a group it did not make"
 run_post "$(seq 200 400 | sed 's/^/u /')" "wheel 0" "" 0 || fail "postinstall failed with the range full"
 grep -q 'no free user ID' "$T/post.out" || fail "postinstall does not warn when 200-400 is full"
 grep -q 'create /Users' "$T/calls" && fail "postinstall made a user with the range full"
-want "killall diskarbitrationd" "the install continues when the range is full"
+want "launchctl load -w /Library/LaunchDaemons/$M.plist" "the install continues when the range is full"
 run_post "root 0" "wheel 0" 250 1 || fail "postinstall failed with _linuxfs there"
 grep -q 'dscl . -create' "$T/calls" && fail "postinstall changed an existing _linuxfs"
 # spec: packaging/postinstall-hook -- the old Ignore:<LABEL> preferences become /etc/fstab noauto entries through the root
@@ -266,7 +265,7 @@ want "defaults delete /Library/Preferences/dev.mavergreen.linuxfs Ignore:old	one
 want "defaults delete /Library/Preferences/dev.mavergreen.linuxfs Automount" "Automount is deleted from the machine's domain"
 want "sudo -u alice defaults delete dev.mavergreen.linuxfs Automount" "and from the user's"
 [ "$(grep -c 'defaults delete' "$T/calls")" = 4 ] || fail "postinstall deleted keys the helper did not convert: $(grep 'defaults delete' "$T/calls" | tr '\n' '|')"
-[ "$(tail -n 1 "$T/calls")" = "killall diskarbitrationd" ] || fail "postinstall does not restart diskarbitrationd after the migration"
+tail -n 1 "$T/calls" | grep -q "^volicon .*/macfuse_apfs.fs/Contents/Resources/linuxfs.icns$" || fail "postinstall stops short after the migration: $(tail -n 1 "$T/calls")"
 # spec: packaging/postinstall-hook -- with the user logged in, their keys go through their session (launchctl bsexec to the
 #       loginwindow, as for the agent), so their cfprefsd sees it; and the migration runs before the agent is (re)loaded, whose
 #       start tells of the Ignore:<LABEL> keys still there
@@ -280,7 +279,7 @@ mig=$(grep -n 'helper --migrate-prefs' "$T/calls" | cut -d: -f1); agl=$(grep -n 
 PH_USER=root run_post "root 0" "wheel 0" 250 1 || fail "postinstall failed with root at the console"
 grep -q 'sudo -u' "$T/calls" && fail "postinstall ran defaults as root for the user's domain"
 # spec: packaging/postinstall-hook -- each bundle's linuxfs.icns, made from this Mac's External.icns and the pkg's Tux,
-#       before DiskArbitration restarts; a failure is said and the install goes on (the volumes keep macFUSE's icon)
+#       as its last step; a failure is said and the install goes on (the volumes keep macFUSE's icon)
 EXT=/System/Library/Extensions/IOStorageFamily.kext/Contents/Resources/External.icns
 TUXP=/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d/tux.png
 run_post "root 0" "wheel 0" 250 1 || fail "postinstall failed making the volume icons"
@@ -288,12 +287,12 @@ while IFS='	' read -r fs ptype bundle rest; do
   want "volicon $EXT $TUXP /System/Library/Filesystems/$bundle.fs/Contents/Resources/linuxfs.icns" "the volume icon for $bundle"
 done < "$T/names"
 [ "$(grep -c '^volicon ' "$T/calls")" = 6 ] || fail "postinstall made $(grep -c '^volicon ' "$T/calls") volume icons, not six"
-[ "$(tail -n 1 "$T/calls")" = "killall diskarbitrationd" ] || fail "postinstall does not restart diskarbitrationd after the volume icons"
+tail -n 1 "$T/calls" | grep -q "^volicon .*/macfuse_apfs.fs/Contents/Resources/linuxfs.icns$" || fail "the volume icons are not the postinstall's last step: $(tail -n 1 "$T/calls")"
 PH_VOLICON_FAIL=1 run_post "root 0" "wheel 0" 250 1 || fail "postinstall fails when a volume icon cannot be made"
 [ "$(grep -c "^linuxfs: could not make the volume icon .*/Contents/Resources/linuxfs.icns" "$T/post.out")" = 6 ] ||
   fail "postinstall does not say, once per bundle, that a volume icon could not be made: $(cat "$T/post.out")"
 grep -qF 'linuxfs-volicon: no' "$T/post.out" || fail "postinstall hides linuxfs-volicon's own reason"
-[ "$(tail -n 1 "$T/calls")" = "killall diskarbitrationd" ] || fail "postinstall stops short when a volume icon cannot be made"
+tail -n 1 "$T/calls" | grep -q "^volicon .*/macfuse_apfs.fs/Contents/Resources/linuxfs.icns$" || fail "postinstall stops short when a volume icon cannot be made: $(tail -n 1 "$T/calls")"
 
 mkdir -p "$T/bin"
 # spec: packaging/pre-uninstall -- it deletes _linuxfs and its home: dscl and rm are stubs that only log, so this never touches the machine it runs on

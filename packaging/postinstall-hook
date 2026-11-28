@@ -90,7 +90,3 @@ if [ "${3:-/}" = / ]; then
       echo "linuxfs: could not make the volume icon $icon; macfuse_$fs volumes show macFUSE's icon" >&2
   done
 fi
-# linuxfs: DiskArbitration reads the bundles when it starts, so restart it last, once the helper, the mount daemon and agent are loaded; launchd brings it back.
-if [ "${3:-/}" = / ]; then
-  killall diskarbitrationd 2>/dev/null || :
-fi
