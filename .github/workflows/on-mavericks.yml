@@ -100,7 +100,7 @@ jobs:
     #       about 13 (boot and installs 7, its own checks about 5, non-admin and before login about 1), and its 49 settles (14 CLI unmounts, 33
     #       DiskArbitration unmounts and ejects, two partitions' second among them, one writer's 1, the non-admin's 1) add 49 x 6 = 294 s,
     #       4.9, at their worst (each waits for a
-    #       quiet second, so about 1 typically); census-a's 90 keeps as much of the old
+    #       quiet second, so about 1.2 typically); census-a's 90 keeps as much of the old
     #       job's tolerance for a slow smoke (stalled attaches) as the matrix allows, and costs no wall time, which census-a sets anyway
     strategy:
       fail-fast: false

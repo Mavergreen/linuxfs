@@ -50,10 +50,11 @@ ascending() { # N...: every N given, each less than the next
 }
 
 # spec: tests/lib/settle.sh settle -- st SEQ CMD...: CMD with a stand-in sudo, whose lsof answers one poll per word of SEQ, the last word
-#   for every poll after, as lsof -F pcn lists the whole table: H, Finder and IconServicesAgent have files open on /Volumes/x (and mds,
-#   and others elsewhere and on /Volumes/xy); C, mds alone; M, H answered after 1.5 s; E, sudo -n refused; X, lsof refused (status 2);
-#   S, lsof that never answers, its output kept open for 12 s. /Volumes/x is mounted (the stand-in mount), /Volumes/gone is not.
-#   Its calls in $T/st.calls, each with the time (ms: milliseconds, Perl's Time::HiRes; nothing without it)
+#   for every poll after, as lsof -F pcn lists files (the whole table: settle_parse matches the names): H, Finder and IconServicesAgent have
+#   files open on /Volumes/x (and mds, and others elsewhere and on /Volumes/xy); C, mds alone; M, H answered after 1.5 s; Q, C answered after
+#   1.5 s; E, sudo -n refused; X, lsof refused (status 2); S, lsof that never answers, its output kept open for 12 s. /Volumes/x is mounted
+#   (the stand-in mount), /Volumes/gone is not. Its calls in $T/st.calls, each with the time (ms: milliseconds, Perl's Time::HiRes; nothing
+#   without it). st prints what CMD said but settle's per-poll lines, which it keeps in $T/st.polls
 ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time() * 1000' 2> /dev/null; }
 st_sudo() {
   echo "sudo $* @$(ms)" >> "$T/st.calls"
@@ -61,6 +62,7 @@ st_sudo() {
   st_rest=$(sed 's/^[^ ]* *//' "$T/st.seq"); test -z "$st_rest" || echo "$st_rest" > "$T/st.seq"
   case $st_w in
   M) /bin/sleep 1.5; st_w=H ;;
+  Q) /bin/sleep 1.5; st_w=C ;;
   S) /bin/sleep 12; return 0 ;;
   E) echo "sudo: a password is required" >&2; return 1 ;;
   X) echo "lsof: illegal option character: q" >&2; return 2 ;;
@@ -70,12 +72,14 @@ st_sudo() {
 }
 st() {
   : > "$T/st.calls"; echo "$1" > "$T/st.seq"; shift
-  (sudo() { st_sudo "$@"; }; mount() { echo "/dev/disk9s1 on /Volumes/x (macfuse_ext4, local, nodev, nosuid)"; }; "$@") 2>&1
+  (sudo() { st_sudo "$@"; }; mount() { echo "/dev/disk9s1 on /Volumes/x (macfuse_ext4, local, nodev, nosuid)"; }; "$@") > "$T/st.all" 2>&1; st_rc=$?
+  grep '^# settle: [^ ]*: lsof ' "$T/st.all" > "$T/st.polls"; grep -v '^# settle: [^ ]*: lsof ' "$T/st.all"
+  return "$st_rc"
 }
 st_table() { sudo -n lsof > "$T/st.table"; }
 lsofs() { grep -c '^sudo ' "$T/st.calls"; }
 SETTLE_NOTES=$T/settle-notes.txt; export SETTLE_NOTES
-st_lsof="sudo -n lsof -b -w -n -P +c 0 -F pcn"
+st_lsof="sudo -n lsof -b -w -n -P +c 0 -F pcn +f -- /Volumes/x"
 # spec: tests/lib/settle.sh settle_parse -- settle_parse MP: who has a file open on MP or under it, from lsof -F pcn's whole table: mds left
 #   out, each process once, nothing for a name that only begins like MP (/Volumes/xy)
 st H st_table; r=$(settle_parse /Volumes/x < "$T/st.table")
@@ -88,6 +92,17 @@ r=$(st "H H H C" settle /Volumes/x); rc=$?
 expect settle_clears test "$rc" -eq 0 -a -z "$r"
 expect settle_clears_quiet_polls test "$(lsofs)" -ge 5
 expect settle_clears_root_lsof test "$(sed 's/ @.*//' "$T/st.calls" | sort -u)" = "$st_lsof"
+# spec: tests/lib/settle.sh settle -- settle_logs_polls: each poll says, on settle's own output (the cycles log, a check's step log: never TAP), how
+#   long lsof took and what it saw, so CI gives lsof's times
+expect settle_logs_polls test "$(grep -c '^# settle: /Volumes/x: lsof [0-9]*\.[0-9] s, held by Finder (pid 100), IconServicesAgent (pid 200)$' "$T/st.polls")" -eq 3 \
+  -a "$(grep -c '^# settle: /Volumes/x: lsof [0-9]*\.[0-9] s, quiet$' "$T/st.polls")" -ge 2 -a "$(grep -c . "$T/st.polls")" -eq "$(lsofs)"
+test -s "$T/st.polls" || echo "# settle_logs_polls: no per-poll lines"
+# spec: tests/lib/settle.sh settle -- settle_quiet_spans: the quiet second is two empty polls begun a second or more apart, so one slow poll
+#   (1.5 s, empty) is not taken for a quiet second on its own; and its time is said (1.5 s, give or take a tick)
+r=$(st Q settle /Volumes/x); rc=$?
+expect settle_quiet_spans test "$rc" -eq 0 -a -z "$r" -a "$(lsofs)" -ge 2
+expect settle_logs_slow_poll grep -q '^# settle: /Volumes/x: lsof 1\.[4-9] s, quiet$' "$T/st.polls"
+grep -q '^# settle: /Volumes/x: lsof 1\.[4-9] s, quiet$' "$T/st.polls" || sed 's/^/# st.polls: /' "$T/st.polls"
 # spec: tests/lib/settle.sh settle -- settle_not_mounted: a mount point with nothing mounted on it (a remount that failed) is not waited on, nor
 #   asked of lsof
 r=$(st H settle /Volumes/gone); rc=$?
@@ -157,7 +172,7 @@ done
 # spec: tests/lib/settle.sh settle -- settle_no_background_clock: the quiet second and the bound are counted in settle's own ticks, so nothing rests
 #   on kill -0 of a child the shell may not have reaped
 expect settle_no_background_clock test -z "$(grep -n 'kill -0\|sleep 1 &' "$here/lib/settle.sh")"
-rm -f "$T/st.calls" "$T/st.seq" "$T/st.table" "$SETTLE_NOTES"
+rm -f "$T/st.calls" "$T/st.seq" "$T/st.table" "$T/st.all" "$T/st.polls" "$SETTLE_NOTES"
 
 reset() { # makes two fresh volume directories a and b
   rm -rf "$T/a" "$T/b" "$OUT/parity"

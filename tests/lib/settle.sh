@@ -7,7 +7,8 @@
 #                        retrying anything: the unmount after it, run once as before, decides. When the 5 s run out it says who
 #                        last held MP ("# settle: MP still held by COMMAND (pid PID), ... after 5 s; the unmount goes ahead"); when
 #                        sudo -n or lsof fails, or does not answer within 2 s, it says so at once ("# settle: cannot see who holds MP
-#                        (ERROR); the unmount goes ahead"). Either is also kept for settle_flush
+#                        (ERROR); the unmount goes ahead"). Either is also kept for settle_flush. Each poll says how long lsof took
+#                        and what it saw ("# settle: MP: lsof 0.4 s, quiet" or "..., held by ..."), on settle's output alone
 #   settle_parse MP      filter: lsof -F pcn's table in, who has a file open on MP or under it out, mds left out: "COMMAND (pid PID)"
 #                        joined by ", " (nothing when no one)
 #   settle_flush         says what settle kept since the last flush, and forgets it: a timeout as its # line, a failure as
@@ -22,23 +23,26 @@
 #   to wait for
 # spec: tests/parity-test.sh settle_quiet_second -- one empty poll proves nothing: Finder and IconServicesAgent may not have opened the
 #   volume yet. In the busy experiment no unmount was refused 1 s or more after its mount, so a volume quiet for a whole
-#   second is taken as settled, and a holder seen within that second starts it over (settle_quiet_restarts)
+#   second is taken as settled: two empty polls begun a second or more apart, every poll between them empty (one slow poll is
+#   one snapshot, not a second: settle_quiet_spans), and a holder seen within that second starts it over (settle_quiet_restarts)
 # spec: tests/parity-test.sh settle_bound -- 5 s from the call: room for a second of quiet after holds of up to 4 s, against
 #   the longest hold seen (the icon read, about 115 ms) and the 1.7-2.2 s DiskArbitration took to report such a refusal; short
 #   enough that a holder that never lets go costs little. That 5 s is settle's worst (its ticks' own few ms aside: tests/lib/parity.sh
-#   census_worst_min counts 6); a quiet volume's, about a second
+#   census_worst_min counts 6); a quiet volume's, about 1.5 s (its second, and the poll begun after it)
 # spec: tests/parity-test.sh settle_bound_kept -- the bound holds whatever lsof does. Root's sudo cannot be signalled by the user, and a
 #   command substitution waits for every holder of its pipe to let go, so settle never reads lsof through a pipe: each poll runs in the
 #   background, its output, errors and status in files, and settle counts its own ticks (0.1 s sleeps) while it waits, giving up on a
-#   poll after 2 s. lsof lists the whole table (no path, so it stats nothing on MP, which a stalled lklfuse would block until
-#   macFUSE's daemon timeout; -b avoids the kernel calls that can block) and settle_parse matches the names
+#   poll after 2 s. lsof is asked for MP's filesystem alone (+f -- MP), with -b: it takes MP's device from the mount table and
+#   stats nothing, which a stalled lklfuse would block until macFUSE's daemon timeout; settle_parse matches the names
+# platform: lsof's time on the CI guest: listing the whole table (CI run 46525657791) took a second or two a poll (one poll
+#   per settle, the cycles 3 s apart) and once, in 101 polls, more than 2 s; asked for one mount point's files (+f -- MP), the
+#   busy experiment's round 3 measured 0.2-0.8 s. 2 s a poll keeps over twice that; the per-poll lines say what CI sees
 settle_parse() {
   awk -v m="$1" '/^p/ { p = substr($0, 2); c = ""; next } /^c/ { c = substr($0, 2); next }
     /^n/ { n = substr($0, 2); if (c != "mds" && !(p in seen) && (n == m || index(n, m "/") == 1)) { seen[p] = 1; printf "%s%s (pid %s)", s, c, p; s = ", " } }
     END { if (s != "") print "" }'
 }
 settle_notes_file() { echo "${SETTLE_NOTES:-$W/settle-notes.txt}"; }
-settle_lsof="sudo -n lsof -b -w -n -P +c 0 -F pcn"
 settle() {
   # platform: mount lists the table getfsstat keeps (MNT_NOWAIT), asking no filesystem, so it answers even over a stalled lklfuse
   mount | grep -qF " on $1 (" || return 0
@@ -46,21 +50,22 @@ settle() {
   if ! _st_d=$(mktemp -d "${TMPDIR:-/tmp}/settle.XXXXXX"); then _st_e="mktemp -d failed"; _st_r=error; fi
   while test -z "$_st_r"; do
     _st_k=$((_st_k + 1)) _st_s=$_st_t _st_f=$_st_d/$_st_k
-    (sudo -n lsof -b -w -n -P +c 0 -F pcn >"$_st_f.out" 2>"$_st_f.err"; echo "$?" >"$_st_f.rc") </dev/null >/dev/null 2>&1 &
+    (sudo -n lsof -b -w -n -P +c 0 -F pcn +f -- "$1" >"$_st_f.out" 2>"$_st_f.err"; echo "$?" >"$_st_f.rc") </dev/null >/dev/null 2>&1 &
     while ! test -s "$_st_f.rc"; do
-      if test $((_st_t - _st_s)) -ge 20; then _st_e="$settle_lsof did not answer within 2 s"; _st_r=error; break; fi
+      if test $((_st_t - _st_s)) -ge 20; then _st_e="sudo -n lsof -b -w -n -P +c 0 -F pcn +f -- $1 did not answer within 2 s"; _st_r=error; break; fi
       if test "$_st_t" -ge 50; then _st_r=timeout; break; fi
       sleep 0.1; _st_t=$((_st_t + 1))
     done
     test -z "$_st_r" || break
     _st_c=$(cat "$_st_f.rc")
     _st_e=$(grep -hE '^(sudo|lsof):' "$_st_f.err" "$_st_f.out" | head -n 1)
-    if test -n "$_st_e" || test "$_st_c" -gt 1; then _st_e=${_st_e:-"$settle_lsof: status $_st_c"}; _st_r=error; break; fi
+    if test -n "$_st_e" || test "$_st_c" -gt 1; then _st_e=${_st_e:-"sudo -n lsof: status $_st_c"}; _st_r=error; break; fi
     _st_h=$(settle_parse "$1" <"$_st_f.out")
+    echo "# settle: $1: lsof $(((_st_t - _st_s) / 10)).$(((_st_t - _st_s) % 10)) s, ${_st_h:+held by }${_st_h:-quiet}"
     if test -n "$_st_h"; then _st_q=
     else
       : "${_st_q:=$_st_s}"
-      if test $((_st_t - _st_q)) -ge 10; then _st_r=settled; break; fi
+      if test $((_st_s - _st_q)) -ge 10; then _st_r=settled; break; fi
     fi
     if test "$_st_t" -ge 50; then _st_r=timeout; break; fi
     sleep 0.1; _st_t=$((_st_t + 1))
