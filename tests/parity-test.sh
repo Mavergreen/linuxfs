@@ -33,6 +33,8 @@ bounded_real() {
   wait "$bp"
 }
 . "$here/lib/parity.sh"
+# spec: tests/lib/settle.sh settle -- the smoke sources it as well as parity.sh, whose census calls it
+. "$here/lib/settle.sh"
 
 fails=0
 expect() { # NAME CONDITION-COMMAND...
@@ -46,6 +48,35 @@ ascending() { # N...: every N given, each less than the next
   _ap=
   for _an; do test -n "$_an" || return 1; test -z "$_ap" || test "$_ap" -lt "$_an" || return 1; _ap=$_an; done
 }
+
+# spec: tests/lib/settle.sh settle -- st N CMD...: CMD with a stand-in sudo whose lsof +c 0 -F pc names Finder, IconServicesAgent and
+#   mds as holding the volume for its first N polls, then mds alone; its calls in $T/st.calls
+st_sudo() {
+  echo "sudo $*" >> "$T/st.calls"; st_n=$(cat "$T/st.n"); echo $((st_n - 1)) > "$T/st.n"
+  case $* in "-n lsof +c 0 -F pc "*) ;; *) return 1 ;; esac
+  test "$st_n" -le 0 || printf '%s\n' p100 cFinder f5 p200 cIconServicesAgent f7
+  printf '%s\n' p78 cmds f16
+}
+st() { : > "$T/st.calls"; echo "$1" > "$T/st.n"; shift; (sudo() { st_sudo "$@"; }; "$@") 2>&1; }
+# spec: tests/lib/settle.sh settle -- settle_clears: it returns, saying nothing, once only mds holds the volume (three polls
+#   held, the fourth clear), asking root's lsof
+r=$(st 3 settle /Volumes/x); rc=$?
+expect settle_clears test "$rc" -eq 0 -a -z "$r"
+expect settle_clears_polls test "$(grep -c . "$T/st.calls")" -eq 4
+expect settle_clears_root_lsof test "$(sort -u "$T/st.calls")" = "sudo -n lsof +c 0 -F pc /Volumes/x"
+# spec: tests/lib/settle.sh settle -- settle_ignores_mds: mds alone is no holder, so one poll and no wait
+r=$(st 0 settle /Volumes/x); rc=$?
+expect settle_ignores_mds test "$rc" -eq 0 -a -z "$r" -a "$(grep -c . "$T/st.calls")" -eq 1
+expect settle_holders_no_mds test "$(st 5 settle_holders /Volumes/x)" = "Finder (pid 100), IconServicesAgent (pid 200)"
+# spec: tests/lib/settle.sh settle -- settle_bound: a holder that stays is waited on for 5 s, no longer; then who holds is said, and settle
+#   returns 0, so the unmount after it runs once, as before, and decides
+st_t0=$(date +%s); r=$(st 100000 settle /Volumes/x); rc=$?; st_t1=$(date +%s)
+expect settle_bound_said test "$r" = "# settle: /Volumes/x still held by Finder (pid 100), IconServicesAgent (pid 200) after 5 s; the unmount goes ahead"
+expect settle_bound_goes_on test "$rc" -eq 0
+expect settle_bound_secs test $((st_t1 - st_t0)) -ge 4 -a $((st_t1 - st_t0)) -le 8
+test $((st_t1 - st_t0)) -ge 4 -a $((st_t1 - st_t0)) -le 8 || echo "# settle took $((st_t1 - st_t0)) s"
+expect settle_bound_fifty test -n "$(sed -n '/^settle() {/,/^}/p' "$here/lib/settle.sh" | grep '^  bounded 50 settle_wait "$1" ')"
+rm -f "$T/st.calls" "$T/st.n"
 
 reset() { # makes two fresh volume directories a and b
   rm -rf "$T/a" "$T/b" "$OUT/parity"
@@ -517,6 +548,8 @@ sudo)
     # the whole table (+c0, no path): a header, a line elsewhere, and Finder holding each mounted volume's .VolumeIcon.icns
     *+c0*) echo "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME"; echo "launchd 1 root 3r REG 1,2 0 1 /private/var/stub-elsewhere"
       for f in "$N"/*.m; do test -f "$f" || continue; nd=${f##*/}; nd=${nd%.m}; echo "Finder 79271 stubuser 12r REG 1,2 0 1 $(field "$nd" mp)/.VolumeIcon.icns"; done ;;
+    # settle's (tests/lib/settle.sh): -F pc, Spotlight's mds alone holding each volume, as on every volume
+    *"-F pc"*) printf '%s\n' p78 cmds f16 ;;
     *) echo "COMMAND PID USER (stub lsof $*)" ;;
     esac ;;
   esac ;;
@@ -888,6 +921,16 @@ expect census_busy_modes test "$r" = "check check"
 r=$(census_busy ext4 2>&1)
 expect census_busy_cycles grep -q '^hfs: busy 0 of 20$' "$P/busy.ext4.cycles.txt"
 expect census_busy_cycles_fs grep -q '^ext4: busy 1 of 20$' "$P/busy.ext4.cycles.txt"
+# spec: tests/lib/settle.sh settle -- census_busy_settles: each counted unmount of (a)'s cycles (and the control's after its icon) and each counted eject lets the
+#   volume settle first, on HFS+ and ext4 alike; never (b)'s held unmounts, nor a busy cycle's second unmount, which records the refusal
+settled() { # LINE: how many lines of the census's calls are LINE after a settle's lsof, and how many are LINE after anything else
+  awk -v l="$1" '$0 == l { if (prev ~ /^sudo -n lsof \+c 0 -F pc /) s++; else u++ } { prev = $0 } END { print s + 0, u + 0 }' "$S/calls"
+}
+expect census_busy_settles_fs test "$(settled "diskutil unmount $S/../vols/busy-ext4")" = "20 3"
+expect census_busy_settles_hfs test "$(settled "diskutil unmount $S/../vols/busy-hfs-ext4")" = "21 2"
+expect census_busy_settles_ejects test "$(awk '/^diskutil eject / && prev ~ /^sudo -n lsof \+c 0 -F pc / { n++ } { prev = $0 } END { print n + 0 }' "$S/calls")" -eq 6
+expect census_busy_settles_what test -z "$(awk 'prev ~ /^sudo -n lsof \+c 0 -F pc / && !/^diskutil (unmount|eject) / { print } { prev = $0 }' "$S/calls")"
+expect census_busy_no_settle_forced test -z "$(sed -n '/^census_force_unmount()/,/^}/p' "$here/lib/parity.sh" | grep settle)"
 expect census_busy_lsof grep -q 'stub lsof' "$P/busy.ext4.cycles.txt"
 expect census_busy_ps grep -q '^-- ps (mds, mdworker, fseventsd, Finder)' "$P/busy.ext4.cycles.txt"
 expect census_busy_dissenter grep -q '^-- dissenter' "$P/busy.ext4.cycles.txt"
@@ -1753,7 +1796,8 @@ expect census_worst_default test "$(census_worst_min zzz)" -eq 11
 # spec: tests/lib/parity.sh census_worst_min -- census_pair_up's census_da_root (bounded at 10 s) on each pair it makes: spotlight 33, census_finder 31, trash/tags/case 22
 # spec: tests/lib/parity.sh census_worst_min -- trash/tags/case adds what Finder's Trash holds (30 s), Finder's copy of an oversized xattr on each side (two
 #   census_finder_ask, 2 x 160 s) and big-src's making (30 s): 20.8 + 380 / 60 = 27.1, 28
-expect census_worst_table test "$(for c in census_unicode census_busy census_spotlight census_finder census_trash_tags_case census_later census_stall stall; do census_worst_min "$c"; done | tr '\n' ' ')" = '17 32 33 31 28 9 63 63 '
+# spec: tests/lib/settle.sh settle -- census_busy adds a settle (7 s at its worst) before each of its 47 counted unmounts and ejects: 31.7 + 329 / 60 = 37.2, 38
+expect census_worst_table test "$(for c in census_unicode census_busy census_spotlight census_finder census_trash_tags_case census_later census_stall stall; do census_worst_min "$c"; done | tr '\n' ' ')" = '17 38 33 31 28 9 63 63 '
 # spec: tests/lib/parity.sh census_due -- the census begins nothing past 132 min (it was 135), for the refusals bar and the non-admin mount after it
 r=$(unset PARITY_CENSUS_MIN; . "$here/lib/parity.sh"; echo "$PARITY_CENSUS_MIN")
 expect census_min_default test "$r" -eq 132
@@ -2033,6 +2077,7 @@ expect smoke_nonadmin_unmount has "$r" "^rc 0$"
 expect smoke_nonadmin_unmount_said has "$r" "^unmounted by: sudo -n diskutil unmount $T/nah/mnt$"
 expect smoke_nonadmin_unmount_root grep -qxF "sudo -n diskutil unmount $T/nah/mnt" "$T/na.calls"
 expect smoke_nonadmin_unmount_once test "$(grep -c unmount "$T/na.calls")" -eq 1
+expect smoke_nonadmin_unmount_settles test "$(sed -n 1,2p "$T/na.calls")" = "$(printf '%s\n' "sudo -n lsof +c 0 -F pc $T/nah/mnt" "sudo -n diskutil unmount $T/nah/mnt")"
 expect smoke_nonadmin_unmount_not_forced not grep -q 'force\|umount -f' "$T/na.calls"
 rm -f "$T/na.calls"
 
@@ -2175,9 +2220,21 @@ expect smoke_da_unmount_output_said has "$r" "^Volume failed to eject$"
 expect smoke_da_unmount_not_retried test -z "$(printf '%s\n' "$r" | grep 'retrying')" -a -z "$(grep '^sleep' "$T/busy.calls")"
 expect smoke_da_unmount_once test "$(grep -c '^diskutil unmount' "$T/busy.calls")" -eq 1
 r=$(busyfn 0 da_unmount /Volumes/x 2>&1); rc=$?
-expect smoke_da_unmount_quiet test "$rc" -eq 0 -a -z "$r" -a "$(grep -c . "$T/busy.calls")" -eq 1
+expect smoke_da_unmount_quiet test "$rc" -eq 0 -a -z "$r"
+# spec: tests/lib/settle.sh settle -- smoke_busy_once_settles: busy_once (da_unmount, da_eject) lets the volume settle first, then runs CMD once
+expect smoke_busy_once_settles test "$(cat "$T/busy.calls")" = "$(printf '%s\n' 'sudo -n lsof +c 0 -F pc /Volumes/x' 'diskutil unmount /Volumes/x')"
 r=$(busyfn 1 busy_once /Volumes/x /dev/disk9 diskutil eject /dev/disk9 2>&1); rc=$?
 expect smoke_eject_fails_once test "$rc" -ne 0 -a "$(grep -c '^diskutil eject' "$T/busy.calls")" -eq 1
+expect smoke_busy_once_settles_eject test "$(sed -n 1,2p "$T/busy.calls")" = "$(printf '%s\n' 'sudo -n lsof +c 0 -F pc /Volumes/x' 'diskutil eject /dev/disk9')"
+# spec: tests/lib/settle.sh settle -- smoke_settles: every unmount and eject the smoke expects to work on a volume it mounted lets it settle first:
+#   busy_once's (da_unmount and da_eject), unmount_and_wait's linuxfs unmount, one writer's and the non-admin's; never the
+#   before-login section's (no console session, so no Finder or IconServicesAgent; its lklfuse killed on purpose), nor
+#   cleanup_disk's or finish's (a failure's cleanup, forced or falling back to a detach)
+expect smoke_settles_busy_once test -n "$(smoke_fn busy_once | grep '^  settle "$bo_mp"$')"
+expect smoke_settles_cli_unmount test -n "$(smoke_fn unmount_and_wait | awk '/^  settle "\$2"$/ { s = NR } /"\$L" unmount "\$2"/ && s && NR == s + 1 { print }')"
+expect smoke_settles_one_writer grep -q '^    settle "$i1_mp"; check "one writer: linuxfs unmount" bounded 600 "$L" unmount "$i1_mp"$' "$sm"
+expect smoke_settles_not_login test -z "$( (smoke_fn login_unmount; smoke_fn login_eject; smoke_fn cleanup_disk; smoke_fn finish) | grep settle)"
+expect smoke_settles_sourced grep -q '^\. "$tests_dir/lib/settle.sh"$' "$sm"
 expect smoke_eject_da_view has "$r" "^#   DiskArbitration: disk9 Mounted: No$"
 expect smoke_eject_mount_line has "$r" "^#   mount: /dev/disk9 on /Volumes/x (macfuse_ext4"
 expect smoke_eject_lsof_mp grep -qx 'sudo -n lsof /Volumes/x' "$T/busy.calls"

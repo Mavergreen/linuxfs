@@ -1,5 +1,5 @@
 # platform: host-agnostic
-#   Parity library, sourced by tests/smoke-mavericks.sh, which provides ok, notok, bounded, OUT and W
+#   Parity library, sourced by tests/smoke-mavericks.sh, which provides ok, notok, bounded, settle (tests/lib/settle.sh), OUT and W
 #   (bounded takes tenths of a second, and on a timeout prints a "hung:" line and returns 124), and the checks of a
 #   DiskArbitration mount census_da_root runs (da_mount_true, no_mount_failed, da_root_mount, no_owner_pseudo, with
 #   info, mounted_by_root and log_since).
@@ -1017,7 +1017,8 @@ census_custom_icon() {
   esac
 }
 
-# spec: tests/parity-test.sh census_busy_cycles -- census_busy_cycles NAME IMAGE LOG [ICON]: 20 times, a write and at once diskutil unmount; a busy unmount records who holds
+# spec: tests/parity-test.sh census_busy_cycles -- census_busy_cycles NAME IMAGE LOG [ICON]: 20 times, a write, the volume settled (settle: Finder and
+#   IconServicesAgent done with what they opened on the fresh mount, 5 s at most), then diskutil unmount; a busy unmount records who holds
 #   the volume, is tried once more, and the volume is mounted again. Who holds it: at once, before any pause, the whole of
 #   sudo lsof's table matched on the mount point (no stat of it), and fs_usage's opens on the volume since that cycle's
 #   mount (one fs_usage runs from before the attach, stopped at a refusal or the cycles' end, started again before the
@@ -1034,7 +1035,7 @@ census_busy_cycles() {
   bc_disk=$CA_DISK bc_dev=$CA_DEV bc_mp=$CA_MP
   if test -n "${4:-}"; then
     census_volume_icon "$bc_mp" "$4" 2>&1 | sed "s/^/$bc_name: custom icon given: /" >>"$3"
-    bounded 600 diskutil unmount "$bc_mp" >/dev/null 2>&1 </dev/null
+    settle "$bc_mp" >>"$3"; bounded 600 diskutil unmount "$bc_mp" >/dev/null 2>&1 </dev/null
     bc_t=$(date +%H:%M:%S); bounded 600 diskutil mount "$bc_dev" >/dev/null 2>&1 </dev/null
     if ! bc_m=$(bounded 900 census_wait_mounted "$bc_dev"); then
       census_fsu_stop >/dev/null; rm -f "$bc_fsu"; echo "$bc_name: not mounted again after its custom icon; no cycles" >>"$3"
@@ -1047,6 +1048,7 @@ census_busy_cycles() {
     bc_k=$((bc_k + 1))
     bc_dal=$(census_dalog_size); : "${bc_dal:=0}"
     bounded 600 dd if=/dev/zero of="$bc_mp/busy-$bc_k" bs=65536 count=16 >/dev/null 2>&1 </dev/null
+    settle "$bc_mp" | sed "s/^/cycle $bc_k: /" >>"$3"
     if bc_out=$(bounded 600 diskutil unmount "$bc_mp" 2>&1 </dev/null); then
       echo "cycle $bc_k: unmounted: $bc_out" >>"$3"
     else
@@ -1084,7 +1086,7 @@ census_busy_cycles() {
 
 # spec: tests/parity-test.sh census_busy_ejects_checked -- census_busy_ejects NAME IMAGE OTHER LOG: the spurious busy eject seen on CI, PARITY_BUSY_EJECTS (3) times: IMAGE attached and
 #   mounted, then another volume (OTHER, an HFS+ copy) attached and ejected, then IMAGE's disk ejected with nothing open
-#   on it. While a linuxfs mount was named linuxfs@rdiskN (f_mntfromname), DiskArbitration tied it to its disk only until
+#   on it (settled first: settle). While a linuxfs mount was named linuxfs@rdiskN (f_mntfromname), DiskArbitration tied it to its disk only until
 #   the next mount or unmount of any volume: then the disk's eject unmounted nothing, and the media eject failed busy
 #   (status 0x10) under the lklfuse still serving the volume (seen on CI). Since the mounts are named fsname=/dev/<bsd>, and lklfuse
 #   lets go of the disk before the unmount returns, linuxfs is to be busy no more often than HFS+, 0 of 3. A busy
@@ -1108,6 +1110,7 @@ census_busy_ejects() {
       census_detach "$be_disk" "$be_side" "$be_mp" >>"$4" || { echo "$be_name: ${2##*/} left attached; stopping" >>"$4"; break; }
       continue
     fi
+    settle "$be_mp" | sed "s/^/$be_name eject $be_k: /" >>"$4"
     if be_out=$(bounded 600 diskutil eject "$be_disk" 2>&1 </dev/null); then
       echo "$be_name eject $be_k: ejected: $be_out" >>"$4"
     else
@@ -1390,8 +1393,8 @@ PARITY_SPOT_SECS=${PARITY_SPOT_SECS:-120}   # census_mdfind: once a second; the 
 PARITY_ICNS=${PARITY_ICNS:-/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/AlertStopIcon.icns}
 # spec: tests/parity-test.sh census_worst_default -- One guest running all of it (tests/smoke-mavericks.sh LINUXFS_SMOKE_PART all) has 180 min. Before the smoke: the VM's boot and the installs, about 5. The census begins nothing after
 #   PARITY_CENSUS_MIN = 132 min from the smoke's start (PARITY_T0, which the smoke sets first), and begins a step only if
-#   at its worst (census_worst_min: the console hung; spotlight 33, census_finder 31, busy 32,
-#   the sweep and dismissal after each counted in) it ends by 132 + 11 = 143: spotlight begins by 110, busy by 111, census_finder
+#   at its worst (census_worst_min: the console hung; spotlight 33, census_finder 31, busy 38,
+#   the sweep and dismissal after each counted in) it ends by 132 + 11 = 143: spotlight begins by 110, busy by 105, census_finder
 #   by 112, trash/tags/case by 115 (28), unicode by 126, a stall iteration by 80. After the census come
 #   census_refusals_bar (its system.log read bounded at 60 s: 1 min) and the smoke's non-admin mount (290 s at its
 #   bounds: 5 min), so PARITY_CENSUS_MIN is 132, not 135. Then before login (about 5) and the copyback and uploads
@@ -1411,15 +1414,16 @@ PARITY_ICNS=${PARITY_ICNS:-/System/Library/CoreServices/CoreTypes.bundle/Content
 #   census_finder's 24 at worst). A stall iteration's worst is 60 min (census_worst_min), and census_stall asks census_due
 #   "stall ..." before each of its 200 iterations, so none begins after minute 80 (63, the sweep after
 #   it counted) and every one ends by 143 like every other step (164 of 180 in all, as above). A step's larger worst
-#   case (31, 32, 33) moves only when it may begin, never that end.
+#   case (31, 33, 38) moves only when it may begin, never that end.
 PARITY_CENSUS_MIN=${PARITY_CENSUS_MIN:-132}
 # spec: tests/parity-test.sh census_part_min_defaults -- The split guest job (on-mavericks.yml guest, one guest a part, side by side): each census part
 #   has a deadline and a timeout of its own, the same arithmetic as above with that part's steps alone, and no non-admin mount or before-login
 #   section after it. Boot and installs are counted at 7 (run 46319805793 measured about 7; the 5 above was its estimate).
-#   census-a (parity_census_part a): PARITY_CENSUS_MIN_A = 56, so each step ends by 56 + 11 = 67 at its worst: spotlight begins by 34, busy by 35,
+#   census-a (parity_census_part a): PARITY_CENSUS_MIN_A = 56, so each step ends by 56 + 11 = 67 at its worst: spotlight begins by 34, busy by 29,
 #   unicode by 50, the stall (no loop at PARITY_STALL_N=0, but asked at its 63) by 4. Then the refusals bar (1) and the copyback and uploads (5):
 #   7 + 67 + 1 + 5 = 80 of its 90 minutes, 10 in reserve (eleven twelfths of 90 is 82.5, the 165 of 180 above). Typical: unicode 1.5 (all five),
-#   busy and spotlight 17.5 (run 46319805793), so spotlight begins about minute 15 (about 26 with a stuck disk at each busy re-attach), under 34.
+#   busy and spotlight 17.5 (run 46319805793), so spotlight begins about minute 15 (about 26 with a stuck disk at each busy re-attach), under 34;
+#   the settles add about 1.5 (two busy censuses of about 47 s), so the second busy begins about minute 10, under 29.
 #   census-b (parity_census_part b): PARITY_CENSUS_MIN_B = 52, each step ending by 63: census_finder begins by 32, trash/tags/case by 35, Later by
 #   54: 7 + 63 + 1 + 5 = 76 of its 85, 9 in reserve (77.9 allowed). Typical: census_finder 6.5 (all six), trash/tags/case 8.5, so the last
 #   trash/tags/case begins about minute 16, under 35.
@@ -2258,13 +2262,17 @@ census_later() {
 #   = 30.9, still 31;
 #   Stopping UnmountAssistantAgent adds to census_busy the killall of UnmountAssistantAgent after Finder's eject step, bounded at 10 s: 31.5 + 10 /
 #   60 = 31.7, still 32, so 164 of 180 stays;
+# spec: tests/lib/settle.sh settle -- settle before census_busy's counted unmounts and ejects adds, at 7 s each (its 5 s wait and the closing
+#   lsof's 2 s): the control's unmount after its icon, 1; (a)'s 20 cycles on each side, 40; census_busy_ejects' counted ejects, 3 a side, 6: 47 x 7 =
+#   329 s, 31.7 + 329 / 60 = 37.2, 38. That moves only when busy may begin (by 105 here, by 29 in census-a), never the end (143; 67); typically
+#   a settle is one sudo lsof, under a second, so about 47 s a busy census;
 #   census_later 5 + 205 / 60 = 8.4, 9;
 #   a stall iteration 60 + 137 / 60 = 62.3, 63 (counted on each, though only the last is followed by the sweep);
 #   anything else 11
 census_worst_min() {
   case $1 in
   census_spotlight) echo 33 ;;
-  census_busy) echo 32 ;;
+  census_busy) echo 38 ;;
   census_finder) echo 31 ;;
   census_trash_tags_case) echo 28 ;;
   census_unicode) echo 17 ;;

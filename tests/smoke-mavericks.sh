@@ -100,6 +100,9 @@ tests_dir=$(cd "$(dirname "$0")" && pwd) parity_lib=
 if test -f "$tests_dir/lib/parity.sh"; then
   . "$tests_dir/lib/parity.sh"; parity_lib=1
 fi
+# spec: tests/lib/settle.sh settle -- each unmount and eject the smoke expects to work waits first for Finder and IconServicesAgent to close what
+#       they opened on a volume just mounted (5 s at most); the census calls it too
+. "$tests_dir/lib/settle.sh"
 crashes() { ls "$HOME"/Library/Logs/DiagnosticReports/lklfuse_* /Library/Logs/DiagnosticReports/*.panic 2>/dev/null | wc -l | tr -d ' '; }
 mountpoint_of() { "$L" status | awk -F"$tab" -v s="$1" '$2 == s { print $3; exit }'; }
 pid_of() { "$L" status | awk -F"$tab" -v s="$1" '$2 == s { print $1; exit }'; }
@@ -174,6 +177,7 @@ read_back() {  # FS MOUNTPOINT
 #           such a pid asks ps -p instead; kill -0 stays only for this shell's own children (bounded's, the background attach)
 unmount_and_wait() {  # IMAGE MOUNTPOINT
   p=$(pid_of "$1")
+  settle "$2"
   bounded 600 "$L" unmount "$2" || return 1
   [ -z "$p" ] || bounded 300 sh -c 'while ps -p "$1" > /dev/null; do sleep 0.1; done' _ "$p" || { echo "lklfuse $p did not exit"; return 1; }
   ! mount | grep -qF " on $2 (" || { echo "$2 is still mounted"; return 1; }
@@ -241,6 +245,7 @@ nonadmin_make() {
 #   what it may refuse a user neither at the console nor an admin; said; its lklfuse gone within 30 s
 nonadmin_unmount() {
   echo "unmounted by: sudo -n diskutil unmount $NAH/mnt"
+  settle "$NAH/mnt"
   bounded 600 sudo -n diskutil unmount "$NAH/mnt" || return 1
   bounded 300 sh -c 'while ps -axww -o uid=,command= | awk -v u="$1" -v m=" $2" '"'"'$1 == u && /lklfuse/ && !/awk/ && substr($0, length($0) - length(m) + 1) == m { f = 1 } END { exit !f }'"'"'; do sleep 0.1; done' _ "$na_uid" "$NAH/mnt" || { echo "an lklfuse still serves $NAH/mnt"; return 1; }
   ! mount | grep -qF " on $NAH/mnt (" || false
@@ -376,10 +381,11 @@ holders() {  # MOUNTPOINT [DISK]
   echo "#   sudo -n lsof$hdv:"; test -z "$hdv" || bounded 300 sudo -n lsof $hdv 2>&1 < /dev/null | sed 's/^/#     /' | head -n 20
 }
 # spec: tests/parity-test.sh smoke_eject_fails_once -- HFS+ showed 0 of 20 busy on CI, and ext4 0 of 20, so no retries are
-#       left in the smoke: a busy volume is not retried, as HFS+'s would not need one: CMD once, its output printed; when it fails, who holds MOUNTPOINT (holders)
+#       left in the smoke: a busy volume is not retried, as HFS+'s would not need one: MOUNTPOINT settled (settle), then CMD once, its output printed; when it fails, who holds MOUNTPOINT (holders)
 #       and the stop-and-ask's marker, and the failure stands (not ok), as a user's eject that fails would
 busy_once() {  # MOUNTPOINT DISK|"" CMD...
   bo_mp=$1 bo_d=$2; shift 2
+  settle "$bo_mp"
   bo_o=$(bounded 600 "$@" 2>&1); bo_rc=$?; test -z "$bo_o" || printf '%s\n' "$bo_o"
   test "$bo_rc" -eq 0 && return 0
   echo "# $* failed; who holds $bo_mp:"; holders "$bo_mp" $bo_d
@@ -746,7 +752,7 @@ if gunzip -c "$IN/ext4.img.gz" > "$i1_img"; then
   if check "one writer: linuxfs mount of the image" bounded 600 "$L" mount "$i1_img" "$i1_mp"; then
     check "one writer: hdiutil attach of the image linuxfs mount serves fails, and attaches nothing" i1_attach_refused
     cleanup_disk
-    check "one writer: linuxfs unmount" bounded 600 "$L" unmount "$i1_mp"
+    settle "$i1_mp"; check "one writer: linuxfs unmount" bounded 600 "$L" unmount "$i1_mp"
   fi
 else notok "one writer: cannot unpack $IN/ext4.img.gz"; fi
 rm -f "$i1_img"
