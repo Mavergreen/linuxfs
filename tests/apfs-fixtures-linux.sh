@@ -37,7 +37,9 @@ P
   fi
   pid=$!
   # platform: lklfuse puts up its FUSE mount before LKL mounts the disk: mounted once LKL answers, not before
-  i=0; until grep -q " $MNT " /proc/mounts && ls "$MNT" > /dev/null 2>&1 && kill -0 "$pid" 2>/dev/null; do
+  # platform: a refused mount comes down while lklfuse lives on, leaving the bare directory, so one look must both
+  #           reach the mount and be answered: statfs on it is FUSE's (0x65735546) only when lklfuse answered it
+  i=0; until test "$(timeout 10 stat -f -c %t "$MNT" 2>/dev/null)" = 65735546 && kill -0 "$pid" 2>/dev/null; do
     i=$((i + 1)); { [ $i -le 200 ] && kill -0 "$pid" 2>/dev/null; } || { wait "$pid"; pid=; return 1; }; sleep 0.1
   done
 }
