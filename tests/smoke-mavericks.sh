@@ -40,8 +40,8 @@
 #          ext4-ctl .img.gz (tests/lib/label-images.sh), ext4-names.img.gz (tests/lib/unicode-images.sh) and ext4-xa-{ours,netatalk,fruit,mixed}.img.gz
 #          (tests/lib/xattr-images.sh). OUT receives every image as it is after the run, gzipped (da-*.img.gz
 #          are the disks DiskArbitration mounted, da-ext4-names.img.gz the Linux-made names as the census attached them; ctl-fat32.img.gz
-#          is the census's FAT32 control; da-ext4.names and da-ext4-names.names list, for check-names.py, the names to find on
-#          da-ext4 and da-ext4-names), the screenshots, and the
+#          is the census's FAT32 control; da-ext4.names (census-ext4.names in census-a, below) and da-ext4-names.names list, for
+#          check-names.py, the names to find on da-ext4 (census-ext4) and da-ext4-names), the screenshots, and the
 #          census's records in OUT/parity (tests/lib/parity.sh). Run as the guest's user over ssh, not root and not in
 #          the console session: the steps that need it go through /usr/local/bin/guest-macosx-aqua.
 #          Exits 77 where it cannot run (not 10.9, product not installed, wrong arguments); the job treats 77 as failure.
@@ -51,15 +51,15 @@
 #          census part writes item 1's ext4 names on its own census-ext4.img (census-ext4.names), returns only the images its census wrote,
 #          and runs no non-admin or before-login section. Any other value exits 1, before anything else.
 set -u
-# spec: tests/parity-test.sh smoke_part_refused -- the part, checked first
-part=${LINUXFS_SMOKE_PART:-all}
-case $part in all | smoke | census-a | census-b) ;; *) echo "LINUXFS_SMOKE_PART is '$part': not all, smoke, census-a or census-b" >&2; exit 1 ;; esac
+# spec: tests/parity-test.sh smoke_part_set_once -- the part (smoke_part, a name nothing else in the smoke or the parity library uses), set once and checked first
+smoke_part=${LINUXFS_SMOKE_PART:-all}
+case $smoke_part in all | smoke | census-a | census-b) ;; *) echo "LINUXFS_SMOKE_PART is '$smoke_part': not all, smoke, census-a or census-b" >&2; exit 1 ;; esac
 # spec: tests/parity-test.sh smoke_part_all_smoke -- part_runs smoke|census: this part runs the smoke's own sections (all, smoke), or the census (all, census-a,
 #   census-b); each section is guarded whole: if part_runs X; then ... fi  # part_runs X
-part_runs() { case $1:$part in smoke:all | smoke:smoke | census:all | census:census-*) return 0 ;; esac; return 1; }
+part_runs() { case $1:$smoke_part in smoke:all | smoke:smoke | census:all | census:census-*) return 0 ;; esac; return 1; }
 # spec: tests/parity-test.sh smoke_returns_a_own -- part_returns IMAGE: finish returns IMAGE (W/img's) in OUT; a census part only the images its census
 #   wrote there (census_unicode's census-ext4 and da-ext4-names), never the plain ones the smoke part returns, so no two parts upload one name
-part_returns() { case $part:${1##*/} in census-*:census-ext4.img | census-*:da-ext4-names.img | all:* | smoke:*) return 0 ;; esac; return 1; }
+part_returns() { case $smoke_part:${1##*/} in census-*:census-ext4.img | census-*:da-ext4-names.img | all:* | smoke:*) return 0 ;; esac; return 1; }
 # spec: tests/lib/parity.sh PARITY_CENSUS_MIN -- the census's deadline counts from the smoke's start
 PARITY_T0=$(date +%s)
 # spec: tests/lib/parity.sh syslog_since -- system.log is returned from here on (syslog_since)
@@ -957,9 +957,9 @@ if gunzip -c "$IN/gpt-enc.img.gz" > "$W/gpt-enc.img"; then
   cleanup_disk
   # platform: 10.9 hdiutil detaches the image when the plain attach fails, so it is attached again with -nomount and the password offered to its partition
   if da_attach_nomount "$W/gpt-enc.img"; then
-    part=${disk}s1
-    check "encrypted apfs: linuxfs mount --password-stdin mounts it read-only, through the keeper's --offer" sh -c 'printf linuxfs-test | "$1" mount --password-stdin "$2"' _ "$L" "$part"
-    if disks=$part da_wait 100; then
+    enc_part=${disk}s1
+    check "encrypted apfs: linuxfs mount --password-stdin mounts it read-only, through the keeper's --offer" sh -c 'printf linuxfs-test | "$1" mount --password-stdin "$2"' _ "$L" "$enc_part"
+    if disks=$enc_part da_wait 100; then
       check "encrypted apfs: it is mounted read-only at $mp" sh -c 'mount | grep -F " on $1 (" | grep -q "read-only"' _ "$mp"
       check "encrypted apfs: no lklfuse runs as root" no_root_lklfuse
     else notok "encrypted apfs: mounted after --password-stdin"; fi
@@ -1010,11 +1010,11 @@ if test -n "$parity_lib"; then
   # spec: tests/smoke-mavericks.sh header -- a census part's guest ran none of the smoke's sections, so what the census reads from them is made here:
   #   the plist as the DiskArbitration section leaves it, APFS's image (census_finder, trash/tags/case), and for part a item 1's own ext4 image,
   #   fresh from IN as the DiskArbitration section unpacks its da-ext4 (a census_unicode with none says why: not ok)
-  if test "$part" != all; then
+  if test "$smoke_part" != all; then
     defaults delete dev.mavergreen.linuxfs 2> /dev/null
     gunzip -c "$IN/apfs.img.gz" > "$W/img/apfs.img" || { rm -f "$W/img/apfs.img"; notok "apfs: cannot unpack $IN/apfs.img.gz, so census_finder and trash/tags/case skip APFS"; }
   fi
-  if test "$part" = census-a; then
+  if test "$smoke_part" = census-a; then
     PARITY_UNICODE_EXT4=census-ext4
     gunzip -c "$IN/ext4.img.gz" > "$W/img/census-ext4.img" || rm -f "$W/img/census-ext4.img"
   fi
@@ -1026,7 +1026,7 @@ if test -n "$parity_lib"; then
   # spec: tests/lib/parity.sh census_busy -- the HFS+ control carries the custom volume icon linuxfs serves,
   #       each bundle's linuxfs.icns (%s standing for the fs)
   PARITY_VOLICON_OF=$(volicon_of %s)
-  parity_census_part "${part#census-}"
+  parity_census_part "${smoke_part#census-}"
   check "no lklfuse runs as root, after the census" no_root_lklfuse
 else notok "no $tests_dir/lib/parity.sh: the census cannot run"; fi
 fi  # part_runs census

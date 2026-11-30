@@ -701,8 +701,8 @@ census_unicode_names() {
 #   $OUT/NAME.names: the smoke's da-ext4, which its DiskArbitration section made (all); census-a's own census-ext4, so that the smoke part's
 #   da-ext4 and it are two names in the fsck job's download
 PARITY_UNICODE_EXT4=${PARITY_UNICODE_EXT4:-da-ext4}
-# spec: tests/parity-test.sh census_unicode_checked -- census_unicode FS: item 1 on the HFS+ control against FS (ext4: the smoke's da-ext4.img itself, which the fsck job's
-#   check-names.py reads with $OUT/da-ext4.names; the others: a copy); for ext4 also the Linux-made names; and once, the
+# spec: tests/parity-test.sh census_unicode_checked -- census_unicode FS: item 1 on the HFS+ control against FS (ext4: $W/img/$PARITY_UNICODE_EXT4.img itself, the
+#   smoke's da-ext4 or census-a's census-ext4, which the fsck job's check-names.py reads with $OUT/$PARITY_UNICODE_EXT4.names; the others: a copy); for ext4 also the Linux-made names; and once, the
 #   FAT32 control (a copy) against HFS+, recorded (unicode-ctl), that copy then gzipped into OUT as ctl-fat32.img.gz for
 #   the fsck job's check-names.py, which checks Apple's msdosfs wrote NFC (0012 gives vfat and exfat NF_STORE_NFC)
 census_unicode() {
@@ -2333,7 +2333,7 @@ census_clean() {
     printf '%s\n' "$_ccl_att" | grep -qxF -- "$_ccl_f" || rm -f "$_ccl_f"
   done
 }
-# spec: tests/lib/parity.sh parity_census_all -- census_left_attached: every census or control image still attached, and census_unicode's two $W/img images (da-ext4,
+# spec: tests/lib/parity.sh parity_census_all -- census_left_attached: every census or control image still attached, and census_unicode's two $W/img images ($PARITY_UNICODE_EXT4,
 #   da-ext4-names) (a linuxfs disk whose eject failed is never detached by force), into $OUT/parity/census-left-attached.txt ("none" when none is) and said
 # spec: tests/lib/parity.sh census_sweep -- census_attached: every census or control image attached, and census_unicode's two $W/img images, "DISK PATH" a line;
 #   1 when hdiutil info fails or does not answer as itself
@@ -2472,7 +2472,12 @@ parity_census_part() {
   # spec: tests/parity-test.sh census_sweep_after_stall -- room for the part's 128 MiB controls (each step checks its own copies: census_step_room)
   if ! census_room $((ca_n * 131072)) "$OUT/parity/census-room.txt" "$PARITY_START_FLOOR_KB"; then
     echo "# census: $CR_SAID: no census" | tee -a "$OUT/parity/census-room.txt"
-    case $1 in all | a) for ca_fs in ext4 btrfs xfs f2fs ntfs; do census_not_run census_unicode "$ca_fs" "no room on $W for the census"; done ;; esac
+    # spec: tests/parity-test.sh census_part_b_room_notok -- a census with no room fails: item 1's not ok on each filesystem (all, a); part b, which has no
+    #   item 1, its own not ok, or its guest would pass having checked nothing
+    case $1 in
+    all | a) for ca_fs in ext4 btrfs xfs f2fs ntfs; do census_not_run census_unicode "$ca_fs" "no room on $W for the census"; done ;;
+    b) notok "census part b: no room on $W for its controls ($CR_SAID)" ;;
+    esac
     census_left_attached; return 1
   fi
   for ca_k in $ca_ctl; do parity_control "$ca_k" >/dev/null || echo "# census: cannot make the $ca_k control"; done

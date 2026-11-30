@@ -93,13 +93,14 @@ jobs:
     #       PARITY_CENSUS_MIN_A): about 7 for boot and installs + 56 + about 11 for the census step already begun + 1 for the refusals bar
     #       + about 5 for copyback and uploads = 80, leaving 10 in reserve;
     #       census-b, 85: the same with PARITY_CENSUS_MIN_B, 52: 7 + 52 + 11 + 1 + 5 = 76, leaving 9;
-    #       smoke, 60: no census, so no deadline, only each wait's own bound; it typically takes about 13 (boot and installs 7, the smoke's
-    #       own checks about 5, non-admin and before login about 1), and 60 is over four times that
+    #       smoke, 90: no census, so no deadline: the smoke's own sections have no total bound, only each wait's own. It typically takes
+    #       about 13 (boot and installs 7, its own checks about 5, non-admin and before login about 1); census-a's 90 keeps as much of the old
+    #       job's tolerance for a slow smoke (stalled attaches) as the matrix allows, and costs no wall time, which census-a sets anyway
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: smoke, timeout: 60 }
+          - { part: smoke, timeout: 90 }
           - { part: census-a, timeout: 90 }
           - { part: census-b, timeout: 85 }
     timeout-minutes: ${{ matrix.timeout }}
@@ -166,8 +167,9 @@ jobs:
             images-after/*.png
             images-after/*.log
             images-after/parity/**
+      # spec: tests/smoke-mavericks.sh part_returns -- census-b's census writes no image in W/img or OUT, so its leg uploads none (no warning on every green run)
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && matrix.part != 'census-b'
         with:
           name: linuxfs-images-after-${{ matrix.part }}
           if-no-files-found: warn

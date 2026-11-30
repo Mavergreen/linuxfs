@@ -1887,6 +1887,7 @@ r=$(PARITY_START_FLOOR_KB=999999999999; census_stubs; parity_census_part a 2>&1)
 expect census_part_a_room_notok has "$r" "^not ok - parity unicode.ext4: not run (no room on "
 r=$(PARITY_START_FLOOR_KB=999999999999; census_stubs; parity_census_part b 2>&1)
 expect census_part_b_room_said has "$r" "^# census: .* KiB free on .*, under the floor .*: no census"
+expect census_part_b_room_notok has "$r" "^not ok - census part b: no room on .* for its controls (.*)$"
 expect census_part_b_room_no_unicode hasnt "$r" "unicode"
 expect census_part_room_nothing test ! -s "$ran"
 # spec: tests/lib/parity.sh census_on -- NTFSTakeover is put back as it was, not deleted
@@ -1907,17 +1908,17 @@ census_left_attached > /dev/null 2>&1
 expect census_all_none_left grep -q '^none$' "$P/census-left-attached.txt"
 
 # spec: tests/smoke-mavericks.sh -- the smoke sources parity.sh and runs the census before the before-login section, and records the before-login mount in it;
-#   the workflow uploads OUT/parity and gives the guest job 180 minutes
+#   the workflow uploads OUT/parity
 sm=$here/smoke-mavericks.sh wf=$here/../.github/workflows/on-mavericks.yml
 first_line() { grep -n -- "$1" "$sm" | head -n 1 | cut -d: -f1; }
 bl=$(first_line '---- before login')
 expect smoke_t0_first ascending "$(first_line '^PARITY_T0=\$(date +%s)$')" "$(first_line '^installed=')"
 expect smoke_sources_parity ascending "$(first_line '^ *\. ".*/lib/parity\.sh"')" "$bl"
-expect smoke_runs_census ascending "$(first_line '^ *parity_census_part "\${part#census-}"$')" "$bl"
+expect smoke_runs_census ascending "$(first_line '^ *parity_census_part "\${smoke_part#census-}"$')" "$bl"
 expect smoke_before_login_census ascending "$bl" "$(first_line 'census_before_login "\$mp"')"
 expect workflow_parity_upload grep -q '^ *images-after/parity/\*\*$' "$wf"
 # spec: tests/smoke-mavericks.sh -- item 3's loop is done with (CI ran it, 50 iterations): PARITY_STALL_N=0 before the census
-expect smoke_stall_off ascending "$(first_line '^ *PARITY_STALL_N=0$')" "$(first_line '^ *parity_census_part "\${part#census-}"$')"
+expect smoke_stall_off ascending "$(first_line '^ *PARITY_STALL_N=0$')" "$(first_line '^ *parity_census_part "\${smoke_part#census-}"$')"
 expect smoke_stall_not_50 not grep -q '^ *PARITY_STALL_N=50$' "$sm"
 # spec: tests/smoke-mavericks.sh -- the census comment says which items are checked, no longer "record-only until"
 expect smoke_census_comment_current not grep -q 'record-only until an item' "$sm"
@@ -1925,7 +1926,7 @@ expect smoke_census_comment_current not grep -q 'record-only until an item' "$sm
 #   before the before-login section (and by finish), mounts an ext4 image without the CLI's SHARE_OPT, which the smoke
 #   reads from the installed CLI and never writes itself
 na_l=$(first_line '^ *if check "non-admin: .* made with dscl')
-expect smoke_nonadmin_after_census ascending "$(first_line '^ *parity_census_part "\${part#census-}"$')" "$na_l" "$bl"
+expect smoke_nonadmin_after_census ascending "$(first_line '^ *parity_census_part "\${smoke_part#census-}"$')" "$na_l" "$bl"
 expect smoke_nonadmin_removed ascending "$na_l" "$(first_line '^ *check "non-admin: .* removed" nonadmin_remove$')" "$bl"
 # spec: tests/smoke-mavericks.sh -- smoke_fn NAME: the smoke's definition of the function NAME (one line, or up to its closing brace)
 smoke_fn() { awk -v n="$1() " 'index($0, n) == 1 { p = 1; print; if ($0 !~ /[{] *(#.*)?$/) exit; next } p { print } p && /^}/ { exit }' "$sm"; }
@@ -1933,7 +1934,7 @@ smoke_fn() { awk -v n="$1() " 'index($0, n) == 1 { p = 1; print; if ($0 !~ /[{] 
 #   and before the census, unpacked into W/img (finish returns them for the fsck job), each mounted by an attach; on each f
 #   (the mixed image's f, o, s and a new file it makes) Finder sets a label and xattr -wx the tag Parity, read back on the Mac
 xa_l=$(first_line '^for xa in ours netatalk fruit mixed; do$')
-expect smoke_xa_before_census ascending "$(first_line '^check "the mount daemon is loaded')" "$xa_l" "$(first_line '^ *parity_census_part "\${part#census-}"$')"
+expect smoke_xa_before_census ascending "$(first_line '^check "the mount daemon is loaded')" "$xa_l" "$(first_line '^ *parity_census_part "\${smoke_part#census-}"$')"
 expect smoke_xa_unpacked_into_img grep -qF 'gunzip -c "$IN/ext4-xa-$xa.img.gz" > "$W/img/ext4-xa-$xa.img"' "$sm"
 expect smoke_xa_mixed_files grep -q '^  case \$xa in mixed) xa_files="f o s new" ;; \*) xa_files=f ;; esac$' "$sm"
 expect smoke_xa_contract grep -q 'mixed) check ext4-xa-mixed.img f netatalk 1; check ext4-xa-mixed.img o ours 1; check ext4-xa-mixed.img s fruit 1' "$here/lib/check-xattrs.sh"
@@ -2082,7 +2083,7 @@ expect smoke_type_cli_apfs test "$(grep -c 'mount_type_is "$m" macfuse_apfs' "$s
 expect smoke_type_before_login ascending "$bl" "$(first_line 'mount_type_is "$mp" macfuse_ext4')"
 
 # spec: tests/smoke-mavericks.sh -- the smoke tells the census which names mode its macFUSE means, before the census
-expect smoke_names_want ascending "$(first_line 'PARITY_NAMES_WANT=exact')" "$(first_line '^ *parity_census_part "\${part#census-}"$')"
+expect smoke_names_want ascending "$(first_line 'PARITY_NAMES_WANT=exact')" "$(first_line '^ *parity_census_part "\${smoke_part#census-}"$')"
 expect smoke_names_want_by_macfuse grep -q 'if macfuse_at_least 5 5 0 5; then PARITY_NAMES_WANT=exact; else PARITY_NAMES_WANT=scanning; fi' "$sm"
 # spec: tests/lib/parity.sh syslog_since -- the smoke returns system.log from its own start (the census's window in it), not its last 3000 lines;
 #   across a turnover (the first line differs), the rest of the rotated file FIRST began, those after it, then the new one
@@ -2625,7 +2626,7 @@ expect da_eject_root_first test -n "$(smoke_fn da_eject | grep 'root_lklfuse_of 
 expect smoke_owners_served test -n "$(smoke_fn owners_case | grep 'da_served "$mp" owners "$pos"')"
 # spec: tests/smoke-mavericks.sh mountd_not_asked -- after the census, the one new step (code line) is before login's "the mount daemon was not asked": named, read once from loglog,
 #   bounded
-after=$(awk 'p && !/^ *#/ { print } index($0, "  parity_census_part \"${part#census-}\"") == 1 { p = 1 }' "$sm")
+after=$(awk 'p && !/^ *#/ { print } index($0, "  parity_census_part \"${smoke_part#census-}\"") == 1 { p = 1 }' "$sm")
 expect smoke_after_census_one_mountd test "$(printf '%s\n' "$after" | grep -c 'mountd\|mount daemon')" -eq 1
 expect smoke_before_login_not_asked test -n "$(printf '%s\n' "$after" | grep '^ *check "before login: the mount daemon was not asked" bounded 100 mountd_not_asked "$loglp"$')"
 expect smoke_before_login_loglp test -n "$(printf '%s\n' "$after" | grep 'loglog=.*loglp=$(log_pos)')"
@@ -2744,7 +2745,7 @@ tg_p=7; expect smoke_tp_gone_pid not tg
 tg_p=5 tg_m='/dev/disk9s2 on /Volumes/part two (macfuse_ext4, local)'; expect smoke_tp_gone_mounted not tg
 expect smoke_two_partitions_image test -n "$(grep -n 'gunzip -c "$IN/gpt2-ext4.img.gz" > "$tp_img"' "$sm")"
 expect smoke_two_partitions_eject test -n "$(grep -n 'check "two partitions: diskutil eject (the user'"'"'s, no sudo) takes both" da_eject "$disk" "$tp_mp1"' "$sm")"
-expect smoke_two_partitions_before_census test "$(grep -n 'gpt2-ext4.img.gz" > "$tp_img"' "$sm" | cut -d: -f1)" -lt "$(grep -n '^  parity_census_part "\${part#census-}"$' "$sm" | cut -d: -f1)"
+expect smoke_two_partitions_before_census test "$(grep -n 'gpt2-ext4.img.gz" > "$tp_img"' "$sm" | cut -d: -f1)" -lt "$(grep -n '^  parity_census_part "\${smoke_part#census-}"$' "$sm" | cut -d: -f1)"
 expect images_two_partitions test -n "$(grep -n 'sh build/linux-host.sh sh tests/lib/twopart-images.sh "$d"' "$wf")" -a -n "$(grep -n 'gzip -c "$d/gpt2-ext4.img" > "$RUNNER_TEMP/up/gpt2-ext4.img.gz"' "$wf")"
 # spec: tests/smoke-mavericks.sh i1_refused -- one image, one writer, in both orders: linuxfs mount refuses the attached image (i1_refused), and hdiutil
 #   attach of the image linuxfs mount serves fails and attaches nothing (i1_attach_refused)
@@ -2763,7 +2764,7 @@ ia_o='hdiutil: attach failed - Resource temporarily unavailable' ia_rc=1 ia_d=; 
 ia_rc=0 ia_d=/dev/disk9; expect smoke_i1_attach_refused_attached not ia
 ia_rc=0 ia_d=; expect smoke_i1_attach_refused_exit not ia
 expect smoke_i1_both_orders test -n "$(grep -n 'check "one writer: linuxfs mount of the image attached as $disk (mounted at $mp) is refused, and says so" i1_refused' "$sm")" -a -n "$(grep -n 'check "one writer: hdiutil attach of the image linuxfs mount serves fails, and attaches nothing" i1_attach_refused' "$sm")"
-expect smoke_i1_before_census test "$(grep -n 'gunzip -c "$IN/ext4.img.gz" > "$i1_img"' "$sm" | cut -d: -f1)" -lt "$(grep -n '^  parity_census_part "\${part#census-}"$' "$sm" | cut -d: -f1)"
+expect smoke_i1_before_census test "$(grep -n 'gunzip -c "$IN/ext4.img.gz" > "$i1_img"' "$sm" | cut -d: -f1)" -lt "$(grep -n '^  parity_census_part "\${smoke_part#census-}"$' "$sm" | cut -d: -f1)"
 
 # spec: tests/smoke-mavericks.sh part_runs -- LINUXFS_SMOKE_PART: all (unset or empty: today's whole smoke), smoke, census-a or census-b; anything else
 #   is refused, said, exit 1, before anything else (here, with no arguments, a part it takes ends at the 10.9 or usage skip, 77)
@@ -2774,7 +2775,13 @@ for p in "" all smoke census-a census-b; do
   (LINUXFS_SMOKE_PART=$p sh "$sm" > /dev/null 2>&1); rc=$?
   expect "smoke_part_takes_${p:-unset}" test "$rc" -eq 77
 done
-pr() { (eval "$(smoke_fn part_runs)"; part=$1; part_runs "$2"); }
+# spec: tests/smoke-mavericks.sh part_runs -- the selector, smoke_part, is set once, from LINUXFS_SMOKE_PART, before the smoke's start (PARITY_T0), and nothing
+#   in the smoke or the parity library assigns it, or a bare part, again: a later part= (the encrypted APFS section's partition once) would
+#   silently change what runs and what finish returns
+expect smoke_part_set_once test "$(grep -cE '(^|[^a-z_])smoke_part=' "$sm")" -eq 1
+expect smoke_part_set_first ascending "$(first_line '^smoke_part=\${LINUXFS_SMOKE_PART:-all}$')" "$(first_line '^part_runs() ')" "$(first_line '^PARITY_T0=')"
+expect smoke_part_no_bare_part test -z "$(grep -nE '(^|[^a-z_])part=' "$sm" "$here"/lib/*.sh)"
+pr() { (eval "$(smoke_fn part_runs)"; smoke_part=$1; part_runs "$2"); }
 expect smoke_part_all_smoke pr all smoke
 expect smoke_part_all_census pr all census
 expect smoke_part_smoke_smoke pr smoke smoke
@@ -2785,7 +2792,7 @@ expect smoke_part_b_census pr census-b census
 expect smoke_part_b_no_smoke not pr census-b smoke
 # spec: tests/smoke-mavericks.sh part_returns -- a census part returns only the images its census wrote in W/img (census_unicode's census-ext4 and
 #   da-ext4-names), never the plain ones the smoke part returns: no two parts upload one name
-prt() { (eval "$(smoke_fn part_returns)"; part=$1; part_returns "/w/img/$2"); }
+prt() { (eval "$(smoke_fn part_returns)"; smoke_part=$1; part_returns "/w/img/$2"); }
 expect smoke_returns_all_plain prt all ext4.img
 expect smoke_returns_smoke_plain prt smoke ext4.img
 expect smoke_returns_smoke_da prt smoke da-ext4.img
@@ -2805,7 +2812,7 @@ expect smoke_guards_closed test "$(grep -c '^if part_runs \(smoke\|census\); the
 expect smoke_guards_named test -z "$(printf '%s\n' "$guards" | awk '$3 != $4')"
 guards_flat() { printf '%s\n' "$guards" | awk 'NR > 1 && $1 < e { exit 1 } { e = $2 }'; }
 expect smoke_guards_flat guards_flat
-expect smoke_census_guard test "$(guard_at "$(first_line '^  parity_census_part "\${part#census-}"$')")" = census
+expect smoke_census_guard test "$(guard_at "$(first_line '^  parity_census_part "\${smoke_part#census-}"$')")" = census
 expect smoke_census_a_image_guard test "$(guard_at "$(first_line 'PARITY_UNICODE_EXT4=census-ext4')")" = census
 expect smoke_nonadmin_guard test "$(guard_at "$na_l")" = smoke
 expect smoke_before_login_guard test "$(guard_at "$bl")" = smoke
@@ -2850,5 +2857,8 @@ to() { printf '%s\n' "$g" | sed -n "s/^          - { part: $1, timeout: \([0-9]*
 mins=$(unset PARITY_CENSUS_MIN_A PARITY_CENSUS_MIN_B; . "$here/lib/parity.sh"; echo "$PARITY_CENSUS_MIN_A $PARITY_CENSUS_MIN_B")
 expect census_a_fits test $((7 + ${mins% *} + 11 + 1 + 5)) -le $(($(to census-a) * 11 / 12))
 expect census_b_fits test $((7 + ${mins#* } + 11 + 1 + 5)) -le $(($(to census-b) * 11 / 12))
-expect smoke_part_timeout test "$(to smoke)" -ge 52
+# spec: .github/workflows/on-mavericks.yml guest -- the smoke's own sections have no total bound, only each wait's: its leg gets census-a's 90, which sets the wall time anyway
+expect smoke_part_timeout test "$(to smoke)" -eq "$(to census-a)"
+# spec: .github/workflows/on-mavericks.yml guest -- census-b's census writes no image in W/img or OUT: its leg uploads no images-after (no warning on every green run)
+expect workflow_census_b_no_images_upload has "$g" "^        if: always() && matrix.part != 'census-b'$"
 test "$fails" -eq 0
