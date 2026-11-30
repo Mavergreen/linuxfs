@@ -201,13 +201,24 @@ blksize_is() {  # MOUNTPOINT
   bf=$1/.VolumeIcon.icns; test -e "$bf" || bf=$1
   bk=$(stat -f %k "$bf" 2>&1); echo "stat -f %k $bf: $bk"; test "$bk" = 65536
 }
-# spec: docs/DETAILS.md "How disks are mounted" -- blocksize=65536 leaves a volume's capacity the filesystem's own: df -k's total
-#       (statfs's f_blocks x f_bsize, what Finder shows too) is at most IMAGE's size and at least 85% of it (ext4's journal and
-#       inode tables, about 7% of a 128 MiB image); a block size taken from the mount option would make it 16 or 64 times that
-df_total_fits() {  # MOUNTPOINT IMAGE
-  dt=$(df -k "$1" | awk 'NR == 2 { print $2 }') isz=$(stat -f %z "$2")
-  echo "df -k $1: total ${dt:-none} KiB; $2: $((isz / 1024)) KiB"; df -k "$1"
-  test -n "$dt" && test "$dt" -le $((isz / 1024)) && test $((dt * 100)) -ge $((isz / 1024 * 85))
+# spec: docs/DETAILS.md "How disks are mounted" -- blocksize=65536 leaves a volume's capacity the filesystem's own. df -k's total is
+#       statfs's f_blocks x f_bsize; Linux's ext4 statfs makes f_blocks s_blocks_count less s_overhead_clusters, which mke2fs
+#       records in the superblock (fs/ext4/super.c ext4_statfs; a 0 there would mean the kernel's own estimate, so it is refused),
+#       and f_bsize the block size, and lklfuse passes both on as they are. So the total must be exactly that, read from IMAGE's
+#       superblock (byte 1024: s_blocks_count_lo 0x04, s_log_block_size 0x18, s_feature_incompat 0x60, s_feature_ro_compat 0x64,
+#       s_blocks_count_hi 0x150 with 64bit 0x80, s_overhead_clusters 0x248; bigalloc, ro_compat 0x200, counts clusters and is
+#       refused). The 1 KiB allowed is df's own rounding should the kernel report 512-byte units; a block size taken from the
+#       mount option would make it 16 or 64 times as much.
+df_total_exact() {  # MOUNTPOINT IMAGE
+  sbf() { od -An -t"u$2" -j $((1024 + $1)) -N"$2" "$IMG" | tr -d ' '; }
+  IMG=$2 dt=$(df -k "$1" | awk 'NR == 2 { print $2 }')
+  sb_lo=$(sbf 4 4) sb_lbs=$(sbf 24 4) sb_inc=$(sbf 96 4) sb_ro=$(sbf 100 4) sb_hi=$(sbf 336 4) sb_ov=$(sbf 584 4)
+  test $((sb_inc & 128)) -ne 0 || sb_hi=0
+  sb_kib=$(( ((sb_hi * 4294967296 + sb_lo) - sb_ov) * (1024 << sb_lbs) / 1024 ))
+  echo "df -k $1: total ${dt:-none} KiB; $2's superblock: $sb_lo + $sb_hi<<32 blocks of $((1024 << sb_lbs)) bytes, $sb_ov overhead: $sb_kib KiB"; df -k "$1"
+  test "$sb_ov" -gt 0 || { echo "no s_overhead_clusters in the superblock"; return 1; }
+  test $((sb_ro & 512)) -eq 0 || { echo "bigalloc: the counts are clusters"; return 1; }
+  test -n "$dt" && test "$dt" -ge $((sb_kib - 1)) && test "$dt" -le $((sb_kib + 1))
 }
 mount_type_is() {  # MOUNTPOINT TYPE: mount shows MOUNTPOINT as (TYPE, ...); prints mount's line for it
   l=$(mount | grep -F " on $1 ("); echo "$l"
@@ -280,7 +291,7 @@ for fs in $imgfs; do
   check "$fs: linuxfs mount" bounded 600 "$L" mount "$img" "$m"
   check "$fs: mount shows it as $(type_of "$fs")" mount_type_is "$m" "$(type_of "$fs")"
   check "$fs: it reads in 64 KiB blocks (macFUSE's blocksize=65536: st_blksize 65536)" blksize_is "$m"
-  if test "$fs" = ext4; then check "ext4: df -k's total is the filesystem's own size: at most the image's, at least 85% of it" df_total_fits "$m" "$img"; fi
+  if test "$fs" = ext4; then check "ext4: df -k's total is exactly the superblock's blocks less its overhead (the filesystem's own size)" df_total_exact "$m" "$img"; fi
   echo "# $fs: lklfuse's names: $(names_mode "$fs.img")"
   if macfuse_at_least 5 5 0 5; then check "$fs: with macFUSE 5.5.0-mavericks.5 or later, lklfuse finds names exactly (-o nonorm_insensitive)" names_are "$fs.img" exact
   else check "$fs: with a macFUSE before 5.5.0-mavericks.5, lklfuse scans for names (no -o nonorm_insensitive, which it would refuse)" names_are "$fs.img" scanning; fi
