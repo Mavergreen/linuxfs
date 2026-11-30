@@ -10,6 +10,7 @@
 #          default /work/gate0-linux/out/lklfuse) with build/build-lkl-linux.sh when it is missing.
 set -u
 F=${1:-$(cd "$(dirname "$0")" && pwd)/fixtures/apfs}
+. "$(cd "$(dirname "$0")" && pwd)/lib/fuse-answers.sh"
 LKLFUSE=${LKLFUSE:-/work/gate0-linux/out/lklfuse}
 [ "$(uname -s)" = Linux ] || { echo "apfs-fixtures-linux.sh: Linux host only" >&2; exit 77; }
 [ -c /dev/fuse ] || { echo "apfs-fixtures-linux.sh: no /dev/fuse (LINUX_HOST_FUSE=1?)" >&2; exit 77; }
@@ -36,10 +37,8 @@ P
   else "$LKLFUSE" -f -o "$1" "$2" "$MNT" > "$W/log" 2>&1 &
   fi
   pid=$!
-  # platform: lklfuse puts up its FUSE mount before LKL mounts the disk: mounted once LKL answers, not before
-  # platform: a refused mount comes down while lklfuse lives on, leaving the bare directory, so one look must both
-  #           reach the mount and be answered: statfs on it is FUSE's (0x65735546) only when lklfuse answered it
-  i=0; until test "$(timeout 10 stat -f -c %t "$MNT" 2>/dev/null)" = 65735546 && kill -0 "$pid" 2>/dev/null; do
+  # spec: tests/lib/fuse-answers.sh fuse_answers -- mounted once LKL answers, not before, and a refused mount not at all
+  i=0; until fuse_answers "$MNT" "$pid"; do
     i=$((i + 1)); { [ $i -le 200 ] && kill -0 "$pid" 2>/dev/null; } || { wait "$pid"; pid=; return 1; }; sleep 0.1
   done
 }
