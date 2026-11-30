@@ -2000,34 +2000,38 @@ test "$(cat "$T/bki.arg")" = "$T/bkm"; expect smoke_blksize_root_when_no_icon te
 bki_k=4096; expect smoke_blksize_default not bki
 : > "$T/bkm/.VolumeIcon.icns"; bki_k=65536; bki
 test "$(cat "$T/bki.arg")" = "$T/bkm/.VolumeIcon.icns"; expect smoke_blksize_icon test $? = 0
-# spec: tests/smoke-mavericks.sh df_total_exact -- df_total_exact MP IMAGE: df -k's total is exactly IMAGE's ext4 superblock's
-#       (s_blocks_count - s_overhead_clusters) x block size, in KiB, give or take 1; no overhead count, or bigalloc, is a failure
-sb() { # FILE BLOCKS_LO BLOCKS_HI LOG_BLOCK_SIZE OVERHEAD INCOMPAT RO_COMPAT: a 2 KiB file holding an ext4 superblock with those fields
-  perl -e 'my ($f, $lo, $hi, $lbs, $ov, $inc, $ro) = @ARGV; $_ = oct($_) for $inc, $ro; my $sb = "\0" x 1024;
-    substr($sb, 0x04, 4) = pack("V", $lo); substr($sb, 0x18, 4) = pack("V", $lbs); substr($sb, 0x38, 2) = pack("v", 0xef53);
-    substr($sb, 0x60, 4) = pack("V", $inc); substr($sb, 0x64, 4) = pack("V", $ro); substr($sb, 0x150, 4) = pack("V", $hi);
-    substr($sb, 0x248, 4) = pack("V", $ov); open(F, ">", $f) or die; print F "\0" x 1024, $sb; close F' "$@"
-}
-dte() { (eval "$(smoke_fn df_total_exact)"; df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x %s 10 20 1%% /mp\n' "$dte_t"; }; df_total_exact /mp "$T/sb.img") > /dev/null 2>&1; }
-sb "$T/sb.img" 131072 0 0 13869 0x22c2 0
-dte_t=117203; expect smoke_df_total_exact dte
-dte_t=117204; expect smoke_df_total_one_over dte
-dte_t=117205; expect smoke_df_total_two_over not dte
-dte_t=117201; expect smoke_df_total_two_under not dte
+# spec: tests/smoke-mavericks.sh ext4_df_kib -- ext4_df_kib IMAGE: the kernel's f_blocks in KiB and its overhead, counted from the image
+#       alone as ext4_calculate_overhead counts them, agree with mke2fs's own count on every layout of tests/fixtures/ext4-overhead
+#       (tests/lib/ext4-overhead-images.sh); bigalloc, meta_bg and an external journal are refused, not guessed
+eo=$here/fixtures/ext4-overhead
+while read -r eo_n eo_ov eo_kib; do
+  gunzip -c "$eo/$eo_n.img.gz" > "$T/eo.img"
+  eo_got=$( (eval "$(smoke_fn ext4_df_kib)"; ext4_df_kib "$T/eo.img") 2>&1)
+  expect "smoke_ext4_df_kib_$eo_n" test "$eo_got" = "$eo_kib $eo_ov $eo_ov"
+done < "$eo/expected.txt"
+expect smoke_ext4_df_kib_layouts test "$(grep -c . "$eo/expected.txt")" -ge 8
+# spec: tests/smoke-mavericks.sh ext4_df_kib -- eo_bit OFFSET BITS: the default image with BITS ORed into one superblock field, refused
+eo_bit() { gunzip -c "$eo/default-1k.img.gz" > "$T/eo.img"; perl -e 'open(F, "+<", $ARGV[0]) or die; binmode F; seek(F, 1024 + $ARGV[1], 0); read(F, my $b, 4);
+  seek(F, 1024 + $ARGV[1], 0); print F pack("V", unpack("V", $b) | $ARGV[2]); close F' "$T/eo.img" "$1" "$2"; (eval "$(smoke_fn ext4_df_kib)"; ext4_df_kib "$T/eo.img") > /dev/null 2>&1; }
+expect smoke_ext4_df_kib_bigalloc not eo_bit 100 512
+expect smoke_ext4_df_kib_meta_bg not eo_bit 96 16
+gunzip -c "$eo/default-1k.img.gz" > "$T/eo.img"; perl -e 'open(F, "+<", $ARGV[0]) or die; seek(F, 1024 + 0xe0, 0); print F pack("V", 0); close F' "$T/eo.img"
+expect smoke_ext4_df_kib_external_journal not sh -c '(eval "$1"; ext4_df_kib "$2") > /dev/null 2>&1' _ "$(smoke_fn ext4_df_kib)" "$T/eo.img"
+: > "$T/eo.img"; expect smoke_ext4_df_kib_not_ext4 not sh -c '(eval "$1"; ext4_df_kib "$2") > /dev/null 2>&1' _ "$(smoke_fn ext4_df_kib)" "$T/eo.img"
+# spec: tests/smoke-mavericks.sh df_total_exact -- df_total_exact MP KIB: df -k's total is exactly KIB; nothing given is a failure
+dte() { (eval "$(smoke_fn df_total_exact)"; df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x %s 10 20 1%% /mp\n' "$dte_t"; }; df_total_exact /mp "$dte_k") > /dev/null 2>&1; }
+dte_k=117203 dte_t=117203; expect smoke_df_total_exact dte
+dte_t=117204; expect smoke_df_total_one_over not dte
+dte_t=117202; expect smoke_df_total_one_under not dte
 dte_t=131072; expect smoke_df_total_overhead_kept not dte
-dte_t=$((117203 * 64)); expect smoke_df_total_scaled not dte
+dte_t=$((117203 * 16)); expect smoke_df_total_scaled_16 not dte
+dte_t=$((117203 * 64)); expect smoke_df_total_scaled_64 not dte
 dte_t=; expect smoke_df_total_missing not dte
-sb "$T/sb.img" 32768 0 2 1234 0x2c2 0
-dte_t=$(((32768 - 1234) * 4)); expect smoke_df_total_4k dte
-sb "$T/sb.img" 1016 1 2 16 0x242 0
-dte_t=4000; expect smoke_df_total_hi_ignored_without_64bit dte
-sb "$T/sb.img" 1016 1 2 16 0x22c2 0
-dte_t=$(((4294967296 + 1000) * 4)); expect smoke_df_total_hi_with_64bit dte
-dte_t=4000; expect smoke_df_total_hi_with_64bit_not_lo_alone not dte
-sb "$T/sb.img" 131072 0 0 0 0x22c2 0
-dte_t=131072; expect smoke_df_total_no_overhead_count not dte
-sb "$T/sb.img" 131072 0 0 13869 0x22c2 0x200
-dte_t=117203; expect smoke_df_total_bigalloc not dte
+dte_k= dte_t=117203; expect smoke_df_total_no_expectation not dte
+# spec: tests/smoke-mavericks.sh ext4_df_kib -- the expectation is read from the ext4 image before linuxfs mounts it (a read-write
+#       mount may rewrite the superblock's overhead with the kernel's own)
+eo_l=$(grep -n 'e4=$(ext4_df_kib "$img")' "$sm" | head -n 1 | cut -d: -f1); eo_m=$(grep -n 'check "$fs: linuxfs mount" bounded 600' "$sm" | head -n 1 | cut -d: -f1)
+expect smoke_ext4_df_kib_before_mount test -n "$eo_l" -a -n "$eo_m" -a "${eo_l:-0}" -lt "${eo_m:-0}"
 # spec: tests/smoke-mavericks.sh nonadmin_make -- nonadmin_make IMAGE and nonadmin_remove, with dscl, sudo and mount stubbed (calls in $T/na.calls)
 nam() {
   ( eval "$(smoke_fn nonadmin_make)"; eval "$(smoke_fn nonadmin_remove)"
