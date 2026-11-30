@@ -240,7 +240,7 @@ jobs:
               elif sh tests/lib/check-fs.sh "$fs" "$img"; then echo "ok - $img is clean ($fs)"
               else echo "not ok - $img is not clean ($fs)"; rc=1; fi
             done
-            # spec: tests/lib/parity.sh census_unicode -- item 1 on disk: each name the census wrote on census-ext4 (census-a's own image,
+            # spec: tests/lib/parity.sh census_unicode -- item 1 on disk: each name the census wrote on census-ext4 (the image census-a has to itself,
             #       PARITY_UNICODE_EXT4) is NFC bytes, and da-ext4-names keeps its Linux-made forms (--kept); the census lists them in IMG.names
             for c in census-ext4 da-ext4-names; do
               img=$1/$c.img

@@ -2861,4 +2861,9 @@ expect census_b_fits test $((7 + ${mins#* } + 11 + 1 + 5)) -le $(($(to census-b)
 expect smoke_part_timeout test "$(to smoke)" -eq "$(to census-a)"
 # spec: .github/workflows/on-mavericks.yml guest -- census-b's census writes no image in W/img or OUT: its leg uploads no images-after (no warning on every green run)
 expect workflow_census_b_no_images_upload has "$g" "^        if: always() && matrix.part != 'census-b'$"
+# platform: sh -c '...' takes its script as one single-quoted word, so a quote inside it (an apostrophe in a comment) ends the
+#           script early and passes the rest as arguments: the fsck job's container script once got "image," as its image directory
+sq=$(awk "/sh -c '\$/ { inq = 1; next } inq && /^ *[a-z].*' _ / { inq = 0; next } inq && /'/ { print FILENAME \":\" FNR }" "$wf")
+expect workflow_sh_c_scripts_have_no_inner_quote test -z "$sq"
+test -z "$sq" || echo "# a quote inside an sh -c script: $sq"
 test "$fails" -eq 0
