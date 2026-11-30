@@ -79,10 +79,12 @@ tab=$(printf '\t')
 #       an lsof that failed), so it shows beside the check that follows the settle
 ok() { settle_flush; n=$((n + 1)); echo "ok $n - $1"; }
 notok() { settle_flush; n=$((n + 1)); echo "not ok $n - $1"; bad=1; }
+# spec: tests/parity-test.sh smoke_check_log_kept -- the step's log is named before it runs (CK_LOG): settle_flush, in ok and notok, may say a
+#       not ok first, which takes a number of its own
 check() {
-  what=$1; shift
-  if "$@" > "$W/step-$((n + 1)).log" 2>&1; then ok "$what"; return 0; fi
-  notok "$what (log follows)"; sed 's/^/# /' "$W/step-$n.log"; return 1
+  what=$1; shift; CK_LOG=$W/step-$((n + 1)).log; ck_log=$CK_LOG
+  if "$@" > "$ck_log" 2>&1; then ok "$what"; return 0; fi
+  notok "$what (log follows)"; sed 's/^/# /' "$ck_log"; return 1
 }
 # spec: tests/parity-test.sh smoke_die_before_setup -- a die before finish can run (finish_ready: W made afresh and CRASH0 taken) only says why and exits
 die() { notok "$1"; test -n "${finish_ready:-}" || exit 1; finish; }
@@ -429,9 +431,16 @@ login_eject() {  # whole disk: ejected, and no _linuxfs lklfuse within 10 s
 # spec: tests/parity-test.sh da_cycle_eject_split -- da_eject whole disk, mount point: the user's eject (no sudo); first, for da_lklfuse_gone, whether MP was mounted (ej_was) and the
 #   pids of the lklfuse serving it (ej_pids: root's mount's, by its record; else the user path's, by its command)
 da_eject() {
+  da_settle_others "$1" "$2"
   ej_was=$(mount | grep -F " on $2 (")
   ej_pids=$(root_lklfuse_of "$2"); test -n "$ej_pids" || ej_pids=$(lklfuse_on "$2" | awk '{ print $2 }')
   bo_was=$ej_was; busy_once "$2" "$1" diskutil eject "$1"; ej_rc=$?; bo_was=; return "$ej_rc"
+}
+# spec: tests/parity-test.sh smoke_da_eject_settles_each -- da_settle_others DISK MP: an eject takes every volume of the disk, so each mounted partition
+#   but MP (which busy_once settles) is settled too
+da_settle_others() {
+  mount | awk -v d="/dev/${1#/dev/}s" 'index($1, d) == 1 && substr($1, length(d) + 1) ~ /^[0-9]+$/ { sub(/^[^ ]* on /, ""); sub(/ \([^(]*$/, ""); print }' |
+    while IFS= read -r dso_m; do test "$dso_m" = "$2" || settle "$dso_m"; done
 }
 pid_gone() { while ps -p "$1" > /dev/null 2>&1; do sleep 0.1; done; }  # PID
 # spec: tests/parity-test.sh smoke_lklfuse_gone_no_pids -- da_lklfuse_gone MP: after da_eject, each of its ej_pids gone (30 s each), and no lklfuse whose command ends in MP within 10 s;
@@ -601,7 +610,7 @@ da_cycle() {
   check "$tag: no ?owner= entry for $mp (DiskArbitration ties it to $dev)" bounded 300 no_owner_pseudo "$mp" "$pos"
   check "$tag: diskutil info $mp names $dev" bounded 300 da_info_node "$mp" "$dev"
   # spec: tests/smoke-mavericks.sh mountd_unshared_peer -- once a smoke: the first ext4 cycle's
-  if test "$nm.$via" = ext4.raw; then check "$tag: the mount daemon's peer is the console user outside admin_group, and gets .fseventsd" bounded 300 mountd_unshared_peer "$dev" "$pos"; sed -n 's/^\.fseventsd on /# .fseventsd on /p' "$W/step-$n.log"; fi
+  if test "$nm.$via" = ext4.raw; then check "$tag: the mount daemon's peer is the console user outside admin_group, and gets .fseventsd" bounded 300 mountd_unshared_peer "$dev" "$pos"; sed -n 's/^\.fseventsd on /# .fseventsd on /p' "$CK_LOG"; fi
   check "$tag: diskutil info shows the personality $want, Type (Bundle) macfuse_$nm, Name (User Visible) '$(fsname_of "$nm")' and Mounted: Yes" persona_is "$dev" "$want" "$nm"
   check "$tag: mount shows it as macfuse_$nm" mount_type_is "$mp" "macfuse_$nm"
   check "$tag: no lklfuse runs as root" no_root_lklfuse
@@ -754,7 +763,7 @@ if gunzip -c "$IN/ext4.img.gz" > "$i1_img"; then
   if check "one writer: linuxfs mount of the image" bounded 600 "$L" mount "$i1_img" "$i1_mp"; then
     check "one writer: hdiutil attach of the image linuxfs mount serves fails, and attaches nothing" i1_attach_refused
     cleanup_disk
-    settle "$i1_mp"; check "one writer: linuxfs unmount" bounded 600 "$L" unmount "$i1_mp"
+    settle "$i1_mp" > /dev/null; check "one writer: linuxfs unmount" bounded 600 "$L" unmount "$i1_mp"
   fi
 else notok "one writer: cannot unpack $IN/ext4.img.gz"; fi
 rm -f "$i1_img"
