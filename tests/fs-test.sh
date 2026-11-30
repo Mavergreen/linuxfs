@@ -119,8 +119,8 @@ echo "args: $*" >> "$STUB_LOG"; echo "HOME=$HOME DA=${LINUXFS_DA:-} PATH=$PATH" 
 given=
 case " $* " in *" --password-stdin "*) IFS= read -r given; echo "stdin: $given" >> "$STUB_LOG" ;; esac
 [ "$given" = "$STUB_PW" ] && exit 0
-if [ -n "$given" ]; then echo "linuxfs: wrong password for /dev/disk9 (hint: blue)" >&2
-else echo "linuxfs: /dev/disk9 is an encrypted volume (hint: blue)" >&2; fi
+if [ -n "$given" ]; then echo "linuxfs: wrong password for /dev/disk909 (hint: blue)" >&2
+else echo "linuxfs: /dev/disk909 is an encrypted volume (hint: blue)" >&2; fi
 exit 4
 EOS
 cat > "$M/dialog" <<'EOS'
@@ -141,28 +141,28 @@ kc() { # MODE...: starts the stand-in keeper (logging to $M/kc.log); stop with k
   i=0; while [ ! -e "$SOCK.ready" ] && [ "$(echo "$*" | cut -c1-5)" != stale ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; }
 kcstop() { kill "$KCPID" 2>/dev/null; wait "$KCPID" 2>/dev/null; }
 # spec: tools/fs.c mount_role -- the user path exits 0 only with the mount in the table: LINUXFS_MNTTAB (TYPE<TAB>FROM<TAB>ON<TAB>OWNER
-#       lines, last on top) stands in for it; by default it holds the stand-in CLI's mount of disk9 on /tmp/m (an inner env names another)
-printf 'macfuse_ext4\t/dev/disk9\t/tmp/m\t%s\n' "$(id -u)" > "$M/mnttab"
+#       lines, last on top) stands in for it; by default it holds the stand-in CLI's mount of disk909 on /tmp/m (an inner env names another)
+printf 'macfuse_ext4\t/dev/disk909\t/tmp/m\t%s\n' "$(id -u)" > "$M/mnttab"
 mt() { # ARGS...: the mount role with a bare environment, HOME unset, the stand-ins in place
   rm -f "$M/log" "$M/log.n"
   env -u HOME STUB_LOG="$M/log" LINUXFS_CLI="$M/cli" LINUXFS_DIALOG="$M/dialog" LINUXFS_KEYCHAIN_SOCK="$SOCK" LINUXFS_MNTTAB="$M/mnttab" "$@"; }
 rm -f "$SOCK"
-mt "$MD" -o nodev -o noowners /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
-[ $rc = 0 ] && grep -qx 'args: da-mount /dev/disk9 /tmp/m' "$M/log"; ok $? "mount runs 'da-mount DEV MNT' for -o nodev -o noowners (rc $rc: $(head -1 "$M/log" 2>/dev/null))"
+mt "$MD" -o nodev -o noowners /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
+[ $rc = 0 ] && grep -qx 'args: da-mount /dev/disk909 /tmp/m' "$M/log"; ok $? "mount runs 'da-mount DEV MNT' for -o nodev -o noowners (rc $rc: $(head -1 "$M/log" 2>/dev/null))"
 grep -q "^HOME=$PWHOME DA=1 PATH=/usr/bin:/bin:/usr/sbin:/sbin\$" "$M/log"; ok $? "the CLI gets HOME from passwd ($PWHOME), LINUXFS_DA=1 and the bare PATH ($(sed -n 2p "$M/log" 2>/dev/null))"
 # spec: docs/DETAILS.md "Ownership" -- owners (an /etc/fstab or vsdb entry's, which DiskArbitration puts after its own noowners)
 #       is passed on as --owners: the CLI then shows Linux's ids, with the kernel checking them (default_permissions)
-mt "$MD" -o nodev -o owners /dev/disk9 /tmp/m >/dev/null 2>&1
-grep -qx 'args: da-mount --owners /dev/disk9 /tmp/m' "$M/log"; ok $? "-o owners adds --owners ($(head -1 "$M/log" 2>/dev/null))"
-mt "$MD" -o nodev -o noowners -o nosuid -o owners /dev/disk9 /tmp/m >/dev/null 2>&1
-grep -qx 'args: da-mount --owners /dev/disk9 /tmp/m' "$M/log"; ok $? "noowners then owners (DiskArbitration's order): --owners ($(head -1 "$M/log" 2>/dev/null))"
-mt "$MD" -o rdonly /dev/disk9 /tmp/m >/dev/null 2>&1
-grep -qx 'args: da-mount --ro /dev/disk9 /tmp/m' "$M/log"; ok $? "-o rdonly adds --ro"
-mt "$MD" -o owners,rdonly /dev/disk9 /tmp/m >/dev/null 2>&1
-grep -qx 'args: da-mount --ro --owners /dev/disk9 /tmp/m' "$M/log"; ok $? "owners with rdonly: --ro --owners ($(head -1 "$M/log" 2>/dev/null))"
+mt "$MD" -o nodev -o owners /dev/disk909 /tmp/m >/dev/null 2>&1
+grep -qx 'args: da-mount --owners /dev/disk909 /tmp/m' "$M/log"; ok $? "-o owners adds --owners ($(head -1 "$M/log" 2>/dev/null))"
+mt "$MD" -o nodev -o noowners -o nosuid -o owners /dev/disk909 /tmp/m >/dev/null 2>&1
+grep -qx 'args: da-mount --owners /dev/disk909 /tmp/m' "$M/log"; ok $? "noowners then owners (DiskArbitration's order): --owners ($(head -1 "$M/log" 2>/dev/null))"
+mt "$MD" -o rdonly /dev/disk909 /tmp/m >/dev/null 2>&1
+grep -qx 'args: da-mount --ro /dev/disk909 /tmp/m' "$M/log"; ok $? "-o rdonly adds --ro"
+mt "$MD" -o owners,rdonly /dev/disk909 /tmp/m >/dev/null 2>&1
+grep -qx 'args: da-mount --ro --owners /dev/disk909 /tmp/m' "$M/log"; ok $? "owners with rdonly: --ro --owners ($(head -1 "$M/log" 2>/dev/null))"
 # spec: docs/DETAILS.md "Ownership" -- mount -u (vsdbutil's, after diskutil enableOwnership) cannot be done: macFUSE's kernel refuses MNT_UPDATE
 #       (ENOTSUP). It is refused before the CLI runs, rather than taken for a second mount on the same mount point
-mt "$MD" -o perm,nosuid,nodev,update /dev/disk9 /tmp/m >/dev/null 2>"$M/err"; rc=$?
+mt "$MD" -o perm,nosuid,nodev,update /dev/disk909 /tmp/m >/dev/null 2>"$M/err"; rc=$?
 [ $rc = 1 ] && [ ! -s "$M/log" ] && grep -q 'update' "$M/err"; ok $? "an update is refused without running the CLI (rc $rc: $(cat "$M/err"))"
 # spec: tools/fs.c -- a CLI exit other than 4 is the mount's exit
 cat > "$M/cli7" <<'EOS'
@@ -170,11 +170,11 @@ cat > "$M/cli7" <<'EOS'
 exit 7
 EOS
 chmod +x "$M/cli7"
-env -u HOME LINUXFS_CLI="$M/cli7" "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+env -u HOME LINUXFS_CLI="$M/cli7" "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 [ $rc = 7 ]; ok $? "the CLI's exit status is the mount's (rc $rc)"
 # spec: tools/fs.c -- encrypted: the keeper has nothing, the dialog gives pw and says remember
 kc none
-mt env STUB_PW=pw DLG_PWS=pw "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS=pw "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 0 ]; ok $? "an encrypted volume with a right dialog password mounts (rc $rc)"
 grep -qF 'dialog: ' "$M/log" && grep 'dialog: ' "$M/log" | grep -q 'Hint: blue'; ok $? "the dialog's message carries Hint: blue ($(grep 'dialog: ' "$M/log"))"
@@ -182,56 +182,56 @@ grep 'dialog: ' "$M/log" | grep -qF "$(printf 'Enter the password for \342\200\2
 grep -qx 'stdin: pw' "$M/log"; ok $? "the rerun gets pw on stdin"
 [ "$(grep -c '^args:' "$M/log")" = 2 ]; ok $? "the CLI ran twice"
 ! grep '^args:' "$M/log" | grep -q 'pw' || false; ok $? "no args line holds the password"
-grep -qx 'find disk9' "$M/kc.log" && grep -qx 'save disk9 pw' "$M/kc.log"; ok $? "the keeper got find, then save disk9 pw ($(tr '\n' ';' < "$M/kc.log"))"
+grep -qx 'find disk909' "$M/kc.log" && grep -qx 'save disk909 pw' "$M/kc.log"; ok $? "the keeper got find, then save disk909 pw ($(tr '\n' ';' < "$M/kc.log"))"
 # spec: tools/fs.c -- remembered once only: no save
 kc none
-mt env STUB_PW=pw DLG_PWS=pw DLG_MODE=once "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS=pw DLG_MODE=once "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 0 ] && ! grep -q '^save' "$M/kc.log"; ok $? "a password given 'once' is not saved"
 # spec: tools/fs.c -- the keeper offers the right password: silent
 kc saved pw
-mt env STUB_PW=pw "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 0 ] && ! grep -q '^dialog' "$M/log" && grep -qx 'stdin: pw' "$M/log"; ok $? "a saved right password mounts with no dialog (rc $rc)"
 # spec: tools/fs.c -- the keeper's saved password is wrong: forget, then the dialog
 kc saved old
-mt env STUB_PW=pw DLG_PWS=pw "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS=pw "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
-[ $rc = 0 ] && grep -qx 'forget disk9' "$M/kc.log" && grep -q '^dialog' "$M/log" && grep -qx 'stdin: old' "$M/log"; ok $? "a wrong saved password is forgotten, then the dialog runs (rc $rc; $(tr '\n' ';' < "$M/kc.log"))"
+[ $rc = 0 ] && grep -qx 'forget disk909' "$M/kc.log" && grep -q '^dialog' "$M/log" && grep -qx 'stdin: old' "$M/log"; ok $? "a wrong saved password is forgotten, then the dialog runs (rc $rc; $(tr '\n' ';' < "$M/kc.log"))"
 # spec: tools/fs.c -- an offered wrong password is not forgotten
 kc offered old
-mt env STUB_PW=pw DLG_PWS=pw DLG_MODE=once "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS=pw DLG_MODE=once "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 0 ] && ! grep -q '^forget' "$M/kc.log"; ok $? "a wrong offered password is not forgotten"
 # spec: tools/fs.c -- a wrong dialog password, then a right one: the second message starts Wrong password.
 kc none
-mt env STUB_PW=pw DLG_PWS="bad pw" DLG_MODE=once "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS="bad pw" DLG_MODE=once "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 0 ] && grep 'dialog: ' "$M/log" | sed -n 2p | grep -q '| Wrong password\. Hint: blue'; ok $? "after a wrong try the message starts 'Wrong password.' ($(grep 'dialog: ' "$M/log" | sed -n 2p))"
 # spec: tools/fs.c -- three wrong tries: three dialogs, exit 4
 kc none
-mt env STUB_PW=pw DLG_PWS="a b c d" DLG_MODE=once "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS="a b c d" DLG_MODE=once "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 4 ] && [ "$(grep -c '^dialog' "$M/log")" = 3 ]; ok $? "three wrong passwords: three dialogs, exit 4 (rc $rc)"
 # spec: tools/fs.c -- Cancel
 kc none
-mt env STUB_PW=pw DLG_CANCEL=1 "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_CANCEL=1 "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 4 ] && [ "$(grep -c '^args:' "$M/log")" = 1 ]; ok $? "Cancel exits 4 and the CLI ran once (rc $rc)"
 # spec: tools/fs.c -- no keeper at all, and a stale socket: the dialog still runs, quickly
 rm -f "$SOCK"
-mt env STUB_PW=pw DLG_PWS=pw "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS=pw "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && grep -q '^dialog' "$M/log"; ok $? "no keeper: the dialog runs (rc $rc)"
 kc stale; t0=$(date +%s)
-mt env STUB_PW=pw DLG_PWS=pw "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS=pw "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 t1=$(date +%s)
 [ $rc = 0 ] && grep -q '^dialog' "$M/log" && [ $((t1 - t0)) -lt 6 ]; ok $? "a stale socket: the dialog runs, in $((t1 - t0)) s (rc $rc)"
 kc hang; t0=$(date +%s)
-mt env STUB_PW=pw DLG_PWS=pw DLG_MODE=once "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS=pw DLG_MODE=once "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 t1=$(date +%s); kcstop
 [ $rc = 0 ] && grep -q '^dialog' "$M/log" && [ $((t1 - t0)) -lt 8 ]; ok $? "a keeper that never answers: the dialog runs after the 5 s deadline, in $((t1 - t0)) s (rc $rc)"
 kc hang; t0=$(date +%s)
-mt env STUB_PW=pw DLG_PWS=pw DLG_MODE=remember "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS=pw DLG_MODE=remember "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 t1=$(date +%s); kcstop
 [ $rc = 0 ] && [ $((t1 - t0)) -lt 8 ]; ok $? "a hung keeper and 'remember' ticked: the save is skipped, not a second 5 s wait: $((t1 - t0)) s (rc $rc)"
 # spec: tools/fs.c -- a CLI that leaves a background child behind: the mount returns at once, and the child holds only fds 0-2
@@ -250,18 +250,18 @@ exit 0
 EOS
 chmod +x "$M/clibg"
 t0=$(date +%s)
-rm -f "$M/log"; env -u HOME STUB_LOG="$M/log" LINUXFS_CLI="$M/clibg" LINUXFS_MNTTAB="$M/mnttab" "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+rm -f "$M/log"; env -u HOME STUB_LOG="$M/log" LINUXFS_CLI="$M/clibg" LINUXFS_MNTTAB="$M/mnttab" "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 t1=$(date +%s)
 [ $rc = 0 ] && [ $((t1 - t0)) -lt 3 ]; ok $? "a CLI that leaves a background child: the mount returns in $((t1 - t0)) s, not when the child ends (rc $rc)"
 fds=$(sed -n 's/^fds: //p' "$M/log" | tr -d '\n'); case " $fds " in *" 255 "*) fds=$(echo " $fds " | sed 's/ 255 / /') ;; esac
 [ -z "$(echo $fds)" ]; ok $? "the CLI holds no fd above 2 but the shell's own script fd ('$fds')"
 # spec: tools/fs.c -- Mount with an empty field asks again, counted among the 3
 kc none
-mt env STUB_PW=pw DLG_PWS="EMPTY pw" DLG_MODE=once "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS="EMPTY pw" DLG_MODE=once "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 0 ] && [ "$(grep -c '^dialog' "$M/log")" = 2 ]; ok $? "an empty password asks again instead of cancelling (rc $rc, $(grep -c '^dialog' "$M/log") dialogs)"
 kc none
-mt env STUB_PW=pw DLG_PWS="EMPTY EMPTY EMPTY" DLG_MODE=once "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env STUB_PW=pw DLG_PWS="EMPTY EMPTY EMPTY" DLG_MODE=once "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 4 ] && [ "$(grep -c '^dialog' "$M/log")" = 3 ] && [ "$(grep -c '^args:' "$M/log")" = 1 ]; ok $? "three empty answers: three dialogs, exit 4, the CLI ran once (rc $rc)"
 # spec: tools/fs.c -- a hint that is not UTF-8 does not cancel the dialog
@@ -273,7 +273,7 @@ printf 'linuxfs: encrypted (hint: caf\351)\n' >&2; exit 4
 EOS
 chmod +x "$M/clibad"
 kc none
-mt env LINUXFS_CLI="$M/clibad" DLG_PWS=pw DLG_MODE=once "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+mt env LINUXFS_CLI="$M/clibad" DLG_PWS=pw DLG_MODE=once "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 0 ] && grep -q '^dialog' "$M/log"; ok $? "a hint that is not UTF-8 is left out, and the dialog still runs (rc $rc)"
 # spec: tools/fs.c mount_role -- one exit gate: whichever run of the CLI said 0 (the first try, the keeper's
@@ -287,26 +287,26 @@ exit 0
 EOS
 chmod +x "$M/cliok"
 : > "$M/mnttab-none"
-mt env LINUXFS_CLI="$M/cliok" LINUXFS_MNTTAB="$M/mnttab-none" "$MD" /dev/disk9 /tmp/m >/dev/null 2>"$M/err"; rc=$?
+mt env LINUXFS_CLI="$M/cliok" LINUXFS_MNTTAB="$M/mnttab-none" "$MD" /dev/disk909 /tmp/m >/dev/null 2>"$M/err"; rc=$?
 [ $rc = 1 ] && grep -q 'the CLI exited 0 but nothing is mounted on /tmp/m' "$M/err"; ok $? "user path: the CLI exits 0 with nothing mounted -> exit 1 (rc $rc: $(cat "$M/err"))"
 kc saved pw
-mt env LINUXFS_MNTTAB="$M/mnttab-none" STUB_PW=pw "$MD" /dev/disk9 /tmp/m >/dev/null 2>"$M/err"; rc=$?
+mt env LINUXFS_MNTTAB="$M/mnttab-none" STUB_PW=pw "$MD" /dev/disk909 /tmp/m >/dev/null 2>"$M/err"; rc=$?
 kcstop
 [ $rc = 1 ] && grep -qx 'stdin: pw' "$M/log" && grep -q 'nothing is mounted on /tmp/m' "$M/err"; ok $? "user path: the keeper's password, then the CLI exits 0 with nothing mounted -> exit 1 (rc $rc)"
 kc none
-mt env LINUXFS_MNTTAB="$M/mnttab-none" STUB_PW=pw DLG_PWS=pw DLG_MODE=once "$MD" /dev/disk9 /tmp/m >/dev/null 2>"$M/err"; rc=$?
+mt env LINUXFS_MNTTAB="$M/mnttab-none" STUB_PW=pw DLG_PWS=pw DLG_MODE=once "$MD" /dev/disk909 /tmp/m >/dev/null 2>"$M/err"; rc=$?
 kcstop
 [ $rc = 1 ] && grep -q '^dialog' "$M/log" && grep -q 'nothing is mounted on /tmp/m' "$M/err"; ok $? "user path: the dialog's password, then the CLI exits 0 with nothing mounted -> exit 1 (rc $rc)"
-mt env LINUXFS_CLI="$M/cliok" "$MD" /dev/disk9 /tmp/m >/dev/null 2>"$M/err"; rc=$?
+mt env LINUXFS_CLI="$M/cliok" "$MD" /dev/disk909 /tmp/m >/dev/null 2>"$M/err"; rc=$?
 [ $rc = 0 ]; ok $? "user path: the CLI exits 0 with the mount in the table -> exit 0 (rc $rc: $(cat "$M/err"))"
-for l in "macfuse_ext4	/dev/disk8	/tmp/m	0" "macfuse_xfs	/dev/disk9	/tmp/m	0" "macfuse_ext4	/dev/disk9	/tmp/m2	0" "macfuse_ext4	/dev/disk9	/tmp/m	0
+for l in "macfuse_ext4	/dev/disk908	/tmp/m	0" "macfuse_xfs	/dev/disk909	/tmp/m	0" "macfuse_ext4	/dev/disk909	/tmp/m2	0" "macfuse_ext4	/dev/disk909	/tmp/m	0
 hfs	/dev/disk5s2	/tmp/m	0"; do
   printf '%s\n' "$l" > "$M/mnttab-other"
-  mt env LINUXFS_CLI="$M/cliok" LINUXFS_MNTTAB="$M/mnttab-other" "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
-  [ $rc = 1 ]; ok $? "user path: the CLI exits 0 but the topmost mount on /tmp/m is not macfuse_ext4 from /dev/disk9 -> exit 1 ($(printf '%s' "$l" | tr '\t\n' ' |'): rc $rc)"
+  mt env LINUXFS_CLI="$M/cliok" LINUXFS_MNTTAB="$M/mnttab-other" "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
+  [ $rc = 1 ]; ok $? "user path: the CLI exits 0 but the topmost mount on /tmp/m is not macfuse_ext4 from /dev/disk909 -> exit 1 ($(printf '%s' "$l" | tr '\t\n' ' |'): rc $rc)"
 done
-printf 'macfuse_ext4\t/dev/disk9\t/tmp/m\t0\n' > "$M/mnttab-root"
-mt env LINUXFS_CLI="$M/cliok" LINUXFS_MNTTAB="$M/mnttab-root" "$MD" /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
+printf 'macfuse_ext4\t/dev/disk909\t/tmp/m\t0\n' > "$M/mnttab-root"
+mt env LINUXFS_CLI="$M/cliok" LINUXFS_MNTTAB="$M/mnttab-root" "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 [ $rc = 0 ]; ok $? "user path: any owner's mount counts (root's: rc $rc)"
 # spec: tools/fs.c run_cli -- the mount program against the REAL cli/linuxfs (da-mount), with stand-ins only for lklfuse, the
 #       opener and the prober (the CLI's own LINUXFS_LKLFUSE, LINUXFS_OPEN and LINUXFS_PROBE; its --access is the real
@@ -335,29 +335,32 @@ EOS
 chmod +x "$R/open" "$R/lklfuse"
 # spec: tools/fs.c -- real ARGS...: the mount role (user path) running the real CLI, whose lklfuse exits at once: nothing can mount here, so the CLI says
 #   so (exit 1: an lklfuse that ends before its mount appears is a failure, whatever its status), and an argv it takes is rc 1, not 2
+# platform: macOS -- the real CLI asks the real /dev whether /dev/rdiskN is readable, and hdiutil attach gives the attaching user
+#   /dev/diskN from the lowest numbers up: the invented disks here are disk908 and disk909, which no attach reaches (as disk9 they
+#   were real whenever nine images were attached beside this test, and the CLI read the disk instead of asking the opener)
 real() {
   rm -f "$R/lk.log" "$R"/logs/*.log
   mt env LINUXFS_CLI="$ROOT/cli/linuxfs" LINUXFS_OPEN="$R/open" LINUXFS_LKLFUSE="$R/lklfuse" LINUXFS_PROBE="$R/open" \
     LINUXFS_STATE="$R/state" LINUXFS_LOGS="$R/logs" LINUXFS_LOCKS="$R/locks" LINUXFS_DOMAIN=test.fsreal \
     LINUXFS_MACHINE_DOMAIN="$R/no-machine" LK_LOG="$R/lk.log" REAL_PROBE="$D/linuxfs-probe" "$@"; }
-phantom() { grep -q 'lklfuse exited (status 0) before the mount appeared' "$R/logs/rdisk9.log"; }   # rc 1 for exactly that reason
-real "$MD" /dev/disk9 "$R/mnt" >/dev/null 2>&1; rc=$?
+phantom() { grep -q 'lklfuse exited (status 0) before the mount appeared' "$R/logs/rdisk909.log"; }   # rc 1 for exactly that reason
+real "$MD" /dev/disk909 "$R/mnt" >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && phantom && grep -q "^lklfuse: .*$R/mnt" "$R/lk.log"; ok $? "the real CLI accepts the plain da-mount argv (rc $rc)"
 plist "$R/stale.plist" "<key>Automount</key><false/><key>Ignore:lbl</key><true/>"
-real env LINUXFS_DOMAIN="$R/stale" "$MD" /dev/disk9 "$R/mnt" >/dev/null 2>&1; rc=$?
+real env LINUXFS_DOMAIN="$R/stale" "$MD" /dev/disk909 "$R/mnt" >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && phantom && grep -q "^lklfuse: .*$R/mnt" "$R/lk.log"; ok $? "a stale Automount=false and Ignore:<LABEL> are not read: the real CLI mounts (rc $rc)"
-real "$MD" -o owners /dev/disk9 "$R/mnt" >/dev/null 2>&1; rc=$?
+real "$MD" -o owners /dev/disk909 "$R/mnt" >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && phantom && grep -q "^lklfuse: .*,default_permissions,owner=caller" "$R/lk.log" && ! grep -q "uid=\|gid=\|owner=root" "$R/lk.log"; ok $? "the real CLI takes da-mount --owners: Linux's ids, checked by the kernel, new files the creator's (rc $rc: $(cat "$R/lk.log" 2>/dev/null))"
-real "$MD" -o noowners /dev/disk9 "$R/mnt" >/dev/null 2>&1; rc=$?
+real "$MD" -o noowners /dev/disk909 "$R/mnt" >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && phantom && grep -q "^lklfuse: .*,uid=[0-9]*,gid=[0-9]*,owner=root" "$R/lk.log" && ! grep -q "default_permissions" "$R/lk.log"; ok $? "and with noowners keeps today's mapping (rc $rc: $(cat "$R/lk.log" 2>/dev/null))"
-real "$MD" -o rdonly /dev/disk9 "$R/mnt" >/dev/null 2>&1; rc=$?
+real "$MD" -o rdonly /dev/disk909 "$R/mnt" >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && phantom && grep -q "^lklfuse: .*,ro " "$R/lk.log"; ok $? "the real CLI accepts da-mount --ro and mounts read-only (rc $rc)"
 kc saved pw
-real env FAKE_PROBE=apfs FAKE_ENCRYPTED=pw "$MD" -o owners /dev/disk9 "$R/mnt" >/dev/null 2>&1; rc=$?
+real env FAKE_PROBE=apfs FAKE_ENCRYPTED=pw "$MD" -o owners /dev/disk909 "$R/mnt" >/dev/null 2>&1; rc=$?
 kcstop
 [ $rc = 1 ] && phantom && grep -q "^pw: pw\$" "$R/lk.log" && grep -q "passfd=5" "$R/lk.log"; ok $? "the real CLI accepts da-mount --password-stdin and lklfuse gets the password on fd 5 (rc $rc: $(tr '\n' '|' < "$R/lk.log" 2>/dev/null))"
 # spec: tools/fs.c -- misuse
-for bad_args in "" "/dev/disk9" "-o /dev/disk9 /tmp/m" "/dev/disk9 /tmp/m extra" "-x /dev/disk9 /tmp/m"; do
+for bad_args in "" "/dev/disk909" "-o /dev/disk909 /tmp/m" "/dev/disk909 /tmp/m extra" "-x /dev/disk909 /tmp/m"; do
   # shellcheck disable=SC2086
   mt "$MD" $bad_args >/dev/null 2>&1; rc=$?
   [ $rc = 1 ] && [ ! -e "$M/log" ]; ok $? "misuse '$bad_args' exits 1 without running the CLI (rc $rc)"
@@ -420,7 +423,7 @@ test "$(grep '^helper-argv a' "$M/plan" | tr , '\n' | grep -c '^blocksize=')" = 
 ok $? "root plan: mount_macfuse's -o holds blocksize=65536 once ($(grep '^helper-argv a' "$M/plan"))"
 env -i LINUXFS_FS_TEST_USER=no_such_user_xyz LINUXFS_FS_TEST_VOLUMES="$V" LINUXFS_FS_TEST_LOCKDIR="$LK" "$DM" "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
 [ $rc = 1 ] && [ ! -s "$M/plan" ] || { [ $rc = 1 ] && ! grep -q '^env' "$M/plan"; }; ok $? "root plan: no _linuxfs user: exit 1, nothing planned (rc $rc)"
-for bad_dev in "/dev/disk" "/dev/disk9s" "/dev/../etc/passwd" "/dev/disk9;ls" "/dev/rdisk9" "disk9/../disk8" "/dev/disk9 " "/dev/disk9s1s2" "/dev/tty" "" "/dev/disk$(printf '9%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34)"; do
+for bad_dev in "/dev/disk" "/dev/disk909s" "/dev/../etc/passwd" "/dev/disk909;ls" "/dev/rdisk909" "disk909/../disk908" "/dev/disk909 " "/dev/disk909s1s2" "/dev/tty" "" "/dev/disk$(printf '9%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34)"; do
   plan "$bad_dev" "$V/NAME" > "$M/plan" 2>&1; rc=$?
   [ $rc = 1 ] && ! grep -q '^fd3' "$M/plan"; ok $? "root plan: device '$(echo "$bad_dev" | cut -c1-24)' is refused (rc $rc)"
 done
@@ -442,7 +445,7 @@ env -i LINUXFS_FS_TEST_USER=daemon LINUXFS_FS_TEST_VOLUMES=/ LINUXFS_FS_TEST_LOC
 test $rc = 1 && ! grep -q '^fd3' "$M/plan" && grep -q '^linuxfs-mount: refused: something is mounted on the mount point' "$M/plan"
 ok $? "root plan: the real mount table refuses a mount point something is mounted on (/dev) (rc $rc: $(tail -1 "$M/plan"))"
 # spec: tools/fs.c -- every refusal is on stderr (and syslog) with a reason
-plan "/dev/disk9;ls" "$V/NAME" 2>&1 >/dev/null | grep -q '^linuxfs-mount: refused: '; ok $? "root plan: a refusal writes its reason to stderr"
+plan "/dev/disk909;ls" "$V/NAME" 2>&1 >/dev/null | grep -q '^linuxfs-mount: refused: '; ok $? "root plan: a refusal writes its reason to stderr"
 plan "/dev/disk99999" "$V/NAME" 2>&1 >/dev/null | grep -q '^linuxfs-mount: refused: '; ok $? "root plan: a device that cannot be opened is refused on stderr too"
 # spec: tools/fs.c lock_disk -- one mount per disk at a time: root takes the disk's lock (flock, LOCK_EX|LOCK_NB)
 #       after the names are checked and before the device is opened; another holder means another mount of the disk is under way
@@ -899,7 +902,7 @@ ask() {
   s0=$(date +%s)
   mt env $pu LINUXFS_MOUNTD_SOCK="${ASK_SOCK:-$MS}" LINUXFS_MNTTAB="$M/ask9.mnttab" ${ASK_ENV:-} "$MD" "$@" > /dev/null 2> "$M/ask.err"; rc=$?
   t=$(( $(date +%s) - s0 )); }
-printf 'macfuse_ext4\t/dev/disk9\t/tmp/m\t%s\n' "$(id -u)" > "$M/ask9.mnttab"	# the stand-in CLI's own mount, for the user path's gate
+printf 'macfuse_ext4\t/dev/disk909\t/tmp/m\t%s\n' "$(id -u)" > "$M/ask9.mnttab"	# the stand-in CLI's own mount, for the user path's gate
 cliran() { grep -q '^args: ' "$M/log" 2>/dev/null; }
 askerr() { tr '\n' ';' < "$M/ask.err" | cut -c1-240; }
 md sleep:1 peek say:hi read 'say:user\tnot yet'
@@ -907,22 +910,22 @@ ask -o nodev -o noowners "/dev/$E" "$V/NAME"; mdstop
 grep -qx 'early 0' "$ML" && grep -qxF "got: mount\\text4\\t$E\\t-\\t$V/NAME" "$ML"
 ok $? "ask: the line is exactly mount<TAB>ext4<TAB>$E<TAB>-<TAB>$V/NAME, sent after hi ($(tr '\n' ';' < "$ML"))"
 md say:hi read 'say:user\tnot yet'
-ask -o rdonly -o owners /dev/disk9 /tmp/m; mdstop
-grep -qxF 'got: mount\text4\tdisk9\tro,owners\t/tmp/m' "$ML"; ok $? "ask: -o rdonly -o owners gives FLAGS ro,owners ($(tr '\n' ';' < "$ML"))"
+ask -o rdonly -o owners /dev/disk909 /tmp/m; mdstop
+grep -qxF 'got: mount\text4\tdisk909\tro,owners\t/tmp/m' "$ML"; ok $? "ask: -o rdonly -o owners gives FLAGS ro,owners ($(tr '\n' ';' < "$ML"))"
 md say:hi read 'say:user\tnot yet'
-ask -o owners /dev/disk9 /tmp/m; mdstop
-grep -qxF 'got: mount\text4\tdisk9\towners\t/tmp/m' "$ML"; ok $? "ask: -o owners alone gives FLAGS owners ($(tr '\n' ';' < "$ML"))"
+ask -o owners /dev/disk909 /tmp/m; mdstop
+grep -qxF 'got: mount\text4\tdisk909\towners\t/tmp/m' "$ML"; ok $? "ask: -o owners alone gives FLAGS owners ($(tr '\n' ';' < "$ML"))"
 md say:hi read say:begin 'say:no\t3\tnot for the ext4 bundle'
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 test $rc = 3 && ! cliran; ok $? "ask: hi, begin, no 3 → exit 3, and the CLI never runs (rc $rc: $(askerr))"
 md say:hi read 'say:no\t3\tnot for the ext4 bundle'
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 test $rc = 3 && ! cliran; ok $? "ask: hi, no 3 (before begin) → exit 3, and the CLI never runs (rc $rc: $(askerr))"
 md say:hi read say:begin 'say:no\t0\tzero'
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 test $rc = 1 && ! cliran; ok $? "ask: no 0 → exit 1 (rc $rc: $(askerr))"
 md say:hi read say:begin 'say:no\t300\tbig'
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 test $rc = 1 && ! cliran; ok $? "ask: no 300 → exit 1 (rc $rc: $(askerr))"
 md say:hi read say:begin say:ok
 ask "/dev/$E" "$V/NAME"; mdstop
@@ -936,66 +939,66 @@ md say:hi read say:begin say:ok
 ASK_ENV="LINUXFS_MNTTAB=$M/ask.mnttab"; ask "/dev/$E" "$V/NAME"; unset ASK_ENV; mdstop
 test $rc = 1 && ! cliran; ok $? "ask: hi, begin, ok with the user's own mount on MNT, not root's → exit 1 (rc $rc: $(askerr))"
 md say:hi read 'say:user\tnot your disk: your own mount'
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 test $rc = 0 && cliran && grep -q 'your own' "$M/ask.err"; ok $? "ask: user → the CLI runs (rc $rc: $(askerr))"
 md 'say:user\tnot the user at the console'
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 test $rc = 0 && cliran && ! grep -q '^got' "$ML"; ok $? "ask: user before hi (not the console's user) → the CLI runs, and no request was sent (rc $rc: $(askerr))"
 md say:hi read 'say:user\tbusy'
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 test $rc = 0 && cliran; ok $? "ask: user<TAB>busy after hi → the CLI runs (rc $rc: $(askerr))"
 rm -f "$MS"
-ask /dev/disk9 /tmp/m
+ask /dev/disk909 /tmp/m
 test $rc = 0 && cliran; ok $? "ask: no socket → the CLI runs (rc $rc: $(askerr))"
 # spec: tools/fs.c ask_mountd -- /var/run is root:daemon 0775, so the socket could be replaced: the client
 #       requires its peer to be uid 0 (getpeereid) before it sends or reads anything, and any other listener is no daemon
 md say:hi drain	# a hi first, so a client that skipped the check would send its request
-ASK_ROOT=1; ask /dev/disk9 /tmp/m; unset ASK_ROOT; mdstop
+ASK_ROOT=1; ask /dev/disk909 /tmp/m; unset ASK_ROOT; mdstop
 grep -qx connected "$ML" && grep -qx 'drained 0' "$ML" && test $rc = 0 && cliran && grep -q "held by uid $(id -u), not root" "$M/ask.err"
 ok $? "ask: a non-root listener at the socket path gets nothing and the CLI runs (rc $rc: $(tr '\n' ';' < "$ML"); $(askerr))"
 md full
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 grep -q '^full after [1-9]' "$ML" && ! grep -qx connected "$ML" && test $rc = 0 && cliran
 ok $? "ask: a socket nobody accepts on (ECONNREFUSED, a full backlog) → the CLI runs (rc $rc: $(tr '\n' ';' < "$ML"); $(askerr))"
 md stale
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 test -S "$MS" && test $rc = 0 && cliran && grep -q 'Connection refused' "$M/ask.err"
 ok $? "ask: a stale socket file (nothing listening) → the CLI runs (rc $rc: $(askerr))"
 # spec: tools/fs.c ask_mountd -- connect follows a symlink, so one at the socket path could lead to another root socket: the path
 #       itself must be a socket of root's (best effort: lstat before connect)
 md say:hi read 'say:no\t3\tnot this service'
 rm -f "$M/link.sock"; ln -s "$MS" "$M/link.sock"
-ASK_SOCK=$M/link.sock; ask /dev/disk9 /tmp/m; unset ASK_SOCK; mdstop
+ASK_SOCK=$M/link.sock; ask /dev/disk909 /tmp/m; unset ASK_SOCK; mdstop
 ! grep -qx connected "$ML" && test $rc = 0 && cliran && grep -q 'not a socket' "$M/ask.err"
 ok $? "ask: a symlink at the socket path (to a socket of the right uid) is not followed: the CLI runs (rc $rc: $(tr '\n' ';' < "$ML"); $(askerr))"
 # spec: tools/fs.c ask_mountd -- ok before begin claims a mount: never the user's own path over it
 md say:hi read say:ok
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 test $rc = 1 && ! cliran; ok $? "ask: hi, then ok without begin → exit 1, and the CLI never runs (rc $rc: $(askerr))"
 md close
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 grep -qx connected "$ML" && test $rc = 0 && cliran; ok $? "ask: accepted and closed at once → the CLI runs (rc $rc: $(askerr))"
 md sleep:6
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 grep -qx connected "$ML" && test $rc = 0 && cliran && test $t -ge 5 && test $t -le 7; ok $? "ask: accepted, nothing written for 6 s → the CLI runs, after the 5 s hi wait, within 7 s ($t s, rc $rc: $(askerr))"
 md say:hi read close
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 grep -q '^got: mount' "$ML" && test $rc = 0 && cliran; ok $? "ask: hi then EOF before begin → the CLI runs (rc $rc: $(askerr))"
 md say:hi read say:begin sleep:10
-ASK_ENV=LINUXFS_MOUNTD_WAIT=2; ask /dev/disk9 /tmp/m; unset ASK_ENV; mdstop
+ASK_ENV=LINUXFS_MOUNTD_WAIT=2; ask /dev/disk909 /tmp/m; unset ASK_ENV; mdstop
 test $rc = 1 && ! cliran && test $t -le 4; ok $? "ask: hi, begin, then silence (LINUXFS_MOUNTD_WAIT=2) → exit 1 within 4 s, and the CLI never runs ($t s, rc $rc: $(askerr))"
 md say:hi read sleep:10
-ASK_ENV=LINUXFS_MOUNTD_PREBEGIN_WAIT=2; ask /dev/disk9 /tmp/m; unset ASK_ENV; mdstop
+ASK_ENV=LINUXFS_MOUNTD_PREBEGIN_WAIT=2; ask /dev/disk909 /tmp/m; unset ASK_ENV; mdstop
 test $rc = 0 && cliran && test $t -le 4 && grep -q 'said nothing before begin' "$M/ask.err"
 ok $? "ask: hi, then nothing (LINUXFS_MOUNTD_PREBEGIN_WAIT=2) → the CLI runs, within 4 s ($t s, rc $rc: $(askerr))"
 md say:hi read say:begin close
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 test $rc = 1 && ! cliran; ok $? "ask: hi, begin, then EOF → exit 1, and the CLI never runs (rc $rc: $(askerr))"
 md say:hi read say:begin say:hello
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 test $rc = 1 && ! cliran; ok $? "ask: hi, begin, then garbage → exit 1, and the CLI never runs (rc $rc: $(askerr))"
 md say:hello
-ask /dev/disk9 /tmp/m; mdstop
+ask /dev/disk909 /tmp/m; mdstop
 grep -qx connected "$ML" && test $rc = 0 && cliran && ! grep -q '^got' "$ML"; ok $? "ask: a garbled first line (hello) → the CLI runs (rc $rc: $(askerr))"
 md drain
 FP_ENV="LINUXFS_MOUNTD_SOCK=$MS LINUXFS_MOUNTD_PEER_UID=$(id -u)" fplan "$F2" "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
