@@ -75,8 +75,10 @@ L=$P/bin/linuxfs
 W=/private/tmp/linuxfs-smoke
 n=0 bad=0 disk=
 tab=$(printf '\t')
-ok() { n=$((n + 1)); echo "ok $n - $1"; }
-notok() { n=$((n + 1)); echo "not ok $n - $1"; bad=1; }
+# spec: tests/lib/settle.sh settle_flush -- each ok and not ok says first what a settle kept since the last (a timeout's # line, a not ok for
+#       an lsof that failed), so it shows beside the check that follows the settle
+ok() { settle_flush; n=$((n + 1)); echo "ok $n - $1"; }
+notok() { settle_flush; n=$((n + 1)); echo "not ok $n - $1"; bad=1; }
 check() {
   what=$1; shift
   if "$@" > "$W/step-$((n + 1)).log" 2>&1; then ok "$what"; return 0; fi

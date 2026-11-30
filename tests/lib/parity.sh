@@ -1,5 +1,6 @@
 # platform: host-agnostic
-#   Parity library, sourced by tests/smoke-mavericks.sh, which provides ok, notok, bounded, settle (tests/lib/settle.sh), OUT and W
+#   Parity library, sourced by tests/smoke-mavericks.sh, which provides ok, notok (each saying settle's notes first: settle_flush), bounded,
+#   settle (tests/lib/settle.sh), OUT and W
 #   (bounded takes tenths of a second, and on a timeout prints a "hung:" line and returns 124), and the checks of a
 #   DiskArbitration mount census_da_root runs (da_mount_true, no_mount_failed, da_root_mount, no_owner_pseudo, with
 #   info, mounted_by_root and log_since).
@@ -1423,7 +1424,7 @@ PARITY_CENSUS_MIN=${PARITY_CENSUS_MIN:-132}
 #   unicode by 50, the stall (no loop at PARITY_STALL_N=0, but asked at its 63) by 4. Then the refusals bar (1) and the copyback and uploads (5):
 #   7 + 67 + 1 + 5 = 80 of its 90 minutes, 10 in reserve (eleven twelfths of 90 is 82.5, the 165 of 180 above). Typical: unicode 1.5 (all five),
 #   busy and spotlight 17.5 (run 46319805793), so spotlight begins about minute 15 (about 26 with a stuck disk at each busy re-attach), under 34;
-#   the settles add about 1.5 (two busy censuses of about 47 s), so the second busy begins about minute 10, under 29.
+#   the settles add about 2 (two busy censuses of about 1 min), so the second busy begins about minute 10, under 29.
 #   census-b (parity_census_part b): PARITY_CENSUS_MIN_B = 52, each step ending by 63: census_finder begins by 32, trash/tags/case by 35, Later by
 #   54: 7 + 63 + 1 + 5 = 76 of its 85, 9 in reserve (77.9 allowed). Typical: census_finder 6.5 (all six), trash/tags/case 8.5, so the last
 #   trash/tags/case begins about minute 16, under 35.
@@ -2265,7 +2266,7 @@ census_later() {
 # spec: tests/lib/settle.sh settle -- settle before census_busy's counted unmounts and ejects adds, at 7 s each (its 5 s wait and the closing
 #   lsof's 2 s): the control's unmount after its icon, 1; (a)'s 20 cycles on each side, 40; census_busy_ejects' counted ejects, 3 a side, 6: 47 x 7 =
 #   329 s, 31.7 + 329 / 60 = 37.2, 38. That moves only when busy may begin (by 105 here, by 29 in census-a), never the end (143; 67); typically
-#   a settle is one sudo lsof, under a second, so about 47 s a busy census;
+#   a settle is the volume's quiet second and its polls, about 1.2 s, so about 1 min a busy census;
 #   census_later 5 + 205 / 60 = 8.4, 9;
 #   a stall iteration 60 + 137 / 60 = 62.3, 63 (counted on each, though only the last is followed by the sweep);
 #   anything else 11
