@@ -37,10 +37,10 @@ P
   else "$LKLFUSE" -f -o "$1" "$2" "$MNT" > "$W/log" 2>&1 &
   fi
   pid=$!
-  # spec: tests/lib/fuse-answers.sh fuse_answers -- mounted once LKL answers, not before, and a refused mount not at all
-  i=0; until fuse_answers "$MNT" "$pid"; do
-    i=$((i + 1)); { [ $i -le 200 ] && kill -0 "$pid" 2>/dev/null; } || { wait "$pid"; pid=; return 1; }; sleep 0.1
-  done
+  # spec: tests/lib/fuse-answers.sh fuse_up -- mounted once LKL answers, not before, and a refused mount not at all;
+  #       an lklfuse still there after fuse_up gave up is killed, so the wait for it is bounded too
+  fuse_up "$MNT" "$pid" && return 0
+  ! kill -0 "$pid" 2>/dev/null || kill -9 "$pid"; wait "$pid"; pid=; return 1
 }
 unmount_it() { fusermount3 -u "$MNT" && wait "$pid"; r=$?; pid=; return $r; }
 # spec: tests/fixtures/apfs/expected.txt --

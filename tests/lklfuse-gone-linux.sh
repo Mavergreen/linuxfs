@@ -30,9 +30,7 @@ truncate -s 64M "$W/disk.img" && mkfs.ext4 -q -F "$W/disk.img"; ok $? "an ext4 d
 GONE_TRIGGER=$W/pulled GONE_IMAGE=$W/disk.img LD_PRELOAD=$W/gone-shim.so \
   "$LKLFUSE" -f -o type=ext4 "$W/disk.img" "$MNT" > "$W/log" 2>&1 &
 pid=$!
-i=0; until fuse_answers "$MNT" "$pid"; do
-  i=$((i + 1)); [ $i -le 200 ] && kill -0 "$pid" 2>/dev/null || break; sleep 0.1
-done
+fuse_up "$MNT" "$pid"
 fuse_answers "$MNT" "$pid" && echo hello > "$MNT/before" && sync; ok $? "mounted, and written to"
 
 touch "$W/pulled"
