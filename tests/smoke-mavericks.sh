@@ -201,6 +201,14 @@ blksize_is() {  # MOUNTPOINT
   bf=$1/.VolumeIcon.icns; test -e "$bf" || bf=$1
   bk=$(stat -f %k "$bf" 2>&1); echo "stat -f %k $bf: $bk"; test "$bk" = 65536
 }
+# spec: docs/DETAILS.md "How disks are mounted" -- blocksize=65536 leaves a volume's capacity the filesystem's own: df -k's total
+#       (statfs's f_blocks x f_bsize, what Finder shows too) is at most IMAGE's size and at least 85% of it (ext4's journal and
+#       inode tables, about 7% of a 128 MiB image); a block size taken from the mount option would make it 16 or 64 times that
+df_total_fits() {  # MOUNTPOINT IMAGE
+  dt=$(df -k "$1" | awk 'NR == 2 { print $2 }') isz=$(stat -f %z "$2")
+  echo "df -k $1: total ${dt:-none} KiB; $2: $((isz / 1024)) KiB"; df -k "$1"
+  test -n "$dt" && test "$dt" -le $((isz / 1024)) && test $((dt * 100)) -ge $((isz / 1024 * 85))
+}
 mount_type_is() {  # MOUNTPOINT TYPE: mount shows MOUNTPOINT as (TYPE, ...); prints mount's line for it
   l=$(mount | grep -F " on $1 ("); echo "$l"
   printf '%s\n' "$l" | grep -qF " on $1 ($2, "
@@ -263,12 +271,16 @@ nonadmin_remove() {  # NA and NAH removed, if this smoke made NA; NAH kept while
 }
 # spec: tests/smoke-mavericks.sh part_runs -- ---- the smoke's own sections: each CLI mount ----
 if part_runs smoke; then
+# spec: tests/smoke-mavericks.sh blksize_is -- the contrast, recorded only: what the boot volume (HFS+, which holds W) reports for a file
+: > "$W/blksize-control"
+echo "# st_blksize on HFS+ (the boot volume, $(df "$W" | awk 'NR == 2 { print $NF }')): stat -f %k $W/blksize-control: $(stat -f %k "$W/blksize-control" 2>&1); every linuxfs mount below must say 65536"
 for fs in $imgfs; do
   img=$W/img/$fs.img m=$W/mnt/$fs
   mkdir -p "$m"
   check "$fs: linuxfs mount" bounded 600 "$L" mount "$img" "$m"
   check "$fs: mount shows it as $(type_of "$fs")" mount_type_is "$m" "$(type_of "$fs")"
   check "$fs: it reads in 64 KiB blocks (macFUSE's blocksize=65536: st_blksize 65536)" blksize_is "$m"
+  if test "$fs" = ext4; then check "ext4: df -k's total is the filesystem's own size: at most the image's, at least 85% of it" df_total_fits "$m" "$img"; fi
   echo "# $fs: lklfuse's names: $(names_mode "$fs.img")"
   if macfuse_at_least 5 5 0 5; then check "$fs: with macFUSE 5.5.0-mavericks.5 or later, lklfuse finds names exactly (-o nonorm_insensitive)" names_are "$fs.img" exact
   else check "$fs: with a macFUSE before 5.5.0-mavericks.5, lklfuse scans for names (no -o nonorm_insensitive, which it would refuse)" names_are "$fs.img" scanning; fi

@@ -2000,6 +2000,14 @@ test "$(cat "$T/bki.arg")" = "$T/bkm"; expect smoke_blksize_root_when_no_icon te
 bki_k=4096; expect smoke_blksize_default not bki
 : > "$T/bkm/.VolumeIcon.icns"; bki_k=65536; bki
 test "$(cat "$T/bki.arg")" = "$T/bkm/.VolumeIcon.icns"; expect smoke_blksize_icon test $? = 0
+# spec: tests/smoke-mavericks.sh df_total_fits -- df_total_fits MP IMAGE: df -k's total is at most IMAGE's size in KiB and at least 85% of it
+dtf() { (eval "$(smoke_fn df_total_fits)"; df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x %s 10 20 1%% /mp\n' "$dtf_t"; }; stat() { echo 134217728; }; df_total_fits /mp /img) > /dev/null 2>&1; }
+dtf_t=122000; expect smoke_df_total_ext4 dtf
+dtf_t=131072; expect smoke_df_total_whole dtf
+dtf_t=131073; expect smoke_df_total_over not dtf
+dtf_t=111000; expect smoke_df_total_under not dtf
+dtf_t=$((122000 * 16)); expect smoke_df_total_scaled not dtf
+dtf_t=; expect smoke_df_total_none not dtf
 # spec: tests/smoke-mavericks.sh nonadmin_make -- nonadmin_make IMAGE and nonadmin_remove, with dscl, sudo and mount stubbed (calls in $T/na.calls)
 nam() {
   ( eval "$(smoke_fn nonadmin_make)"; eval "$(smoke_fn nonadmin_remove)"
