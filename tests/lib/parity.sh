@@ -59,6 +59,9 @@
 #                                         (FS apfs, read-only: the pathconf alone)
 #   census_later                          Later: Time Machine's offer and the exFAT control, against ext4
 #   census_before_login MP                item 5 before login: mdutil -s and .fseventsd only
+#   parity_census_part all|a|b            the census in parts, each guest of the split CI job its own: a, item 3 and items 1, 4 and 5
+#                                         (within PARITY_CENSUS_MIN_A); b, items 6 and 7 and Later (PARITY_CENSUS_MIN_B); all, a then b
+#                                         as one census (PARITY_CENSUS_MIN); each part makes the controls it uses and ends with the bars below
 #   parity_census_all                     the controls, then all of it (PARITY_STALL_N 50), within PARITY_CENSUS_MIN;
 #                                         after each step, the disks it left are freed (census_sweep, census-sweep.txt)
 #                                         and Finder's dialogs dismissed (census_finder_dialogs, dialogs.txt); every
@@ -694,6 +697,10 @@ census_unicode_names() {
   census_detach "$CA_DISK" fs "$CA_MP"
 }
 
+# spec: tests/parity-test.sh census_unicode_own_image -- PARITY_UNICODE_EXT4: the ext4 image item 1 writes its names on, $W/img/NAME.img, listed in
+#   $OUT/NAME.names: the smoke's da-ext4, which its DiskArbitration section made (all); census-a's own census-ext4, so that the smoke part's
+#   da-ext4 and it are two names in the fsck job's download
+PARITY_UNICODE_EXT4=${PARITY_UNICODE_EXT4:-da-ext4}
 # spec: tests/parity-test.sh census_unicode_checked -- census_unicode FS: item 1 on the HFS+ control against FS (ext4: the smoke's da-ext4.img itself, which the fsck job's
 #   check-names.py reads with $OUT/da-ext4.names; the others: a copy); for ext4 also the Linux-made names; and once, the
 #   FAT32 control (a copy) against HFS+, recorded (unicode-ctl), that copy then gzipped into OUT as ctl-fat32.img.gz for
@@ -701,10 +708,10 @@ census_unicode_names() {
 census_unicode() {
   _cu_fs=$1
   census_sysctl "unicode-$_cu_fs"
-  test "$_cu_fs" != ext4 || rm -f "$OUT/da-ext4.names"
+  test "$_cu_fs" != ext4 || rm -f "$OUT/$PARITY_UNICODE_EXT4.names"
   if test "$_cu_fs" = ext4; then
-    _cu_i=$W/img/da-ext4.img
-    test -f "$_cu_i" || { census_not_run census_unicode ext4 "no $_cu_i (the DiskArbitration section makes it)"; return 1; }
+    _cu_i=$W/img/$PARITY_UNICODE_EXT4.img
+    test -f "$_cu_i" || { census_not_run census_unicode ext4 "no $_cu_i (the DiskArbitration section makes it, or a census part)"; return 1; }
   else _cu_i=$(census_copy "$W/img/$_cu_fs.img" "unicode-$_cu_fs") || { census_not_run census_unicode "$_cu_fs" "cannot copy $_cu_fs.img"; return 1; }; fi
   _cu_c=$(parity_control hfs) && _cu_h=$(census_copy "$_cu_c" "unicode-hfs-$_cu_fs") ||
     { census_not_run census_unicode "$_cu_fs" "no HFS+ control"; return 1; }
@@ -713,7 +720,7 @@ census_unicode() {
   if census_attach "$_cu_i"; then
     parity_pair "$_cu_hd" "$_cu_hm" "$_cu_hv" "$_cu_fs" "$CA_DISK" "$CA_MP" "$CA_VOL"
     census_unicode_steps "$_cu_fs"
-    test "$_cu_fs" != ext4 || census_unicode_paths ext4 >"$OUT/da-ext4.names"
+    test "$_cu_fs" != ext4 || census_unicode_paths ext4 >"$OUT/$PARITY_UNICODE_EXT4.names"
     census_detach "$CA_DISK" fs "$CA_MP"
   else census_not_run census_unicode "$_cu_fs" "${_cu_i##*/} not attached and mounted"; fi
   test "$_cu_fs" != ext4 || census_unicode_names "$_cu_hd" "$_cu_hm" "$_cu_hv"
@@ -1381,7 +1388,7 @@ census_busy() {
 PARITY_SYSLOG=${PARITY_SYSLOG:-/var/log/system.log}
 PARITY_SPOT_SECS=${PARITY_SPOT_SECS:-120}   # census_mdfind: once a second; the tests wait less
 PARITY_ICNS=${PARITY_ICNS:-/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/AlertStopIcon.icns}
-# spec: tests/parity-test.sh census_worst_default -- The guest job has 180 min. Before the smoke: the VM's boot and the installs, about 5. The census begins nothing after
+# spec: tests/parity-test.sh census_worst_default -- One guest running all of it (tests/smoke-mavericks.sh LINUXFS_SMOKE_PART all) has 180 min. Before the smoke: the VM's boot and the installs, about 5. The census begins nothing after
 #   PARITY_CENSUS_MIN = 132 min from the smoke's start (PARITY_T0, which the smoke sets first), and begins a step only if
 #   at its worst (census_worst_min: the console hung; spotlight 33, census_finder 31, busy 32,
 #   the sweep and dismissal after each counted in) it ends by 132 + 11 = 143: spotlight begins by 110, busy by 111, census_finder
@@ -1406,6 +1413,18 @@ PARITY_ICNS=${PARITY_ICNS:-/System/Library/CoreServices/CoreTypes.bundle/Content
 #   it counted) and every one ends by 143 like every other step (164 of 180 in all, as above). A step's larger worst
 #   case (31, 32, 33) moves only when it may begin, never that end.
 PARITY_CENSUS_MIN=${PARITY_CENSUS_MIN:-132}
+# spec: tests/parity-test.sh census_part_min_defaults -- The split guest job (on-mavericks.yml guest, one guest a part, side by side): each census part
+#   has a deadline and a timeout of its own, the same arithmetic as above with that part's steps alone, and no non-admin mount or before-login
+#   section after it. Boot and installs are counted at 7 (run 46319805793 measured about 7; the 5 above was its estimate).
+#   census-a (parity_census_part a): PARITY_CENSUS_MIN_A = 56, so each step ends by 56 + 11 = 67 at its worst: spotlight begins by 34, busy by 35,
+#   unicode by 50, the stall (no loop at PARITY_STALL_N=0, but asked at its 63) by 4. Then the refusals bar (1) and the copyback and uploads (5):
+#   7 + 67 + 1 + 5 = 80 of its 90 minutes, 10 in reserve (eleven twelfths of 90 is 82.5, the 165 of 180 above). Typical: unicode 1.5 (all five),
+#   busy and spotlight 17.5 (run 46319805793), so spotlight begins about minute 15 (about 26 with a stuck disk at each busy re-attach), under 34.
+#   census-b (parity_census_part b): PARITY_CENSUS_MIN_B = 52, each step ending by 63: census_finder begins by 32, trash/tags/case by 35, Later by
+#   54: 7 + 63 + 1 + 5 = 76 of its 85, 9 in reserve (77.9 allowed). Typical: census_finder 6.5 (all six), trash/tags/case 8.5, so the last
+#   trash/tags/case begins about minute 16, under 35.
+PARITY_CENSUS_MIN_A=${PARITY_CENSUS_MIN_A:-56}
+PARITY_CENSUS_MIN_B=${PARITY_CENSUS_MIN_B:-52}
 
 # spec: tests/parity-test.sh census_pair_up_da_root -- census_pair_up CTL-IMAGE FS-IMAGE FS [readonly]: attaches both (the control -readonly when readonly) and makes them
 #   the pair (PARITY_CTL_DEV and PARITY_FS_DEV the mounted nodes); 1 when either fails, with what did attach ejected;
@@ -2320,7 +2339,7 @@ census_clean() {
 #   1 when hdiutil info fails or does not answer as itself
 census_attached() {
   _cat_i=$(bounded 600 hdiutil info 2>/dev/null </dev/null) && census_info_ok "$_cat_i" || return 1
-  printf '%s\n' "$_cat_i" | awk -v c="$W/census/" -v k="$W/ctl/" -v e="$W/img/da-ext4.img" -v n="$W/img/da-ext4-names.img" '
+  printf '%s\n' "$_cat_i" | awk -v c="$W/census/" -v k="$W/ctl/" -v e="$W/img/$PARITY_UNICODE_EXT4.img" -v n="$W/img/da-ext4-names.img" '
     /^image-path/ { p = $0; sub(/^image-path[ \t]*:[ \t]*/, "", p); cur = (index(p, c) == 1 || index(p, k) == 1 || p == e || p == n); next }
     cur && /^\/dev\/disk[0-9]+[ \t]/ { print $1 " " p; cur = 0 }'
 }
@@ -2416,35 +2435,56 @@ census_left_attached() {
   echo "# census: left attached (not detached by force): $(printf '%s\n' "$_cla" | tr '\n' ' ')"
 }
 
-# spec: tests/parity-test.sh census_sweep_after_stall -- parity_census_all: the census, record-only: the four controls made, then item 3 (PARITY_STALL_N, 50 unless set; first,
-#   as the longest), items 1 and 7 on ext4, btrfs, xfs, f2fs and NTFS, item 4 on ext4 and xfs, item 5 on ext4, item 6 on
-#   those and APFS, item 7's case step on APFS too, then Later. Nothing is begun past PARITY_CENSUS_MIN (132) minutes
-#   from the smoke's start (PARITY_T0; the census's own start without it). Nothing runs when $W lacks room for the
-#   controls and PARITY_START_FLOOR_KB; a step without room for its own copies is skipped, and the next tried
-#   (census-room.txt says which).
-parity_census_all() {
-  : "${PARITY_STALL_N:=50}"
-  CA_T0=${PARITY_T0:-$(date +%s)} CA_LOG0=$(census_log_pos)
-  # spec: tests/parity-test.sh census_sweep_after_stall -- room for the four 128 MiB controls (each step checks its own copies: census_step_room)
-  if ! census_room $((4 * 131072)) "$OUT/parity/census-room.txt" "$PARITY_START_FLOOR_KB"; then
-    echo "# census: $CR_SAID: no census" | tee -a "$OUT/parity/census-room.txt"
-    for ca_fs in ext4 btrfs xfs f2fs ntfs; do census_not_run census_unicode "$ca_fs" "no room on $W for the census"; done
-    census_left_attached; return 1
-  fi
-  for ca_k in hfs hfsx fat32 exfat; do parity_control "$ca_k" >/dev/null || echo "# census: cannot make the $ca_k control"; done
-  : >"$OUT/parity/names-mode.txt"
+# spec: tests/parity-test.sh census_part_a_order -- census_part_a: item 3 (PARITY_STALL_N; first, as the longest), item 1 on ext4, btrfs, xfs, f2fs and NTFS,
+#   item 4 on ext4 and xfs, item 5 on ext4
+census_part_a() {
   if census_due census_stall && census_step_room "$W/img/ext4.img" census_stall; then
     ca_b=$(census_attached); census_stall; census_after census_stall "$ca_b" nodialogs; census_clean
   fi
   for ca_fs in ext4 btrfs xfs f2fs ntfs; do census_on "$ca_fs" census_unicode "$ca_fs"; done
   for ca_fs in ext4 xfs; do census_on "$ca_fs" census_busy "$ca_fs"; done
   census_on ext4 census_spotlight ext4
+}
+# spec: tests/parity-test.sh census_part_b_order -- census_part_b: item 6 and item 7 on ext4, btrfs, xfs, f2fs, NTFS and APFS (item 7's case step alone on
+#   APFS), then Later
+census_part_b() {
   for ca_fs in ext4 btrfs xfs f2fs ntfs apfs; do census_on "$ca_fs" census_finder "$ca_fs"; done
   for ca_fs in ext4 btrfs xfs f2fs ntfs apfs; do census_on "$ca_fs" census_trash_tags_case "$ca_fs"; done
   if census_due census_later && census_step_room "$W/img/ext4.img" census_later; then
     ca_b=$(census_attached); census_later; census_after census_later "$ca_b"; census_clean
   fi
+}
+# spec: tests/parity-test.sh census_part_a_order -- parity_census_part all|a|b: the census, or a part of it (any other is not ok, status 2): the controls the part
+#   uses made (a: HFS+, HFSX and FAT32; b: HFS+, HFSX and exFAT; all: the four), then its steps (all: a's then b's), then census_names_bar,
+#   census_refusals_bar and census_left_attached over what it ran. Nothing is begun past its minutes (all PARITY_CENSUS_MIN, 132; a
+#   PARITY_CENSUS_MIN_A; b PARITY_CENSUS_MIN_B) from the smoke's start (PARITY_T0; the census's own start without it). Nothing runs when $W
+#   lacks room for its controls and PARITY_START_FLOOR_KB; a step without room for its own copies is skipped, and the next tried
+#   (census-room.txt says which).
+parity_census_part() {
+  case $1 in
+  all) ca_ctl="hfs hfsx fat32 exfat" ca_n=4 ;;
+  a) ca_ctl="hfs hfsx fat32" ca_n=3 PARITY_CENSUS_MIN=$PARITY_CENSUS_MIN_A ;;
+  b) ca_ctl="hfs hfsx exfat" ca_n=3 PARITY_CENSUS_MIN=$PARITY_CENSUS_MIN_B ;;
+  *) notok "census part '$1': not all, a or b"; return 2 ;;
+  esac
+  : "${PARITY_STALL_N:=50}"
+  CA_T0=${PARITY_T0:-$(date +%s)} CA_LOG0=$(census_log_pos)
+  # spec: tests/parity-test.sh census_sweep_after_stall -- room for the part's 128 MiB controls (each step checks its own copies: census_step_room)
+  if ! census_room $((ca_n * 131072)) "$OUT/parity/census-room.txt" "$PARITY_START_FLOOR_KB"; then
+    echo "# census: $CR_SAID: no census" | tee -a "$OUT/parity/census-room.txt"
+    case $1 in all | a) for ca_fs in ext4 btrfs xfs f2fs ntfs; do census_not_run census_unicode "$ca_fs" "no room on $W for the census"; done ;; esac
+    census_left_attached; return 1
+  fi
+  for ca_k in $ca_ctl; do parity_control "$ca_k" >/dev/null || echo "# census: cannot make the $ca_k control"; done
+  : >"$OUT/parity/names-mode.txt"
+  case $1 in all | a) census_part_a ;; esac
+  case $1 in all | b) census_part_b ;; esac
   census_names_bar
   census_refusals_bar "${CA_LOG0:-0}"
   census_left_attached
 }
+# spec: tests/parity-test.sh census_all_order -- parity_census_all: the census, record-only: the four controls made, then item 3 (PARITY_STALL_N, 50 unless set; first,
+#   as the longest), items 1 and 7 on ext4, btrfs, xfs, f2fs and NTFS, item 4 on ext4 and xfs, item 5 on ext4, item 6 on
+#   those and APFS, item 7's case step on APFS too, then Later. Nothing is begun past PARITY_CENSUS_MIN (132) minutes
+#   from the smoke's start: parity_census_part all
+parity_census_all() { parity_census_part all; }

@@ -8,7 +8,9 @@ name: on-mavericks
 #       bundles, the password dialog and keychain for encrypted APFS, and the before-login mount (root mounts, lklfuse as _linuxfs serves); then Linux checks every image
 #       the guest wrote with its own fsck (tests/lib/check-fs.sh), and the Unicode names it wrote (tests/lib/check-names.py:
 #       NFC on ext4 and on Apple's FAT32), and the Mac xattrs it wrote, each in its file's scheme (tests/lib/check-xattrs.sh).
-#       Any panic, hang, skip (77), failed fsck, wrong name or misplaced xattr fails.
+#       Any panic, hang, skip (77), failed fsck, wrong name or misplaced xattr fails. The guest job is three guests side by side, one
+#       a part of the smoke (tests/smoke-mavericks.sh LINUXFS_SMOKE_PART): smoke, all but the census; census-a and census-b, the census's two
+#       halves (tests/lib/parity.sh parity_census_part); the fsck job checks what all three returned.
 #       release.yml calls it, and its publish job needs it.
 on:
   workflow_call:
@@ -82,14 +84,25 @@ jobs:
           path: ${{ runner.temp }}/up/*.img.gz
 
   guest:
-    name: Mount, write, read back and automount on Mac OS X 10.9 (mavericks-vm)
+    name: Mount, write, read back and automount on Mac OS X 10.9 (mavericks-vm, ${{ matrix.part }})
     needs: [images]
     runs-on: ubuntu-latest
-    # spec: tests/lib/parity.sh PARITY_CENSUS_MIN -- the census begins nothing after PARITY_CENSUS_MIN, 132 minutes from
-    #       the smoke's start: about 5 for boot and installs + 132 + about 11 for the census step already begun + 1 for the
-    #       refusals bar + 5 for the non-admin mount + about 5 before login + about 5 for copyback and uploads = 164,
-    #       leaving about 16 in reserve
-    timeout-minutes: 180
+    # spec: tests/smoke-mavericks.sh LINUXFS_SMOKE_PART -- one guest a part, side by side, none stopping the others (fail-fast off), so the
+    #       wall time is the longest part's, not the sum. Each part's timeout:
+    #       census-a, 90: its census begins nothing after PARITY_CENSUS_MIN_A, 56 minutes from the smoke's start (tests/lib/parity.sh
+    #       PARITY_CENSUS_MIN_A): about 7 for boot and installs + 56 + about 11 for the census step already begun + 1 for the refusals bar
+    #       + about 5 for copyback and uploads = 80, leaving 10 in reserve;
+    #       census-b, 85: the same with PARITY_CENSUS_MIN_B, 52: 7 + 52 + 11 + 1 + 5 = 76, leaving 9;
+    #       smoke, 60: no census, so no deadline, only each wait's own bound; it typically takes about 13 (boot and installs 7, the smoke's
+    #       own checks about 5, non-admin and before login about 1), and 60 is over four times that
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: smoke, timeout: 60 }
+          - { part: census-a, timeout: 90 }
+          - { part: census-b, timeout: 85 }
+    timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read
       packages: write
@@ -125,12 +138,13 @@ jobs:
       - uses: Mavergreen/mavericks-vm@v1
         env:
           LINUXFS_VERSION: ${{ inputs.version }}
+          LINUXFS_SMOKE_PART: ${{ matrix.part }}
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
           aqua-session: 'true'
           copyback: 'true'
           debug-on-error: true
-          envs: 'LINUXFS_VERSION'
+          envs: 'LINUXFS_VERSION LINUXFS_SMOKE_PART'
           run: |
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
@@ -138,15 +152,15 @@ jobs:
             sudo installer -pkg deps/macfuse-*.pkg -target /
             sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
             # spec: tests/smoke-mavericks.sh header -- over ssh, as the guest's user: the smoke goes through guest-macosx-aqua for what needs the console session, and
-            #       ends with the before-login checks (it logs the console user out and does not bring the session back)
+            #       ends with the before-login checks (it logs the console user out and does not bring the session back); LINUXFS_SMOKE_PART says which part
             status=0; sh tests/smoke-mavericks.sh "$LINUXFS_VERSION" images images-after || status=$?
             [ "$status" -eq 0 ] || { echo "tests/smoke-mavericks.sh exited $status (77 is a skip, a failure here)"; exit 1; }
       # spec: Mavergreen/mavericks-vm README -- copyback: true copies the workspace back after run, failure included, so the guest's
-      #       screenshots and system.log arrive in images-after, and the census's records in images-after/parity
+      #       screenshots and system.log arrive in images-after, and the census's records in images-after/parity; each part's under its own name
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: linuxfs-guest-out
+          name: linuxfs-guest-out-${{ matrix.part }}
           if-no-files-found: warn
           path: |
             images-after/*.png
@@ -155,7 +169,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: linuxfs-images-after
+          name: linuxfs-images-after-${{ matrix.part }}
           if-no-files-found: warn
           path: |
             images-after/*.img.gz
@@ -170,9 +184,22 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: Mavergreen/shipyard/.github/actions/install@v1
+      # spec: tests/smoke-mavericks.sh part_returns -- every part's images, each part's in its own directory, then gathered into one: a name
+      #       two parts returned would have one overwrite the other unseen (merge-multiple), so it fails here instead
       - uses: actions/download-artifact@v8
-        with: { name: linuxfs-images-after, path: "${{ runner.temp }}/after" }
-      # spec: tests/lib/parity.sh census_unicode -- the names Apple's msdosfs wrote to the FAT32 control (ctl-fat32.img, in its
+        with: { pattern: "linuxfs-images-after-*", path: "${{ runner.temp }}/parts" }
+      - name: Every part's images, gathered, no name returned twice
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/after"
+          mkdir -p "$d"
+          for f in "$RUNNER_TEMP"/parts/*/*; do
+            test -f "$f" || continue
+            if [ -e "$d/${f##*/}" ]; then echo "::error::more than one part returned ${f##*/} (${f#"$RUNNER_TEMP"/parts/}): one would overwrite the other"; exit 1; fi
+            mv "$f" "$d/"
+          done
+          ls -l "$d"
+      # spec: tests/lib/parity.sh census_unicode -- (census-a's) the names Apple's msdosfs wrote to the FAT32 control (ctl-fat32.img, in its
       #       uni-fat32 directory), as Linux reads them, one hex line per name; then the shell's two names (NFC caf\xc3\xa9,
       #       NFD nai\xcc\x88ve) must be there as their NFC, the form patch 0012 gives vfat and exfat
       - name: The FAT32 control's names are NFC, the form linuxfs gives vfat and exfat
@@ -205,15 +232,15 @@ jobs:
           for z in "$d"/*.img.gz; do gunzip "$z"; done
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh -c '
             rc=0
-            for c in ext4:ext4 btrfs:btrfs xfs:xfs ntfs:ntfs exfat:exfat f2fs:f2fs ext4:da-ext4 btrfs:da-btrfs xfs:da-xfs ntfs:da-ntfs f2fs:da-f2fs ext4:da-ext4-noauto ntfs:da-ntfs-noauto ext4:da-ext4-ro ext4:login-ext4 ext4:da-ext4-names ext4:ext4-xa-ours ext4:ext4-xa-netatalk ext4:ext4-xa-fruit ext4:ext4-xa-mixed; do
+            for c in ext4:ext4 btrfs:btrfs xfs:xfs ntfs:ntfs exfat:exfat f2fs:f2fs ext4:da-ext4 btrfs:da-btrfs xfs:da-xfs ntfs:da-ntfs f2fs:da-f2fs ext4:da-ext4-noauto ntfs:da-ntfs-noauto ext4:da-ext4-ro ext4:login-ext4 ext4:census-ext4 ext4:da-ext4-names ext4:ext4-xa-ours ext4:ext4-xa-netatalk ext4:ext4-xa-fruit ext4:ext4-xa-mixed; do
               fs=${c%%:*} img=$1/${c#*:}.img
               if [ ! -f "$img" ]; then echo "not ok - $img: the guest returned no such image"; rc=1
               elif sh tests/lib/check-fs.sh "$fs" "$img"; then echo "ok - $img is clean ($fs)"
               else echo "not ok - $img is not clean ($fs)"; rc=1; fi
             done
-            # spec: tests/lib/parity.sh census_unicode -- item 1 on disk: each name the census wrote on da-ext4 is NFC
-            #       bytes, and da-ext4-names keeps its Linux-made forms (--kept); the census lists them in IMG.names
-            for c in da-ext4 da-ext4-names; do
+            # spec: tests/lib/parity.sh census_unicode -- item 1 on disk: each name the census wrote on census-ext4 (census-a's own image,
+            #       PARITY_UNICODE_EXT4) is NFC bytes, and da-ext4-names keeps its Linux-made forms (--kept); the census lists them in IMG.names
+            for c in census-ext4 da-ext4-names; do
               img=$1/$c.img
               if [ ! -f "$img" ]; then echo "not ok - $c: the guest returned no $c.img"; rc=1
               elif [ ! -f "$1/$c.names" ]; then echo "not ok - $c: no $c.names: census_unicode never read $c through linuxfs (the smoke says why: parity unicode.ext4 or unicode.names: not run), so its names went unchecked"; rc=1

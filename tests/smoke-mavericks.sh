@@ -45,7 +45,21 @@
 #          census's records in OUT/parity (tests/lib/parity.sh). Run as the guest's user over ssh, not root and not in
 #          the console session: the steps that need it go through /usr/local/bin/guest-macosx-aqua.
 #          Exits 77 where it cannot run (not 10.9, product not installed, wrong arguments); the job treats 77 as failure.
+#          LINUXFS_SMOKE_PART picks what runs (the split guest job runs one part a guest, side by side): all (unset or empty), all of the above
+#          in order; smoke, all of it but the census; census-a, the installed product's checks, then the census's part a
+#          (tests/lib/parity.sh parity_census_part: item 3, and items 1, 4 and 5); census-b, the same with part b (items 6 and 7, and Later). A
+#          census part writes item 1's ext4 names on its own census-ext4.img (census-ext4.names), returns only the images its census wrote,
+#          and runs no non-admin or before-login section. Any other value exits 1, before anything else.
 set -u
+# spec: tests/parity-test.sh smoke_part_refused -- the part, checked first
+part=${LINUXFS_SMOKE_PART:-all}
+case $part in all | smoke | census-a | census-b) ;; *) echo "LINUXFS_SMOKE_PART is '$part': not all, smoke, census-a or census-b" >&2; exit 1 ;; esac
+# spec: tests/parity-test.sh smoke_part_all_smoke -- part_runs smoke|census: this part runs the smoke's own sections (all, smoke), or the census (all, census-a,
+#   census-b); each section is guarded whole: if part_runs X; then ... fi  # part_runs X
+part_runs() { case $1:$part in smoke:all | smoke:smoke | census:all | census:census-*) return 0 ;; esac; return 1; }
+# spec: tests/parity-test.sh smoke_returns_a_own -- part_returns IMAGE: finish returns IMAGE (W/img's) in OUT; a census part only the images its census
+#   wrote there (census_unicode's census-ext4 and da-ext4-names), never the plain ones the smoke part returns, so no two parts upload one name
+part_returns() { case $part:${1##*/} in census-*:census-ext4.img | census-*:da-ext4-names.img | all:* | smoke:*) return 0 ;; esac; return 1; }
 # spec: tests/lib/parity.sh PARITY_CENSUS_MIN -- the census's deadline counts from the smoke's start
 PARITY_T0=$(date +%s)
 # spec: tests/lib/parity.sh syslog_since -- system.log is returned from here on (syslog_since)
@@ -101,7 +115,7 @@ finish() {
   [ -z "$disk" ] || hdiutil detach -force "$disk" > /dev/null 2>&1
   defaults delete dev.mavergreen.linuxfs > /dev/null 2>&1
   [ "$(crashes)" = "$CRASH0" ] || { notok "no new panic or lklfuse crash report"; ls -l "$HOME"/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>&1 | sed 's/^/# /'; }
-  for f in "$W"/img/*.img; do [ -f "$f" ] && gzip -c "$f" > "$OUT/$(basename "$f").gz"; done
+  for f in "$W"/img/*.img; do [ -f "$f" ] && part_returns "$f" && gzip -c "$f" > "$OUT/$(basename "$f").gz"; done
   # spec: .github/workflows/on-mavericks.yml -- the run's evidence comes back in OUT (copyback), uploaded even when this fails
   # platform: sudo logs every COMMAND= line to system.log, and OUT is uploaded publicly: nothing that names the keychain unlock or kcpassword goes in
   if test -n "$parity_lib"; then syslog_since "$LOG0" "$LOGHEAD" 2> /dev/null; else cat /var/log/system.log; fi | grep -v 'unlock-keychain\|kcpassword\|security -i' | tail -n 200000 > "$OUT/system.log"
@@ -129,10 +143,12 @@ for fs in ext4 btrfs xfs ntfs exfat f2fs; do
   else notok "$fs: no $IN/$fs.img.gz (a required image)"; fi
 done
 dd if=/dev/urandom of="$W/payload" bs=1024 count=4096 2> /dev/null || die "cannot make the payload"
+if part_runs smoke; then
 for fs in $imgfs; do
   case $fs in ntfs) want=ntfs3 ;; *) want=$fs ;; esac
   check "linuxfs-probe names $fs" sh -c '[ "$("$1" "$2" | cut -f 1)" = "$3" ]' _ "$P/libexec/linuxfs-probe" "$W/img/$fs.img" "$want"
 done
+fi  # part_runs smoke
 
 posix() { case $1 in ext4|btrfs|xfs|f2fs) return 0 ;; *) return 1 ;; esac; }
 links() { [ "$1" != exfat ]; }
@@ -238,6 +254,8 @@ nonadmin_remove() {  # NA and NAH removed, if this smoke made NA; NAH kept while
   bounded 100 dscl . -read "/Users/$NA" > /dev/null 2>&1; nrc=$?
   test "$nrc" -ne 0 && test "$nrc" -ne 124
 }
+# spec: tests/smoke-mavericks.sh part_runs -- ---- the smoke's own sections: each CLI mount ----
+if part_runs smoke; then
 for fs in $imgfs; do
   img=$W/img/$fs.img m=$W/mnt/$fs
   mkdir -p "$m"
@@ -267,6 +285,7 @@ check "apfs: mounted read-only; a write is refused" sh -c '! ( echo x > "$1/c" )
 check "apfs: status says ro" sh -c '"$1" status | grep -F "$2" | grep -q "ro\$"' _ "$L" "$m"
 check "apfs: unmount, and lklfuse exits" unmount_and_wait "$img" "$m"
 check "apfs: not one byte of the image changed" cmp "$W/apfs.before" "$img"
+fi  # part_runs smoke
 
 # spec: tests/smoke-mavericks.sh header -- ---- DiskArbitration: the six bundles mount attached disks themselves (Mac OS X 10.9, no agent in the loop) ----
 AQUA=/usr/local/bin/guest-macosx-aqua
@@ -621,6 +640,8 @@ da_cycle() {
   cleanup_disk
 }
 
+# spec: tests/smoke-mavericks.sh part_runs -- ---- the smoke's own sections: DiskArbitration, the CLI's preferences, encrypted APFS ----
+if part_runs smoke; then
 # spec: tests/smoke-mavericks.sh header -- `diskutil listFilesystems` lists only formattable personalities, and phase 1 has no
 #       format keys, so the six personalities are not listed there; that check returns with phase 2 (Erase)
 check "the keychain keeper (linuxfs-agent) is running" pgrep -f "$P/libexec/linuxfs-agent"
@@ -979,11 +1000,24 @@ else notok "encrypted apfs: unpack the fixture"; fi
 rm -f "$W/gpt-enc.img"
 check "the keychain keeper is still running" pgrep -f "$P/libexec/linuxfs-agent"
 check "no lklfuse runs as root, after everything" no_root_lklfuse
+fi  # part_runs smoke
 
 # spec: tests/lib/parity.sh parity_census_all -- the HFS+ parity census: each behaviour on an HFS+ control and on linuxfs
 #       volumes, recorded into OUT/parity (items 1, 4, 5, 6 and 7 checked; item 3 and later. recorded), with its
-#       screenshots in OUT; before the before-login section, which must stay last
+#       screenshots in OUT; before the before-login section, which must stay last. A census part runs its part alone
+if part_runs census; then
 if test -n "$parity_lib"; then
+  # spec: tests/smoke-mavericks.sh header -- a census part's guest ran none of the smoke's sections, so what the census reads from them is made here:
+  #   the plist as the DiskArbitration section leaves it, APFS's image (census_finder, trash/tags/case), and for part a item 1's own ext4 image,
+  #   fresh from IN as the DiskArbitration section unpacks its da-ext4 (a census_unicode with none says why: not ok)
+  if test "$part" != all; then
+    defaults delete dev.mavergreen.linuxfs 2> /dev/null
+    gunzip -c "$IN/apfs.img.gz" > "$W/img/apfs.img" || { rm -f "$W/img/apfs.img"; notok "apfs: cannot unpack $IN/apfs.img.gz, so census_finder and trash/tags/case skip APFS"; }
+  fi
+  if test "$part" = census-a; then
+    PARITY_UNICODE_EXT4=census-ext4
+    gunzip -c "$IN/ext4.img.gz" > "$W/img/census-ext4.img" || rm -f "$W/img/census-ext4.img"
+  fi
   # spec: tests/parity-test.sh smoke_stall_off -- item 3's loop is done with (CI ran it, 50
   #       iterations of each loop on each volume), so census_stall runs nothing
   PARITY_STALL_N=0
@@ -992,10 +1026,13 @@ if test -n "$parity_lib"; then
   # spec: tests/lib/parity.sh census_busy -- the HFS+ control carries the custom volume icon linuxfs serves,
   #       each bundle's linuxfs.icns (%s standing for the fs)
   PARITY_VOLICON_OF=$(volicon_of %s)
-  parity_census_all
+  parity_census_part "${part#census-}"
   check "no lklfuse runs as root, after the census" no_root_lklfuse
 else notok "no $tests_dir/lib/parity.sh: the census cannot run"; fi
+fi  # part_runs census
 
+# spec: tests/smoke-mavericks.sh part_runs -- ---- the smoke's own sections: non-admin, then before login, last ----
+if part_runs smoke; then
 # spec: tests/smoke-mavericks.sh nonadmin_make -- item 5: a user outside macFUSE's admin_group mounts without SHARE_OPT. Its
 #       bounds: sudo -n true 10 s, dscl -read and -list 10 each, made 60, the mount 60, ps 10, the unmount 60 and its
 #       lklfuse 30, removed 30 and dscl -read 10: 290 s, 5 min at most (tests/lib/parity.sh PARITY_CENSUS_MIN counts it)
@@ -1131,4 +1168,5 @@ f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); sys.stdout.write("hel
   [ -z "$disk" ] || { bounded 600 sudo -n diskutil eject "$disk" > /dev/null 2>&1 || notok "before login: eject"; }
   disk=
 else notok "before login: no autoLoginUser to restore, or no sudo; the before-login checks cannot run safely"; fi
+fi  # part_runs smoke
 finish

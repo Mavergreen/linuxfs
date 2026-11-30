@@ -812,6 +812,21 @@ r=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage "$W/img/da-ext4.img" 
 census_left_attached > /dev/null 2>&1
 expect census_left_da_ext4 grep -q "^/dev/disk[0-9]* $W/img/da-ext4.img\$" "$P/census-left-attached.txt"
 for f in "$S"/nodes/*; do case $f in *.m | *.u) ;; *) test -f "$f" || continue; case $(sed -n 's/^vol=//p' "$f") in da-ext4) rm -f "$f" "$f.m" "$f.u" ;; esac ;; esac; done
+# spec: tests/lib/parity.sh PARITY_UNICODE_EXT4 -- census-a's own ext4 image (the smoke part returns da-ext4, the DiskArbitration section's): census_unicode ext4
+#   writes on $W/img/census-ext4.img and lists its names in $OUT/census-ext4.names, never da-ext4's; census_left_attached names it when it is left attached
+echo "census-ext4 image" > "$W/img/census-ext4.img"; rm -f "$OUT/da-ext4.names" "$OUT/census-ext4.names"; : > "$S/calls"
+r=$(PARITY_UNICODE_EXT4=census-ext4; census_unicode ext4 2>&1)
+expect census_unicode_own_image grep -q '^hdiutil attach -imagekey diskimage-class=CRawDiskImage .*/img/census-ext4.img$' "$S/calls"
+expect census_unicode_own_not_da not grep -q '/img/da-ext4.img$' "$S/calls"
+expect census_unicode_own_list test "$(head -n 1 "$OUT/census-ext4.names" 2> /dev/null)" = "${uni}2f636166c3a9"
+expect census_unicode_own_no_da_list test ! -e "$OUT/da-ext4.names"
+expect census_unicode_own_quiet hasnt "$r" "not ok"
+# platform: guarded macOS-only call -- hdiutil here is the census stub, $T/bin/hdiutil, first on PATH
+r=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage "$W/img/census-ext4.img" 2>&1)
+r=$(PARITY_UNICODE_EXT4=census-ext4; census_left_attached 2>&1)
+expect census_left_own_ext4 grep -q "^/dev/disk[0-9]* $W/img/census-ext4.img\$" "$P/census-left-attached.txt"
+for f in "$S"/nodes/*; do case $f in *.m | *.u) ;; *) test -f "$f" || continue; case $(sed -n 's/^vol=//p' "$f") in census-ext4 | da-ext4-names) rm -f "$f" "$f.m" "$f.u" ;; esac ;; esac; done
+rm -f "$W/img/census-ext4.img" "$W/img/da-ext4-names.img" "$OUT/census-ext4.names" "$OUT/da-ext4-names.names"
 
 # spec: tests/lib/parity.sh census_stall -- census_stall: not run at 0; at 2, both loops on both volumes, counted, with probe times and Fisher's p
 : > "$S/calls"
@@ -1636,8 +1651,8 @@ r=$(census_sweep_disk "/dev/$d" "$W/census/sweep-stuck-hfs-plain.img")
 expect census_sweep_apple_forced test "$r" = "nothing mounted, no lklfuse on it, an image of Apple's: detached"
 expect census_sweep_apple_forced_call grep -q "^hdiutil detach -force /dev/$d\$" "$S/calls"
 drop_stuck sweep-; rm -f "${W:?}"/census/sweep-*.img
-expect census_sweep_after_stall test -n "$(sed -n '/^parity_census_all()/,/^}/p' "$here/lib/parity.sh" | grep 'census_after census_stall')"
-expect census_sweep_after_later test -n "$(sed -n '/^parity_census_all()/,/^}/p' "$here/lib/parity.sh" | grep 'census_after census_later')"
+expect census_sweep_after_stall test -n "$(sed -n '/^census_part_a()/,/^}/p' "$here/lib/parity.sh" | grep 'census_after census_stall')"
+expect census_sweep_after_later test -n "$(sed -n '/^census_part_b()/,/^}/p' "$here/lib/parity.sh" | grep 'census_after census_later')"
 
 # spec: tests/lib/parity.sh census_before_login -- census_before_login: mdutil -s and .fseventsd only
 mkdir -p "$T/bl/.fseventsd"
@@ -1813,6 +1828,67 @@ r=$(PARITY_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=9; census_stall() { echo
 expect census_all_from_smoke_start test ! -s "$ran"
 r=$(PARITY_T0=$(($(date +%s) - 600)); PARITY_CENSUS_MIN=$(($(census_worst_min census_stall) + 5)); census_stall() { echo stall >> "$ran"; }; census_later() { echo later >> "$ran"; }; parity_census_all 2>&1)
 expect census_all_within test "$(head -n 1 "$ran")" = stall
+# spec: tests/lib/parity.sh parity_census_part -- census_stubs: each census a stand-in that says what ran (and whether NTFSTakeover was on) in $ran
+census_stubs() {
+  tk() { if test "$(cat "$S/takeover" 2> /dev/null)" = 1; then echo on; else echo off; fi; }
+  census_stall() { echo "stall $# $PARITY_STALL_N" >> "$ran"; }
+  census_unicode() { echo "unicode $1 $(tk)" >> "$ran"; }
+  census_busy() { echo "busy $1 $(tk)" >> "$ran"; }
+  census_spotlight() { echo "spotlight $1 $(tk)" >> "$ran"; }
+  census_finder() { echo "finder $1 $(tk)" >> "$ran"; }
+  census_trash_tags_case() { echo "trash_tags_case $1 $(tk)" >> "$ran"; }
+  census_later() { echo "later $#" >> "$ran"; }
+}
+# spec: tests/lib/parity.sh parity_census_part -- part a: its controls (HFS+, HFSX, FAT32), then item 3, item 1 on each filesystem, item 4 on ext4 and xfs,
+#   item 5 on ext4; part b: its controls (HFS+, HFSX, exFAT), then item 6 and item 7 on each filesystem, then Later; each ends with its own names
+#   and refusals bars and what it left attached; all is a then b, the bars once (census_all_order above)
+rm -rf "$W/ctl"; rm -f "$P/census-left-attached.txt"; : > "$ran"
+r=$(unset PARITY_STALL_N; census_stubs; parity_census_part a 2>&1)
+want=$(printf '%s\n' "stall 0 50" "unicode ext4 off" "unicode btrfs off" "unicode xfs off" "unicode ntfs on" "busy ext4 off" "busy xfs off" "spotlight ext4 off")
+expect census_part_a_order test "$(cat "$ran")" = "$want"
+expect census_part_a_controls test -f "$W/ctl/hfs.img" -a -f "$W/ctl/hfsx.img" -a -f "$W/ctl/fat32.img" -a ! -e "$W/ctl/exfat.img"
+expect census_part_a_names_bar has "$r" "^# recorded census names: "
+expect census_part_a_refusals_bar has "$r" "^not ok - spotlight: no refusals for linuxfs volumes: no linuxfs census mount to search for"
+expect census_part_a_left test -s "$P/census-left-attached.txt"
+expect census_part_a_f2fs_notok has "$r" "^not ok - parity unicode.f2fs: not run (no f2fs.img)$"
+rm -rf "$W/ctl"; rm -f "$P/census-left-attached.txt"; : > "$ran"
+r=$(unset PARITY_STALL_N; census_stubs; parity_census_part b 2>&1)
+want=$(printf '%s\n' "finder ext4 off" "finder btrfs off" "finder xfs off" "finder ntfs on" "finder apfs off" \
+  "trash_tags_case ext4 off" "trash_tags_case btrfs off" "trash_tags_case xfs off" "trash_tags_case ntfs on" "trash_tags_case apfs off" "later 0")
+expect census_part_b_order test "$(cat "$ran")" = "$want"
+expect census_part_b_controls test -f "$W/ctl/hfs.img" -a -f "$W/ctl/hfsx.img" -a -f "$W/ctl/exfat.img" -a ! -e "$W/ctl/fat32.img"
+expect census_part_b_names_bar has "$r" "^# recorded census names: "
+expect census_part_b_refusals_bar has "$r" "^not ok - spotlight: no refusals for linuxfs volumes: no linuxfs census mount to search for"
+expect census_part_b_left test -s "$P/census-left-attached.txt"
+expect census_part_b_no_unicode hasnt "$r" "unicode"
+expect census_part_b_no_stall_n not grep -q stall "$ran"
+expect census_all_is_parts test "$(sed -n '/^parity_census_all()/,/^}/p' "$here/lib/parity.sh" | grep -c 'parity_census_part all')" -eq 1
+# spec: tests/lib/parity.sh parity_census_part -- any part but all, a or b is refused: not ok, status 2, nothing run, no control made
+rm -rf "$W/ctl"; : > "$ran"
+r=$(census_stubs; parity_census_part c 2>&1); rc=$?
+expect census_part_refused test "$rc" -eq 2
+expect census_part_refused_said test "$r" = "not ok - census part 'c': not all, a or b"
+expect census_part_refused_nothing test ! -s "$ran" -a ! -e "$W/ctl"
+# spec: tests/lib/parity.sh PARITY_CENSUS_MIN_A -- each part's own deadline: a 56, b 52 (all keeps PARITY_CENSUS_MIN, 132); past it, nothing of the part begins
+r=$(unset PARITY_CENSUS_MIN_A PARITY_CENSUS_MIN_B; . "$here/lib/parity.sh"; echo "$PARITY_CENSUS_MIN_A $PARITY_CENSUS_MIN_B")
+expect census_part_min_defaults test "$r" = "56 52"
+: > "$ran"
+r=$(PARITY_CENSUS_MIN_A=0; census_stubs; parity_census_part a 2>&1)
+expect census_part_a_out_of_time test ! -s "$ran"
+expect census_part_a_out_of_time_said has "$r" "^# census: out of time (0 min), skipped: census_stall"
+r=$(PARITY_CENSUS_MIN_B=0; census_stubs; parity_census_part b 2>&1)
+expect census_part_b_out_of_time test ! -s "$ran"
+expect census_part_b_out_of_time_said has "$r" "^# census: out of time (0 min), skipped: census_later"
+r=$(PARITY_CENSUS_MIN_A=0; census_stubs; parity_census_part all 2>&1)
+expect census_part_all_own_min test "$(head -n 1 "$ran")" = "stall 0 50"
+# spec: tests/lib/parity.sh parity_census_part -- no room for its controls: part a's item 1 is not ok on each filesystem; part b, which has no item 1, only says it
+: > "$ran"
+r=$(PARITY_START_FLOOR_KB=999999999999; census_stubs; parity_census_part a 2>&1)
+expect census_part_a_room_notok has "$r" "^not ok - parity unicode.ext4: not run (no room on "
+r=$(PARITY_START_FLOOR_KB=999999999999; census_stubs; parity_census_part b 2>&1)
+expect census_part_b_room_said has "$r" "^# census: .* KiB free on .*, under the floor .*: no census"
+expect census_part_b_room_no_unicode hasnt "$r" "unicode"
+expect census_part_room_nothing test ! -s "$ran"
 # spec: tests/lib/parity.sh census_on -- NTFSTakeover is put back as it was, not deleted
 echo 0 > "$S/takeover"
 r=$(census_on ntfs cat "$S/takeover" 2>&1)
@@ -1837,12 +1913,11 @@ first_line() { grep -n -- "$1" "$sm" | head -n 1 | cut -d: -f1; }
 bl=$(first_line '---- before login')
 expect smoke_t0_first ascending "$(first_line '^PARITY_T0=\$(date +%s)$')" "$(first_line '^installed=')"
 expect smoke_sources_parity ascending "$(first_line '^ *\. ".*/lib/parity\.sh"')" "$bl"
-expect smoke_runs_census ascending "$(first_line '^ *parity_census_all$')" "$bl"
+expect smoke_runs_census ascending "$(first_line '^ *parity_census_part "\${part#census-}"$')" "$bl"
 expect smoke_before_login_census ascending "$bl" "$(first_line 'census_before_login "\$mp"')"
 expect workflow_parity_upload grep -q '^ *images-after/parity/\*\*$' "$wf"
-expect workflow_guest_timeout awk '/^  guest:/ { g = 1 } /^  fsck:/ { g = 0 } g && /^    timeout-minutes: 180$/ { f = 1 } END { exit !f }' "$wf"
 # spec: tests/smoke-mavericks.sh -- item 3's loop is done with (CI ran it, 50 iterations): PARITY_STALL_N=0 before the census
-expect smoke_stall_off ascending "$(first_line '^ *PARITY_STALL_N=0$')" "$(first_line '^ *parity_census_all$')"
+expect smoke_stall_off ascending "$(first_line '^ *PARITY_STALL_N=0$')" "$(first_line '^ *parity_census_part "\${part#census-}"$')"
 expect smoke_stall_not_50 not grep -q '^ *PARITY_STALL_N=50$' "$sm"
 # spec: tests/smoke-mavericks.sh -- the census comment says which items are checked, no longer "record-only until"
 expect smoke_census_comment_current not grep -q 'record-only until an item' "$sm"
@@ -1850,7 +1925,7 @@ expect smoke_census_comment_current not grep -q 'record-only until an item' "$sm
 #   before the before-login section (and by finish), mounts an ext4 image without the CLI's SHARE_OPT, which the smoke
 #   reads from the installed CLI and never writes itself
 na_l=$(first_line '^ *if check "non-admin: .* made with dscl')
-expect smoke_nonadmin_after_census ascending "$(first_line '^ *parity_census_all$')" "$na_l" "$bl"
+expect smoke_nonadmin_after_census ascending "$(first_line '^ *parity_census_part "\${part#census-}"$')" "$na_l" "$bl"
 expect smoke_nonadmin_removed ascending "$na_l" "$(first_line '^ *check "non-admin: .* removed" nonadmin_remove$')" "$bl"
 # spec: tests/smoke-mavericks.sh -- smoke_fn NAME: the smoke's definition of the function NAME (one line, or up to its closing brace)
 smoke_fn() { awk -v n="$1() " 'index($0, n) == 1 { p = 1; print; if ($0 !~ /[{] *(#.*)?$/) exit; next } p { print } p && /^}/ { exit }' "$sm"; }
@@ -1858,7 +1933,7 @@ smoke_fn() { awk -v n="$1() " 'index($0, n) == 1 { p = 1; print; if ($0 !~ /[{] 
 #   and before the census, unpacked into W/img (finish returns them for the fsck job), each mounted by an attach; on each f
 #   (the mixed image's f, o, s and a new file it makes) Finder sets a label and xattr -wx the tag Parity, read back on the Mac
 xa_l=$(first_line '^for xa in ours netatalk fruit mixed; do$')
-expect smoke_xa_before_census ascending "$(first_line '^check "the mount daemon is loaded')" "$xa_l" "$(first_line '^ *parity_census_all$')"
+expect smoke_xa_before_census ascending "$(first_line '^check "the mount daemon is loaded')" "$xa_l" "$(first_line '^ *parity_census_part "\${part#census-}"$')"
 expect smoke_xa_unpacked_into_img grep -qF 'gunzip -c "$IN/ext4-xa-$xa.img.gz" > "$W/img/ext4-xa-$xa.img"' "$sm"
 expect smoke_xa_mixed_files grep -q '^  case \$xa in mixed) xa_files="f o s new" ;; \*) xa_files=f ;; esac$' "$sm"
 expect smoke_xa_contract grep -q 'mixed) check ext4-xa-mixed.img f netatalk 1; check ext4-xa-mixed.img o ours 1; check ext4-xa-mixed.img s fruit 1' "$here/lib/check-xattrs.sh"
@@ -2007,7 +2082,7 @@ expect smoke_type_cli_apfs test "$(grep -c 'mount_type_is "$m" macfuse_apfs' "$s
 expect smoke_type_before_login ascending "$bl" "$(first_line 'mount_type_is "$mp" macfuse_ext4')"
 
 # spec: tests/smoke-mavericks.sh -- the smoke tells the census which names mode its macFUSE means, before the census
-expect smoke_names_want ascending "$(first_line 'PARITY_NAMES_WANT=exact')" "$(first_line '^ *parity_census_all$')"
+expect smoke_names_want ascending "$(first_line 'PARITY_NAMES_WANT=exact')" "$(first_line '^ *parity_census_part "\${part#census-}"$')"
 expect smoke_names_want_by_macfuse grep -q 'if macfuse_at_least 5 5 0 5; then PARITY_NAMES_WANT=exact; else PARITY_NAMES_WANT=scanning; fi' "$sm"
 # spec: tests/lib/parity.sh syslog_since -- the smoke returns system.log from its own start (the census's window in it), not its last 3000 lines;
 #   across a turnover (the first line differs), the rest of the rotated file FIRST began, those after it, then the new one
@@ -2550,7 +2625,7 @@ expect da_eject_root_first test -n "$(smoke_fn da_eject | grep 'root_lklfuse_of 
 expect smoke_owners_served test -n "$(smoke_fn owners_case | grep 'da_served "$mp" owners "$pos"')"
 # spec: tests/smoke-mavericks.sh mountd_not_asked -- after the census, the one new step (code line) is before login's "the mount daemon was not asked": named, read once from loglog,
 #   bounded
-after=$(awk 'p && !/^ *#/ { print } /^ *parity_census_all$/ { p = 1 }' "$sm")
+after=$(awk 'p && !/^ *#/ { print } index($0, "  parity_census_part \"${part#census-}\"") == 1 { p = 1 }' "$sm")
 expect smoke_after_census_one_mountd test "$(printf '%s\n' "$after" | grep -c 'mountd\|mount daemon')" -eq 1
 expect smoke_before_login_not_asked test -n "$(printf '%s\n' "$after" | grep '^ *check "before login: the mount daemon was not asked" bounded 100 mountd_not_asked "$loglp"$')"
 expect smoke_before_login_loglp test -n "$(printf '%s\n' "$after" | grep 'loglog=.*loglp=$(log_pos)')"
@@ -2669,7 +2744,7 @@ tg_p=7; expect smoke_tp_gone_pid not tg
 tg_p=5 tg_m='/dev/disk9s2 on /Volumes/part two (macfuse_ext4, local)'; expect smoke_tp_gone_mounted not tg
 expect smoke_two_partitions_image test -n "$(grep -n 'gunzip -c "$IN/gpt2-ext4.img.gz" > "$tp_img"' "$sm")"
 expect smoke_two_partitions_eject test -n "$(grep -n 'check "two partitions: diskutil eject (the user'"'"'s, no sudo) takes both" da_eject "$disk" "$tp_mp1"' "$sm")"
-expect smoke_two_partitions_before_census test "$(grep -n 'gpt2-ext4.img.gz" > "$tp_img"' "$sm" | cut -d: -f1)" -lt "$(grep -n '^  parity_census_all$' "$sm" | cut -d: -f1)"
+expect smoke_two_partitions_before_census test "$(grep -n 'gpt2-ext4.img.gz" > "$tp_img"' "$sm" | cut -d: -f1)" -lt "$(grep -n '^  parity_census_part "\${part#census-}"$' "$sm" | cut -d: -f1)"
 expect images_two_partitions test -n "$(grep -n 'sh build/linux-host.sh sh tests/lib/twopart-images.sh "$d"' "$wf")" -a -n "$(grep -n 'gzip -c "$d/gpt2-ext4.img" > "$RUNNER_TEMP/up/gpt2-ext4.img.gz"' "$wf")"
 # spec: tests/smoke-mavericks.sh i1_refused -- one image, one writer, in both orders: linuxfs mount refuses the attached image (i1_refused), and hdiutil
 #   attach of the image linuxfs mount serves fails and attaches nothing (i1_attach_refused)
@@ -2688,6 +2763,92 @@ ia_o='hdiutil: attach failed - Resource temporarily unavailable' ia_rc=1 ia_d=; 
 ia_rc=0 ia_d=/dev/disk9; expect smoke_i1_attach_refused_attached not ia
 ia_rc=0 ia_d=; expect smoke_i1_attach_refused_exit not ia
 expect smoke_i1_both_orders test -n "$(grep -n 'check "one writer: linuxfs mount of the image attached as $disk (mounted at $mp) is refused, and says so" i1_refused' "$sm")" -a -n "$(grep -n 'check "one writer: hdiutil attach of the image linuxfs mount serves fails, and attaches nothing" i1_attach_refused' "$sm")"
-expect smoke_i1_before_census test "$(grep -n 'gunzip -c "$IN/ext4.img.gz" > "$i1_img"' "$sm" | cut -d: -f1)" -lt "$(grep -n '^  parity_census_all$' "$sm" | cut -d: -f1)"
+expect smoke_i1_before_census test "$(grep -n 'gunzip -c "$IN/ext4.img.gz" > "$i1_img"' "$sm" | cut -d: -f1)" -lt "$(grep -n '^  parity_census_part "\${part#census-}"$' "$sm" | cut -d: -f1)"
 
+# spec: tests/smoke-mavericks.sh part_runs -- LINUXFS_SMOKE_PART: all (unset or empty: today's whole smoke), smoke, census-a or census-b; anything else
+#   is refused, said, exit 1, before anything else (here, with no arguments, a part it takes ends at the 10.9 or usage skip, 77)
+r=$(LINUXFS_SMOKE_PART=census-c sh "$sm" 2>&1); rc=$?
+expect smoke_part_refused test "$rc" -eq 1
+expect smoke_part_refused_said test "$r" = "LINUXFS_SMOKE_PART is 'census-c': not all, smoke, census-a or census-b"
+for p in "" all smoke census-a census-b; do
+  (LINUXFS_SMOKE_PART=$p sh "$sm" > /dev/null 2>&1); rc=$?
+  expect "smoke_part_takes_${p:-unset}" test "$rc" -eq 77
+done
+pr() { (eval "$(smoke_fn part_runs)"; part=$1; part_runs "$2"); }
+expect smoke_part_all_smoke pr all smoke
+expect smoke_part_all_census pr all census
+expect smoke_part_smoke_smoke pr smoke smoke
+expect smoke_part_smoke_no_census not pr smoke census
+expect smoke_part_a_census pr census-a census
+expect smoke_part_a_no_smoke not pr census-a smoke
+expect smoke_part_b_census pr census-b census
+expect smoke_part_b_no_smoke not pr census-b smoke
+# spec: tests/smoke-mavericks.sh part_returns -- a census part returns only the images its census wrote in W/img (census_unicode's census-ext4 and
+#   da-ext4-names), never the plain ones the smoke part returns: no two parts upload one name
+prt() { (eval "$(smoke_fn part_returns)"; part=$1; part_returns "/w/img/$2"); }
+expect smoke_returns_all_plain prt all ext4.img
+expect smoke_returns_smoke_plain prt smoke ext4.img
+expect smoke_returns_smoke_da prt smoke da-ext4.img
+expect smoke_returns_a_own prt census-a census-ext4.img
+expect smoke_returns_a_names prt census-a da-ext4-names.img
+expect smoke_returns_a_no_plain not prt census-a ext4.img
+expect smoke_returns_b_no_plain not prt census-b ext4.img
+expect smoke_returns_b_no_apfs not prt census-b apfs.img
+expect smoke_finish_part_returns test -n "$(smoke_fn finish | grep 'part_returns "$f"')"
+# spec: tests/smoke-mavericks.sh part_runs -- the sections each part runs, by the guards around them (if part_runs smoke|census; then ... fi  # part_runs ...),
+#   never nested: the census in the census guard; the CLI mounts, the DiskArbitration cycles, the xattr images, the encrypted APFS fixture, non-admin and before
+#   login in the smoke's; outside both, only the installed product's checks and the images every part needs
+guards=$(awk '/^if part_runs (smoke|census); then/ { g = $3; sub(/;.*/, "", g); s = NR } /^fi  # part_runs (smoke|census)$/ { print s, NR, g, $NF }' "$sm")
+guard_at() { printf '%s\n' "$guards" | awk -v l="$1" '$1 < l && l < $2 { print $3 }'; }
+expect smoke_guards_some test "$(printf '%s\n' "$guards" | grep -c .)" -ge 4
+expect smoke_guards_closed test "$(grep -c '^if part_runs \(smoke\|census\); then' "$sm")" -eq "$(printf '%s\n' "$guards" | grep -c .)"
+expect smoke_guards_named test -z "$(printf '%s\n' "$guards" | awk '$3 != $4')"
+guards_flat() { printf '%s\n' "$guards" | awk 'NR > 1 && $1 < e { exit 1 } { e = $2 }'; }
+expect smoke_guards_flat guards_flat
+expect smoke_census_guard test "$(guard_at "$(first_line '^  parity_census_part "\${part#census-}"$')")" = census
+expect smoke_census_a_image_guard test "$(guard_at "$(first_line 'PARITY_UNICODE_EXT4=census-ext4')")" = census
+expect smoke_nonadmin_guard test "$(guard_at "$na_l")" = smoke
+expect smoke_before_login_guard test "$(guard_at "$bl")" = smoke
+expect smoke_restore_login_guard test "$(guard_at "$(first_line '^  restore_login$')")" = smoke
+expect smoke_probe_guard test "$(guard_at "$(first_line 'check "linuxfs-probe names $fs"')")" = smoke
+expect smoke_cli_guard test "$(guard_at "$(first_line 'check "$fs: linuxfs mount" bounded 600')")" = smoke
+expect smoke_apfs_cli_guard test "$(guard_at "$(first_line 'check "apfs: linuxfs mount"')")" = smoke
+expect smoke_da_guard test "$(guard_at "$(first_line '^check "the mount daemon is loaded')")" = smoke
+expect smoke_xa_guard test "$(guard_at "$xa_l")" = smoke
+expect smoke_enc_guard test "$(guard_at "$(first_line 'gunzip -c "$IN/gpt-enc.img.gz"')")" = smoke
+expect smoke_root_after_everything_guard test "$(guard_at "$(first_line 'no lklfuse runs as root, after everything')")" = smoke
+unguarded=$(G=$guards awk '
+  BEGIN { n = split(ENVIRON["G"], L, "\n"); for (i = 1; i <= n; i++) { split(L[i], f, " "); a[i] = f[1]; b[i] = f[2] } }
+  /^finish_ready=1$/ { on = 1; next }
+  !on { next }
+  /^[a-z_0-9]+\(\) *\{.*\}/ { next }
+  /^[a-z_0-9]+\(\) *\{/ { infn = 1; next }
+  infn { if (/^}/) infn = 0; next }
+  { for (i = 1; i <= n; i++) if (a[i] <= NR && NR <= b[i]) next }
+  /(^|[ ;(&|])(check|ok|notok|die) "/ { print }' "$sm")
+expect smoke_unguarded_steps test -z "$(printf '%s\n' "$unguarded" | grep -v -e 'the installed manifest is' -e 'the root helper is running' -e 'linuxfs status runs' -e '(a required image)' -e 'cannot make the payload')"
+expect smoke_unguarded_steps_found test "$(printf '%s\n' "$unguarded" | grep -c .)" -eq 5
+# spec: .github/workflows/on-mavericks.yml guest -- three guests side by side, one per part (a matrix, fail-fast off), each told its part through mavericks-vm's
+#   envs, its records and images uploaded under its own name, each with its own timeout; the fsck job takes every part's images, and fails on a name two returned
+g=$(awk '/^  guest:/ { g = 1 } /^  fsck:/ { g = 0 } g' "$wf")
+expect workflow_guest_fail_fast has "$g" '^      fail-fast: false$'
+for p in smoke census-a census-b; do expect "workflow_part_$p" has "$g" "^          - { part: $p, timeout: [0-9][0-9]* }$"; done
+expect workflow_part_three test "$(printf '%s\n' "$g" | grep -c '^          - { part: ')" -eq 3
+expect workflow_part_timeout has "$g" '^    timeout-minutes: \${{ matrix.timeout }}$'
+expect workflow_part_env has "$g" '^          LINUXFS_SMOKE_PART: \${{ matrix.part }}$'
+expect workflow_part_envs has "$g" "^          envs: 'LINUXFS_VERSION LINUXFS_SMOKE_PART'$"
+expect workflow_guest_out_per_part has "$g" '^          name: linuxfs-guest-out-\${{ matrix.part }}$'
+expect workflow_images_after_per_part has "$g" '^          name: linuxfs-images-after-\${{ matrix.part }}$'
+fk=$(awk '/^  fsck:/ { f = 1 } f' "$wf")
+expect workflow_fsck_pattern has "$fk" 'pattern: "linuxfs-images-after-\*"'
+expect workflow_fsck_duplicates has "$fk" 'more than one part returned'
+expect workflow_fsck_census_ext4 has "$fk" 'ext4:census-ext4'
+expect workflow_fsck_census_names has "$fk" 'for c in census-ext4 da-ext4-names; do'
+# spec: tests/lib/parity.sh PARITY_CENSUS_MIN_A -- each census part's worst case, 7 (boot and installs) + its minutes + 11 (the step begun last) + 1 (the
+#   refusals bar) + 5 (copyback and uploads), stays within eleven twelfths of its timeout (165 of 180, as before); the smoke part's timeout is at least 4x its typical 13
+to() { printf '%s\n' "$g" | sed -n "s/^          - { part: $1, timeout: \([0-9]*\) }\$/\1/p"; }
+mins=$(unset PARITY_CENSUS_MIN_A PARITY_CENSUS_MIN_B; . "$here/lib/parity.sh"; echo "$PARITY_CENSUS_MIN_A $PARITY_CENSUS_MIN_B")
+expect census_a_fits test $((7 + ${mins% *} + 11 + 1 + 5)) -le $(($(to census-a) * 11 / 12))
+expect census_b_fits test $((7 + ${mins#* } + 11 + 1 + 5)) -le $(($(to census-b) * 11 / 12))
+expect smoke_part_timeout test "$(to smoke)" -ge 52
 test "$fails" -eq 0
