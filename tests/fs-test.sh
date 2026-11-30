@@ -150,7 +150,7 @@ rm -f "$SOCK"
 mt "$MD" -o nodev -o noowners /dev/disk9 /tmp/m >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && grep -qx 'args: da-mount /dev/disk9 /tmp/m' "$M/log"; ok $? "mount runs 'da-mount DEV MNT' for -o nodev -o noowners (rc $rc: $(head -1 "$M/log" 2>/dev/null))"
 grep -q "^HOME=$PWHOME DA=1 PATH=/usr/bin:/bin:/usr/sbin:/sbin\$" "$M/log"; ok $? "the CLI gets HOME from passwd ($PWHOME), LINUXFS_DA=1 and the bare PATH ($(sed -n 2p "$M/log" 2>/dev/null))"
-# spec: README.md "Ownership" -- owners (an /etc/fstab or vsdb entry's, which DiskArbitration puts after its own noowners)
+# spec: docs/DETAILS.md "Ownership" -- owners (an /etc/fstab or vsdb entry's, which DiskArbitration puts after its own noowners)
 #       is passed on as --owners: the CLI then shows Linux's ids, with the kernel checking them (default_permissions)
 mt "$MD" -o nodev -o owners /dev/disk9 /tmp/m >/dev/null 2>&1
 grep -qx 'args: da-mount --owners /dev/disk9 /tmp/m' "$M/log"; ok $? "-o owners adds --owners ($(head -1 "$M/log" 2>/dev/null))"
@@ -160,7 +160,7 @@ mt "$MD" -o rdonly /dev/disk9 /tmp/m >/dev/null 2>&1
 grep -qx 'args: da-mount --ro /dev/disk9 /tmp/m' "$M/log"; ok $? "-o rdonly adds --ro"
 mt "$MD" -o owners,rdonly /dev/disk9 /tmp/m >/dev/null 2>&1
 grep -qx 'args: da-mount --ro --owners /dev/disk9 /tmp/m' "$M/log"; ok $? "owners with rdonly: --ro --owners ($(head -1 "$M/log" 2>/dev/null))"
-# spec: README.md "Ownership" -- mount -u (vsdbutil's, after diskutil enableOwnership) cannot be done: macFUSE's kernel refuses MNT_UPDATE
+# spec: docs/DETAILS.md "Ownership" -- mount -u (vsdbutil's, after diskutil enableOwnership) cannot be done: macFUSE's kernel refuses MNT_UPDATE
 #       (ENOTSUP). It is refused before the CLI runs, rather than taken for a second mount on the same mount point
 mt "$MD" -o perm,nosuid,nodev,update /dev/disk9 /tmp/m >/dev/null 2>"$M/err"; rc=$?
 [ $rc = 1 ] && [ ! -s "$M/log" ] && grep -q 'update' "$M/err"; ok $? "an update is refused without running the CLI (rc $rc: $(cat "$M/err"))"
@@ -596,7 +596,7 @@ fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,noappledoub
 fplan "$MF/5.5.0-mavericks.2.plist" -o rdonly "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
 fwant ro "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,noappledouble,fstypename=ext4,fssubtype=7,rdonly" "$E" "$V/NAME" --ro > "$M/want"
 [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root mount plan: rdonly adds rdonly to mount_macfuse's options and --ro to the CLI's (rc $rc: $(diff "$M/plan" "$M/want" | head -4 | tr '\n' ';'))"
-# spec: README.md "Ownership" -- with owners the volume shows Linux's ids to every user (allow_other), so the kernel checks
+# spec: docs/DETAILS.md "Ownership" -- with owners the volume shows Linux's ids to every user (allow_other), so the kernel checks
 #       them (default_permissions) and a setuid file stays inert (nosuid, as on every root mount: DiskArbitration asks it for
 #       an external disk)
 fplan "$MF/5.5.0-mavericks.2.plist" -o nodev,noowners,nosuid,owners,rdonly "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?

@@ -481,7 +481,7 @@ census_shot() {
   if test "$1" = icon; then
     mkdir -p "$OUT/parity"
     if test "$PARITY_FS" = apfs; then
-      echo "icon apfs: differs from hfs-icon.png by design: read-only, so no .VolumeIcon.icns of its own, and Finder shows the linuxfs volume icon (README.md, Volume icon)" >>"$OUT/parity/shots.txt"
+      echo "icon apfs: differs from hfs-icon.png by design: read-only, so no .VolumeIcon.icns of its own, and Finder shows the linuxfs volume icon (docs/DETAILS.md, Volume icon)" >>"$OUT/parity/shots.txt"
     else
       echo "icon $PARITY_FS: read against hfs-icon.png: both show the volume's own .VolumeIcon.icns (census_volume_icon), its Finder Info custom-icon flag stored (patch 0013)" >>"$OUT/parity/shots.txt"
     fi

@@ -419,7 +419,7 @@ da_lklfuse_gone() {
 }
 rw_works() { echo da > "$1/da-file" && [ "$(cat "$1/da-file")" = da ] && mkdir "$1/da-dir" && echo two > "$1/da-dir/f" && [ "$(cat "$1/da-dir/f")" = two ]; }
 rw_reads() { [ "$(cat "$1/da-file")" = da ] && [ "$(cat "$1/da-dir/f")" = two ]; }
-# spec: README.md "Ownership" -- "Ignore ownership" checked (noowners, no /etc/fstab owners line): ls -ln shows MP/da-file, which the user
+# spec: docs/DETAILS.md "Ownership" -- "Ignore ownership" checked (noowners, no /etc/fstab owners line): ls -ln shows MP/da-file, which the user
 #   wrote, as the user's ids, as HFS+ shows an external disk's files (lklfuse's uid=99,gid=99 read as the caller's); owners_case shows
 #   Linux's ids with it unchecked
 da_user_ids() {  # MP
@@ -584,7 +584,7 @@ da_cycle() {
   else
     check "$tag: it lists, and a write is refused (read-only)" sh -c 'ls "$1" > /dev/null && ! ( echo x > "$1/c" ) 2> /dev/null' _ "$mp"
   fi
-  # spec: README.md "Volume icon" -- an ext4 volume with no icon of its own shows linuxfs's: lklfuse serves the bundle's
+  # spec: docs/DETAILS.md "Volume icon" -- an ext4 volume with no icon of its own shows linuxfs's: lklfuse serves the bundle's
   #       linuxfs.icns as /.VolumeIcon.icns, which ls -a does not list, and the root's FinderInfo has kHasCustomIcon (0x0400, bytes 8-9)
   if [ "$nm.$via" = ext4.raw ] && [ -f "$(volicon_of ext4)" ]; then
     check "$tag: its lklfuse has volicon= the bundle's linuxfs.icns" lklfuse_has "volicon=$(volicon_of ext4)" "$mp"
@@ -592,7 +592,7 @@ da_cycle() {
       sh -c 'xattr -px com.apple.FinderInfo "$1" | tr -d " \n" | grep -q "^000000000000000004"' _ "$mp"
     check "$tag: ls -a does not list .VolumeIcon.icns" sh -c '! ls -a "$1" | grep -qx .VolumeIcon.icns' _ "$mp"
     check "$tag: its /.VolumeIcon.icns is the bundle's linuxfs.icns" cmp -s "$mp/.VolumeIcon.icns" "$(volicon_of ext4)"
-    # spec: README.md "Volume icon" -- the user's own icon: written over it (on a read-write mount), it lands on the disk and wins; removed,
+    # spec: docs/DETAILS.md "Volume icon" -- the user's own icon: written over it (on a read-write mount), it lands on the disk and wins; removed,
     #       the linuxfs icon is back
     if [ "$kind" = rw ]; then
     check "$tag: writing over /.VolumeIcon.icns makes the volume's own, listed and served" \
@@ -625,7 +625,7 @@ da_cycle() {
 #       format keys, so the six personalities are not listed there; that check returns with phase 2 (Erase)
 check "the keychain keeper (linuxfs-agent) is running" pgrep -f "$P/libexec/linuxfs-agent"
 check "no lklfuse runs as root before the disks" no_root_lklfuse
-# spec: README.md "Volume icon" -- the postinstall made each bundle's linuxfs.icns, root's and 0644; where it could not,
+# spec: docs/DETAILS.md "Volume icon" -- the postinstall made each bundle's linuxfs.icns, root's and 0644; where it could not,
 #       its line in install.log is recorded, not failed (those volumes show macFUSE's icon)
 for b in ext4 ntfs btrfs xfs f2fs apfs; do
   vi=$(volicon_of "$b")
@@ -868,7 +868,7 @@ else notok "ReadOnly on: copy and attach the ext4 image"; disk=$(image_disk "$W/
 cleanup_disk
 "$L" prefs ReadOnly off
 
-# spec: README.md Ownership -- item 6, "Ignore ownership" off: an /etc/fstab rw,owners line makes DiskArbitration pass owners,
+# spec: docs/DETAILS.md Ownership -- item 6, "Ignore ownership" off: an /etc/fstab rw,owners line makes DiskArbitration pass owners,
 #       so the volume shows Linux's own ids (ls -ln: Linux root's 0 0, not the user's ids as the mapping shows them, nor 99),
 #       the kernel refuses the user's write to Linux root's 0644 file (default_permissions), and what the user makes is the
 #       user's, in its folder's group (lklfuse -o owner=caller), as on HFS+; the line is taken away after (and by finish, if a step failed)
@@ -879,7 +879,7 @@ owners_line_gone() { owners_fstab_gone /etc/fstab "$OWNERS_TAG"; }
 owners_case() {
   oimg=$W/img/da-ext4-owners.img om=$W/mnt/owners-prep
   cp "$W/img/ext4.img" "$oimg" && mkdir -p "$om" || { notok "owners: cannot copy ext4.img"; return 1; }
-  # spec: README.md "Ownership" -- made through the user's own mount (noowners' mapping: what it makes is Linux root's, owner=root, and chmod passes)
+  # spec: docs/DETAILS.md "Ownership" -- made through the user's own mount (noowners' mapping: what it makes is Linux root's, owner=root, and chmod passes)
   check "owners: linuxfs mount of the image, to prepare it" bounded 600 "$L" mount "$oimg" "$om"
   check "owners: rootfile (0644) and shared (1777) made, both Linux root's" sh -c 'echo root > "$1/rootfile" && chmod 644 "$1/rootfile" && mkdir "$1/shared" && chmod 1777 "$1/shared"' _ "$om"
   check "owners: unmounted, and lklfuse exits" unmount_and_wait "$oimg" "$om"

@@ -434,7 +434,7 @@ cmd_mount() {
       if [ "${LINUXFS_ALL_USERS:-}" != 1 ]; then sh_opt=$(share_opt); [ -z "$sh_opt" ] || opts="$opts,$sh_opt"; fi ;;
     esac
   fi
-  # da-mount --owners (README.md, Ownership: "Ignore ownership" unchecked): Linux's own ids, which the kernel checks (default_permissions;
+  # da-mount --owners (docs/DETAILS.md, Ownership: "Ignore ownership" unchecked): Linux's own ids, which the kernel checks (default_permissions;
   # lklfuse, LKL's root, checks nothing itself). With root's device, root gave default_permissions to mount_macfuse. What a
   # user makes is that user's, as on HFS+ (owner=caller: the FUSE request's ids), never LKL's root.
   if [ -n "$da_owners" ]; then
@@ -598,7 +598,7 @@ cmd_automount() {
 # or a Fusion second device, or a main device whose second never came. DiskArbitration passes the same options for a plug-in
 # and for diskutil mount (noowners for an external disk, then an /etc/fstab or vsdb entry's own, such as owners), so nothing
 # here depends on how the mount was asked for: a volume that is not to mount by itself has an /etc/fstab noauto entry, and
-# DiskArbitration never runs the mount program for it at plug-in. --owners: the mount was asked for with owners (README.md, Ownership).
+# DiskArbitration never runs the mount program for it at plug-in. --owners: the mount was asked for with owners (docs/DETAILS.md, Ownership).
 cmd_da_mount() {
   [ "${LINUXFS_DA:-}" = 1 ] || usage
   ro= pws=
@@ -664,7 +664,7 @@ bundle_of() { case $1 in ext4|btrfs|xfs|f2fs|apfs) echo "macfuse_$1" ;; ntfs3) e
 # fstypename and fssubtype for what the probe calls TYPE; nothing for the filesystems the Mac mounts itself.
 fstype_opts() { case $1 in ext4) echo fstypename=ext4,fssubtype=7 ;; ntfs3) echo fstypename=ntfs,fssubtype=8 ;; btrfs) echo fstypename=btrfs,fssubtype=9 ;;
   xfs) echo fstypename=xfs,fssubtype=10 ;; f2fs) echo fstypename=f2fs,fssubtype=11 ;; apfs) echo fstypename=apfs,fssubtype=12 ;; esac; }
-# The volume icon lklfuse shows while a volume has none of its own (README.md, Volume icon): volicon= the bundle's linuxfs.icns,
+# The volume icon lklfuse shows while a volume has none of its own (docs/DETAILS.md, Volume icon): volicon= the bundle's linuxfs.icns,
 # which the postinstall made, for what the probe calls TYPE (ext4's for exFAT and FAT, which no bundle mounts); nothing unless it is
 # a regular file, not a symlink, ICON_OWNER's (root's), and writable by no one else, so no one but root chooses what lklfuse serves.
 volicon_opt() { # TYPE

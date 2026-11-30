@@ -1,6 +1,6 @@
 # platform: host-agnostic
 #   Sourced by tests/smoke-mavericks.sh (and tests/parity-test.sh, with a sudo of its own): the smoke's /etc/fstab owners
-#   line (README.md, Ownership), put on and taken away as root by sudo -n.
+#   line (docs/DETAILS.md, Ownership), put on and taken away as root by sudo -n.
 #   owners_fstab_add FSTAB LINE   LINE appended to FSTAB on a line of its own: a newline first when FSTAB's last byte is
 #                                 not one (a hand edit can leave it so), lest LINE join the entry before it
 #   owners_fstab_gone FSTAB TAG   every line holding TAG taken out of FSTAB, the rest kept as they were (rewritten in

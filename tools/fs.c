@@ -1280,7 +1280,7 @@ static int mount_by_root(const char *fs, const struct mountreq *req, const char 
 	 * diskutil info and Finder's external-disk presentation */
 	/* nosuid and nodev always: DiskArbitration asks both for every external disk, and only mount_macfuse running as a user
 	 * gets them by itself (XNU adds them to a user's mount); root's had nodev only by macFUSE's own doing, unasked. With
-	 * owners (README.md, Ownership: "Ignore ownership" unchecked), every user sees Linux's own ids through allow_other, so the kernel
+	 * owners (docs/DETAILS.md, Ownership: "Ignore ownership" unchecked), every user sees Linux's own ids through allow_other, so the kernel
 	 * checks them (default_permissions): lklfuse, LKL's root, checks nothing itself. */
 	if (snprintf(opts, sizeof opts, "allow_other,nosuid,nodev%s,local,volname=%s,fsname=/dev/%s,noappledouble,fstypename=%s,fssubtype=%d%s",
 		     req->owners ? ",default_permissions" : "", vol, bsd, nm->fstypename, nm->subtype, ro ? ",rdonly" : "") >= (int)sizeof opts)

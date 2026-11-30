@@ -139,7 +139,7 @@ fi
 for prog in lklfuse linuxfs linuxfs-probe linuxfs-open linuxfs-volicon; do
   grep -qxF "$D/$prog	100755	0/0" "$T/list" || fail "the payload lacks $D/$prog (0755)"
 done
-# spec: README.md "Volume icon" -- Tux, for the postinstall's linuxfs-volicon, root's like the program that reads it
+# spec: docs/DETAILS.md "Volume icon" -- Tux, for the postinstall's linuxfs-volicon, root's like the program that reads it
 grep -qxF "$D/tux.png	100644	0/0" "$T/list" || fail "the payload lacks $D/tux.png (0644)"
 # spec: art/README -- Simon Budig's terms for the drawing: "redistribution is free but has to include this README/Copyright notice", so it goes beside it
 grep -qxF "$D/tux.README	100644	0/0" "$T/list" || fail "the payload lacks $D/tux.README (0644), Tux's copyright notice"
@@ -149,7 +149,7 @@ mkdir -p "$T/tuxr"; (cd "$T/tuxr" && gzip -dc < "$comp/Payload" | cpio -id --qui
 grep -q 'lewing@isc.tamu.edu.*The GIMP' "$T/tuxr/$D/tux.README" 2>/dev/null || fail "$D/tux.README does not credit Larry Ewing and The GIMP"
 n="$(grep -c "^$D/" "$T/list" || :)"
 [ "$n" -eq 7 ] || fail "$D holds $n entries, not five programs, Tux and its notice"
-# spec: README.md "Volume icon" -- no Apple artwork and no composite in the pkg: each Mac makes its own from its own External.icns
+# spec: docs/DETAILS.md "Volume icon" -- no Apple artwork and no composite in the pkg: each Mac makes its own from its own External.icns
 ! grep -q '\.icns	' "$T/list" || fail "the payload has an .icns: $(grep '\.icns	' "$T/list" | tr '\n' ' ')"
 mkdir -p "$T/bundles"; (cd "$T/bundles" && gzip -dc < "$comp/Payload" | cpio -id --quiet "$S/*") || fail "the payload's bundles under $S do not extract"
 while IFS='	' read -r fs ptype bundle ftn pers fsname sub; do

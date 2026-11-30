@@ -2,7 +2,7 @@
 # platform: macOS-only -- linuxfs-volicon draws with CoreGraphics and reads and writes .icns with ImageIO, and its base is
 #           the Mac's own External.icns
 #   usage: volicon-test.sh
-#          Builds tools/volicon.c for 10.9 and checks linuxfs-volicon BASE.icns TUX.png OUT.icns (README.md,
+#          Builds tools/volicon.c for 10.9 and checks linuxfs-volicon BASE.icns TUX.png OUT.icns (docs/DETAILS.md,
 #          Volume icon): from this Mac's External.icns and art/tux.png, and from a base of only three
 #          sizes, OUT has every representation BASE has (each size at each DPI, so @2x too), each BASE's own but for Tux
 #          in its lower-right corner (tests/volicon-check.c), mode 0644, its read-back check matching the two sets one to

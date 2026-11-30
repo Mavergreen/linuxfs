@@ -720,7 +720,7 @@ static mode_t mode_of(const char *path)
 }
 
 /*
- * owner=caller (README.md, Ownership: "Ignore ownership" off, the CLI's --owners): what a Mac user creates is that user's, by the
+ * owner=caller (docs/DETAILS.md, Ownership: "Ignore ownership" off, the CLI's --owners): what a Mac user creates is that user's, by the
  * FUSE request's uid, and its group is the directory's it is made in, as on HFS+ (BSD's rule, which also keeps a Linux
  * setgid directory's group); never LKL's root. Linux's chown drops a setuid or setgid bit a create asked for
  * (ATTR_KILL_SUID); one the owner sets afterwards stays, the owner's own.
@@ -823,7 +823,7 @@ static void unicode_tests(void)
 }
 
 /*
- * The volume icon (patch 0017, README.md Volume icon, -o volicon=PATH): with no /.VolumeIcon.icns of the volume's own,
+ * The volume icon (patch 0017, docs/DETAILS.md Volume icon, -o volicon=PATH): with no /.VolumeIcon.icns of the volume's own,
  * lookup and getattr answer a read-only file whose bytes are PATH's, the root's com.apple.FinderInfo says it has a custom
  * icon, readdir does not list it, nothing can change it, and nothing reaches the disk. A real one wins, at once.
  */

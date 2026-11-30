@@ -2,7 +2,7 @@ lklfuse: on Darwin, -o volicon=PATH shows PATH as the volume's icon while the vo
 
 A Mac volume's icon is its root's .VolumeIcon.icns, shown when the root's Finder Info has kHasCustomIcon. A Linux
 volume has neither, so Finder showed macFUSE's generic icon. linuxfs makes its own at install (the Mac's
-External.icns with Tux, in each bundle's Resources: README.md, Volume icon) and passes it as volicon=. While the
+External.icns with Tux, in each bundle's Resources: docs/DETAILS.md, Volume icon) and passes it as volicon=. While the
 volume root has no /.VolumeIcon.icns, lookup and getattr of that name answer a regular file (0644, the root's owner
 and group, so mapped as every other file; PATH's size and times; an inode number past every filesystem's), an open
 for reading and read serve PATH's bytes (an fh that is never an LKL descriptor, so read, release and getattr know it
