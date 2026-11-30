@@ -30,6 +30,11 @@ For a disk, `linuxfs mount DEVICE` is `diskutil mount` plus the options `--ro` a
 image files (a mount point, `--linux-ids`, `--tier2`, `-o`) are not for disks. Everything else about a disk is set
 with `linuxfs prefs`.
 
+Every linuxfs volume, however it is mounted, reads in 64 KiB blocks (macFUSE's `blocksize=65536`; macFUSE's own default
+is 4 KiB), so the Mac fetches a large file in a sixteenth of the requests, and a file's preferred I/O size (`stat -f %k`)
+is 65536. A volume's capacity and free space (`df`, Finder) are the filesystem's own, as before. An image mounted with
+`linuxfs mount IMAGE -o blocksize=N` uses N instead.
+
 ## Spotlight and fsevents
 
 An image you mount with `linuxfs mount IMAGE` is open to root's fseventsd and Spotlight only when macFUSE lets you share

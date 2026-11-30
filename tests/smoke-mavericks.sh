@@ -3,7 +3,8 @@
 # spec: .github/workflows/on-mavericks.yml -- the installed product on 10.9: the manifest is the run's version; the root
 #       helper and the keychain keeper (linuxfs-agent) are running; `linuxfs mount` mounts ext4, btrfs, xfs, NTFS (ntfs3),
 #       exFAT and f2fs images (lklfuse finding names exactly, with macFUSE's name pass-through, on the pinned 5.5.0-mavericks.5;
-#       mount shows each as macfuse_<fs>, exFAT as plain macfuse),
+#       mount shows each as macfuse_<fs>, exFAT as plain macfuse; every linuxfs mount, these, DiskArbitration's and before login,
+#       reads in 64 KiB blocks: st_blksize 65536),
 #       writes through each, unmounts, mounts again and reads it all back. Then DiskArbitration's six
 #       bundles: ext4, btrfs, xfs, f2fs, NTFS (NTFSTakeover on) and APFS, raw and GPT-wrapped, are mounted by an attach within 30 s (personality, Type (Bundle) macfuse_<fs>, Name (User Visible) the FSName, mount type macfuse_<fs>, reads, writes, unmount and mount, eject
 #       leaves no lklfuse), each mount root's through the mount daemon (it is loaded, its socket root's 0666): in the table as
@@ -194,6 +195,12 @@ names_are() { names_mode "$1" | grep -q "^$2 "; }   # IMAGE exact|scanning
 fsname_of() { case $1 in ext4) echo 'Linux ext4 (linuxfs)' ;; ntfs) echo 'Windows NTFS (linuxfs)' ;; btrfs) echo 'Linux btrfs (linuxfs)' ;; xfs) echo 'Linux XFS (linuxfs)' ;; f2fs) echo 'Linux F2FS (linuxfs)' ;; apfs) echo 'APFS (linuxfs)' ;; *) return 1 ;; esac; }
 type_of() { case $1 in exfat) echo macfuse ;; *) echo "macfuse_$1" ;; esac; }
 volicon_of() { echo "/System/Library/Filesystems/macfuse_$1.fs/Contents/Resources/linuxfs.icns"; }   # the postinstall's volume icon
+# spec: tools/fs.c mount_by_root, cli/linuxfs cmd_mount -- every linuxfs mount has macFUSE's blocksize=65536, which files report as
+#       st_blksize (stat -f %k): the volume icon (the 1 MiB file IconServicesAgent reads after every mount), or the root if none is served
+blksize_is() {  # MOUNTPOINT
+  bf=$1/.VolumeIcon.icns; test -e "$bf" || bf=$1
+  bk=$(stat -f %k "$bf" 2>&1); echo "stat -f %k $bf: $bk"; test "$bk" = 65536
+}
 mount_type_is() {  # MOUNTPOINT TYPE: mount shows MOUNTPOINT as (TYPE, ...); prints mount's line for it
   l=$(mount | grep -F " on $1 ("); echo "$l"
   printf '%s\n' "$l" | grep -qF " on $1 ($2, "
@@ -261,6 +268,7 @@ for fs in $imgfs; do
   mkdir -p "$m"
   check "$fs: linuxfs mount" bounded 600 "$L" mount "$img" "$m"
   check "$fs: mount shows it as $(type_of "$fs")" mount_type_is "$m" "$(type_of "$fs")"
+  check "$fs: it reads in 64 KiB blocks (macFUSE's blocksize=65536: st_blksize 65536)" blksize_is "$m"
   echo "# $fs: lklfuse's names: $(names_mode "$fs.img")"
   if macfuse_at_least 5 5 0 5; then check "$fs: with macFUSE 5.5.0-mavericks.5 or later, lklfuse finds names exactly (-o nonorm_insensitive)" names_are "$fs.img" exact
   else check "$fs: with a macFUSE before 5.5.0-mavericks.5, lklfuse scans for names (no -o nonorm_insensitive, which it would refuse)" names_are "$fs.img" scanning; fi
@@ -596,6 +604,7 @@ da_cycle() {
   if test "$nm.$via" = ext4.raw; then check "$tag: the mount daemon's peer is the console user outside admin_group, and gets .fseventsd" bounded 300 mountd_unshared_peer "$dev" "$pos"; sed -n 's/^\.fseventsd on /# .fseventsd on /p' "$W/step-$n.log"; fi
   check "$tag: diskutil info shows the personality $want, Type (Bundle) macfuse_$nm, Name (User Visible) '$(fsname_of "$nm")' and Mounted: Yes" persona_is "$dev" "$want" "$nm"
   check "$tag: mount shows it as macfuse_$nm" mount_type_is "$mp" "macfuse_$nm"
+  check "$tag: root's mount reads in 64 KiB blocks (macFUSE's blocksize=65536: st_blksize 65536)" blksize_is "$mp"
   check "$tag: no lklfuse runs as root" no_root_lklfuse
   if [ "$kind" = rw ]; then
     check "$tag: reads and writes work" rw_works "$mp"
@@ -1104,6 +1113,7 @@ if [ -n "$oldauto" ] && sudo -n true 2> /dev/null; then
         mount | grep -F " on $mp (" | sed 's/^/# /'
         check "before login: the mount at $mp is root's (no 'mounted by')" mounted_by_root "$mp"
         check "before login: mount shows it as macfuse_ext4" mount_type_is "$mp" macfuse_ext4
+        check "before login: it reads in 64 KiB blocks (macFUSE's blocksize=65536: st_blksize 65536)" blksize_is "$mp"
         # spec: tools/fs.c mount_by_root -- root's mount asks nosuid and nodev, as DiskArbitration does for every external disk:
         #       a Linux setuid-root file or device node on the volume is inert for every user allow_other lets in
         check "before login: the mount has nosuid and nodev" sh -c 'l=$(mount | grep -F " on $1 ("); echo "$l"; case $l in *nosuid*) ;; *) exit 1 ;; esac; case $l in *nodev*) ;; *) exit 1 ;; esac' _ "$mp"

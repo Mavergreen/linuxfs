@@ -842,6 +842,29 @@ FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o fstypename=zzz,fssubtype=99,sync > /de
 case $(last) in *fstypename=ext4,fssubtype=7*) case $(last) in *zzz*|*=99*) r=1 ;; *,sync[,\ ]*) r=0 ;; *) r=1 ;; esac ;; *) r=1 ;; esac
 ok $r "a user's -o fstypename/fssubtype is dropped, ours kept, other -o options kept (rc $rc: $(last))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
+# spec: cli/linuxfs cmd_mount -- a mount the CLI makes itself (an image, a device, da-mount's fallback to the user's own) reads in
+#       64 KiB blocks: blocksize=65536 on lklfuse's -o, once, for every filesystem; with root's channel none (root gave it to
+#       mount_macfuse); a user's own -o blocksize= stands alone, as a user's allow_other does
+for ft in ext4 exfat; do
+  : > "$T/calls"
+  FAKE_PROBE=$ft sh "$L" mount "$T/img" > /dev/null 2>&1; rc=$?
+  c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize=')
+  case $c in *,blocksize=65536[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
+  ok $r "blocksize_$ft: an $ft image mounts with blocksize=65536, once (rc $rc: $c)"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1
+done
+: > "$T/calls"
+(LINUXFS_OPEN_INHERITED=1 LINUXFS_ALL_USERS=1 LINUXFS_FUSE_FD=4 LINUXFS_FUSE_CHAN=6 FAKE_FD_MNT=$T/dam; export LINUXFS_OPEN_INHERITED LINUXFS_ALL_USERS LINUXFS_FUSE_FD LINUXFS_FUSE_CHAN FAKE_FD_MNT
+ DA /dev/disk3s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
+case $(last) in *type=ext4*) case $(last) in *blocksize=*) r=1 ;; *) r=0 ;; esac ;; *) r=1 ;; esac
+ok $r "blocksize_root_channel: with root's channel there is no blocksize on lklfuse's -o (rc $rc: $(last))"
+sh "$L" unmount "$T/dam" > /dev/null 2>&1
+: > "$T/calls"
+FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o blocksize=131072,sync > /dev/null 2>&1; rc=$?
+c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize=')
+case $c in *,blocksize=131072,sync[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
+ok $r "blocksize_user: the user's -o blocksize=131072 stands alone, no blocksize=65536 beside it (rc $rc: $c)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1
 # spec: cli/linuxfs share_opt, cmd_mount -- SHARE_OPT is passed on lklfuse's -o only when macFUSE lets this user share
 #       (tunables.allow_other is 1, or the process's own groups, linuxfs-probe --groups, hold tunables.admin_group; never id -G), and only on the CLI's own path: not with root's
 #       fusefd, not with LINUXFS_ALL_USERS; an unreadable sysctl gives nothing, and the mount still runs

@@ -1992,6 +1992,14 @@ nau_ao=0 nau_g="20 12 61"; expect smoke_nonadmin_unshared nau
 nau_ao=0 nau_g="20 80"; expect smoke_nonadmin_admin not nau
 nau_ao=1 nau_g="20"; expect smoke_nonadmin_allow_other not nau
 nau_ao=0 nau_g=""; expect smoke_nonadmin_no_groups not nau
+# spec: tests/smoke-mavericks.sh blksize_is -- blksize_is MP: stat -f %k of MP's .VolumeIcon.icns (MP itself when there is none) is 65536
+bki() { (eval "$(smoke_fn blksize_is)"; stat() { echo "$bki_k"; printf '%s\n' "$3" > "$T/bki.arg"; }; blksize_is "$T/bkm") > /dev/null 2>&1; }
+mkdir -p "$T/bkm"
+bki_k=65536; expect smoke_blksize_root bki
+test "$(cat "$T/bki.arg")" = "$T/bkm"; expect smoke_blksize_root_when_no_icon test $? = 0
+bki_k=4096; expect smoke_blksize_default not bki
+: > "$T/bkm/.VolumeIcon.icns"; bki_k=65536; bki
+test "$(cat "$T/bki.arg")" = "$T/bkm/.VolumeIcon.icns"; expect smoke_blksize_icon test $? = 0
 # spec: tests/smoke-mavericks.sh nonadmin_make -- nonadmin_make IMAGE and nonadmin_remove, with dscl, sudo and mount stubbed (calls in $T/na.calls)
 nam() {
   ( eval "$(smoke_fn nonadmin_make)"; eval "$(smoke_fn nonadmin_remove)"

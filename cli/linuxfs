@@ -429,6 +429,10 @@ cmd_mount() {
     [ -n "$fsn" ] || fsn=linuxfs@$(safe_name "$(basename "$src")")
     opts="$opts,local,volname=$name,fsname=$fsn,noappledouble"
     ft=$(fstype_opts "$type"); [ -z "$ft" ] || opts="$opts,$ft"
+    # platform: macFUSE reads in blocks of its blocksize (4096 unless given): at 65536 the volume icon IconServicesAgent reads after
+    #   every mount takes 16 round trips to lklfuse, not 256, and no longer holds it open long enough to make an unmount busy.
+    #   (tools/fs.c mount_by_root gives root's mount the same.) A user's own -o blocksize= stands alone, as an allow_other does.
+    case ,$extra, in *,blocksize=*) ;; *) opts="$opts,blocksize=65536" ;; esac
     # root's fseventsd and mds reach the volume only if macFUSE lets this user share (an admin, or allow_other on)
     case ,$extra, in *,allow_other,*|*,allow_root,*) ;; *)  # the user's own -o says it already: macFUSE refuses both
       if [ "${LINUXFS_ALL_USERS:-}" != 1 ]; then sh_opt=$(share_opt); [ -z "$sh_opt" ] || opts="$opts,$sh_opt"; fi ;;
