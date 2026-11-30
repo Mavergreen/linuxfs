@@ -869,6 +869,21 @@ c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize=')
 case $c in *,blocksize=131072,sync[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
 ok $r "blocksize_user: the user's -o blocksize=131072 stands alone, no blocksize=65536 beside it (rc $rc: $c)"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
+# spec: cli/linuxfs cmd_mount -- a bare -o blocksize (no value) is the user's too: it stands alone, and macFUSE says what it makes of it
+: > "$T/calls"
+FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o blocksize,sync > /dev/null 2>&1; rc=$?
+c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize')
+case $c in *,blocksize,sync[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
+ok $r "blocksize_user_bare: the user's bare -o blocksize stands alone, no blocksize=65536 beside it (rc $rc: $c)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1
+# spec: cli/linuxfs cmd_mount -- da-mount through the opener without root's channel (the user's own DiskArbitration mount) is the
+#       CLI's own mount: blocksize=65536 on lklfuse's -o, once
+: > "$T/calls"
+DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1; rc=$?
+c=$(grep "^open " "$T/calls" | grep -v -- --probe | tail -n 1); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize')
+case $c in *" /dev/fd/3 $T/dam") case $c in *,blocksize=65536[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac ;; *) r=1 ;; esac
+ok $r "blocksize_da_mount: da-mount through the opener, no root's channel, passes blocksize=65536 once (rc $rc: $c)"
+sh "$L" unmount "$T/dam" > /dev/null 2>&1
 # spec: cli/linuxfs share_opt, cmd_mount -- SHARE_OPT is passed on lklfuse's -o only when macFUSE lets this user share
 #       (tunables.allow_other is 1, or the process's own groups, linuxfs-probe --groups, hold tunables.admin_group; never id -G), and only on the CLI's own path: not with root's
 #       fusefd, not with LINUXFS_ALL_USERS; an unreadable sysctl gives nothing, and the mount still runs
@@ -971,8 +986,8 @@ echo "/dev/disk903s1 on /Volumes/x (macfuse_ext4, local, nodev, nosuid, mounted 
 sh "$L" unmount --force /Volumes/x > /dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -qx "umount -f /Volumes/x" "$T/calls" && [ ! -s "$T/ucalls" ]; ok $? "force_own_mount: unmount --force of this user's own mount runs umount -f (rc $rc: $(tr '\n' '|' < "$T/calls"))"
 grep -vF " on /Volumes/x (" "$T/mtab" > "$T/mtab.new"; mv "$T/mtab.new" "$T/mtab"
-# spec: cli/linuxfs ours_parts -- a whole disk, as diskutil unmountDisk: root's mounts from its partitions too, exactly its own (disk903sN, not disk933s1)
-printf '%s\n' "$rootline" "/dev/disk903s2 on /Volumes/y (macfuse_xfs, local, nodev, nosuid)" "/dev/disk933s1 on /Volumes/z (macfuse_ext4, local)" >> "$T/mtab"
+# spec: cli/linuxfs ours_parts -- a whole disk, as diskutil unmountDisk: root's mounts from its partitions too, exactly its own (disk903sN, not disk9033s1)
+printf '%s\n' "$rootline" "/dev/disk903s2 on /Volumes/y (macfuse_xfs, local, nodev, nosuid)" "/dev/disk9033s1 on /Volumes/z (macfuse_ext4, local)" >> "$T/mtab"
 : > "$T/ucalls"
 sh "$L" unmount disk903 > /dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -qx "unmount /Volumes/x" "$T/ucalls" && grep -qx "unmount /Volumes/y" "$T/ucalls" && ! grep -q z "$T/ucalls" && grep -qF " on /Volumes/z (" "$T/mtab"
