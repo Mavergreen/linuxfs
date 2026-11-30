@@ -567,7 +567,7 @@ static int run_cli(const char *cli, const struct mountreq *req, const char *pw, 
 
 
 #ifndef OPTS_MAX
-#define OPTS_MAX 512	/* mount_macfuse's -o list (a 255-byte volname with every option fits); the test build shrinks it to force the refusal */
+#define OPTS_MAX FSRULES_OPTS_MAX	/* mount_macfuse's -o list; the test build shrinks it to force the refusal */
 #endif
 #define PRIV_DIR "/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d"
 #define RUN_USER "_linuxfs"
@@ -1275,19 +1275,8 @@ static int mount_by_root(const char *fs, const struct mountreq *req, const char 
 	nm = fsrules_name(fs);
 	if (!nm)
 		return refuse(fs, "no such filesystem");
-	/* fsname=/dev/BSD, as HFS+'s mount is named: DiskArbitration ties the volume to its disk only through f_mntfromname (with
-	 * linuxfs@BSD it lost the tie at the next mount or unmount of any volume, and its ejects failed 0x10), and so do
-	 * diskutil info and Finder's external-disk presentation */
-	/* nosuid and nodev always: DiskArbitration asks both for every external disk, and only mount_macfuse running as a user
-	 * gets them by itself (XNU adds them to a user's mount); root's had nodev only by macFUSE's own doing, unasked. With
-	 * owners (docs/DETAILS.md, Ownership: "Ignore ownership" unchecked), every user sees Linux's own ids through allow_other, so the kernel
-	 * checks them (default_permissions): lklfuse, LKL's root, checks nothing itself. */
-	/* platform: macFUSE's blocksize (4096 unless given) sets the size of the kernel's cached-I/O READs; at 65536 a 1 MiB read
-	 * (the volume icon IconServicesAgent reads after every mount) is 16 round trips to lklfuse instead of 256, so it no longer
-	 * holds the icon open long enough to make an unmount busy. Files report st_blksize 65536; statfs's sizes (df, Finder's free
-	 * space) are lklfuse's own reply, which libfuse passes on as it is. */
-	if (snprintf(opts, sizeof opts, "allow_other,nosuid,nodev%s,local,volname=%s,fsname=/dev/%s,noappledouble,blocksize=65536,fstypename=%s,fssubtype=%d%s",
-		     req->owners ? ",default_permissions" : "", vol, bsd, nm->fstypename, nm->subtype, ro ? ",rdonly" : "") >= (int)sizeof opts)
+	/* spec: tools/fsrules.h fsrules_root_opts -- the options, and why each */
+	if (fsrules_root_opts(opts, sizeof opts, nm, vol, bsd, req->owners, ro) != 0)
 		return refuse(fs, "the mount options do not fit");
 	if (socketpair(AF_UNIX, SOCK_STREAM, 0, cs) != 0)
 		return refuse(fs, "cannot make mount_macfuse's socket");

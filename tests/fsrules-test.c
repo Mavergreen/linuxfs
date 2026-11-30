@@ -314,6 +314,35 @@ int main(int argc, char **argv)
 		is(parse(&m, 3, a), -1, "an unknown flag is misuse");
 	}
 
+	{
+		/* spec: tools/fsrules.h fsrules_root_opts -- root's -o for mount_macfuse, never cut; the longest it can be (a
+		 * 32-character BSD name, the most fsrules_valid_bsd takes, a 255-byte volname, owners, rdonly, the longest fstypename
+		 * and fssubtype) fits FSRULES_OPTS_MAX, and would not have fitted the 400 bytes before blocksize=65536 */
+		char o[FSRULES_OPTS_MAX + 1], vol[256], bsd[] = "disk123456789012345678901234s567";
+		size_t i, worst = 0;
+
+		is(fsrules_root_opts(o, sizeof o, fsrules_name("ext4"), "NAME", "disk1", 0, 0), 0, "root's options for an ext4 disk fit");
+		iss(o, "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/disk1,noappledouble,blocksize=65536,fstypename=ext4,fssubtype=7",
+		    "root's options: allow_other, nosuid, nodev, the names, noappledouble, blocksize=65536, the type last");
+		is(fsrules_root_opts(o, sizeof o, fsrules_name("ntfs"), "W", "disk2s1", 1, 1), 0, "with owners and rdonly they fit");
+		iss(o, "allow_other,nosuid,nodev,default_permissions,local,volname=W,fsname=/dev/disk2s1,noappledouble,blocksize=65536,fstypename=ntfs,fssubtype=8,rdonly",
+		    "owners adds default_permissions; rdonly comes last");
+		is(fsrules_valid_bsd(bsd) && strlen(bsd) == 32, 1, "the worst case's BSD name is valid and 32 characters");
+		memset(vol, 'a', 255);
+		vol[255] = '\0';
+		for (i = 0; fsrules_name_at(i); i++) {
+			const struct fsname *n = fsrules_name_at(i);
+
+			if (fsrules_root_opts(o, sizeof o, n, vol, bsd, 1, 1) == 0 && strlen(o) > worst)
+				worst = strlen(o);
+			is(fsrules_root_opts(o, FSRULES_OPTS_MAX, n, vol, bsd, 1, 1), 0, "the worst case fits FSRULES_OPTS_MAX, for each filesystem");
+		}
+		is(worst >= 400, 1, "the worst case is 400 bytes or more: it would not have fitted OPTS_MAX 400");
+		is(fsrules_root_opts(o, 400, fsrules_name("btrfs"), vol, bsd, 1, 1), -1, "so 400 bytes refuse it");
+		is(fsrules_root_opts(o, 20, fsrules_name("ext4"), "NAME", "disk1", 0, 0), -1, "options that do not fit are refused");
+		is(fsrules_root_opts(o, sizeof o, NULL, "NAME", "disk1", 0, 0), -1, "no filesystem is refused");
+	}
+
 	fsrules_volname("", out, sizeof out);
 	iss(out, "Linux", "an empty label is Linux");
 	fsrules_volname(NULL, out, sizeof out);
