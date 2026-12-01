@@ -70,7 +70,7 @@ P
   fi
   pid=$!
   if fuse_up "$MNT" "$pid"; then r=0; fusermount3 -uz "$MNT" 2>/dev/null; else r=1; fi
-  ! kill -0 "$pid" 2>/dev/null || kill -9 "$(cat "$W/real")" "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; pid=
+  ! kill -0 "$pid" 2>/dev/null || kill -9 "$(cat "$W/real")" "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "$W/real"; pid=
   return $r
 }
 # spec: apfs-fixtures-race-linux.sh refused -- whether the shim made its late look: a check of the test, not of fuse_up
