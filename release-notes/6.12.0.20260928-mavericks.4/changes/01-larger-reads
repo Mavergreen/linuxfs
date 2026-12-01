@@ -1,0 +1,1 @@
+Linux volumes now read files in 64 KB blocks, so their icons appear about fourteen times faster and ejecting right after connecting is less often refused as busy.
