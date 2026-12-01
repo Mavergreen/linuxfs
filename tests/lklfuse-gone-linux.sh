@@ -8,6 +8,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LKLFUSE=${LKLFUSE:-/work/gate0-linux/out/lklfuse}
+. "$ROOT/tests/lib/fuse-answers.sh"
 [ "$(uname -s)" = Linux ] || { echo "lklfuse-gone-linux.sh: Linux host only" >&2; exit 77; }
 [ -c /dev/fuse ] || { echo "lklfuse-gone-linux.sh: no /dev/fuse (LINUX_HOST_FUSE=1?)" >&2; exit 77; }
 if [ ! -x "$LKLFUSE" ]; then
@@ -29,10 +30,8 @@ truncate -s 64M "$W/disk.img" && mkfs.ext4 -q -F "$W/disk.img"; ok $? "an ext4 d
 GONE_TRIGGER=$W/pulled GONE_IMAGE=$W/disk.img LD_PRELOAD=$W/gone-shim.so \
   "$LKLFUSE" -f -o type=ext4 "$W/disk.img" "$MNT" > "$W/log" 2>&1 &
 pid=$!
-i=0; until grep -q " $MNT " /proc/mounts && ls "$MNT" > /dev/null 2>&1; do
-  i=$((i + 1)); [ $i -le 200 ] && kill -0 "$pid" 2>/dev/null || break; sleep 0.1
-done
-grep -q " $MNT " /proc/mounts && echo hello > "$MNT/before" && sync; ok $? "mounted, and written to"
+fuse_up "$MNT" "$pid"
+fuse_answers "$MNT" "$pid" && echo hello > "$MNT/before" && sync; ok $? "mounted, and written to"
 
 touch "$W/pulled"
 # platform: what the user does next: anything that reaches the disk (a new file, then a sync, so the write goes out)

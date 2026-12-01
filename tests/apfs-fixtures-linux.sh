@@ -10,6 +10,7 @@
 #          default /work/gate0-linux/out/lklfuse) with build/build-lkl-linux.sh when it is missing.
 set -u
 F=${1:-$(cd "$(dirname "$0")" && pwd)/fixtures/apfs}
+. "$(cd "$(dirname "$0")" && pwd)/lib/fuse-answers.sh"
 LKLFUSE=${LKLFUSE:-/work/gate0-linux/out/lklfuse}
 [ "$(uname -s)" = Linux ] || { echo "apfs-fixtures-linux.sh: Linux host only" >&2; exit 77; }
 [ -c /dev/fuse ] || { echo "apfs-fixtures-linux.sh: no /dev/fuse (LINUX_HOST_FUSE=1?)" >&2; exit 77; }
@@ -36,10 +37,10 @@ P
   else "$LKLFUSE" -f -o "$1" "$2" "$MNT" > "$W/log" 2>&1 &
   fi
   pid=$!
-  # platform: lklfuse puts up its FUSE mount before LKL mounts the disk: mounted once LKL answers, not before
-  i=0; until grep -q " $MNT " /proc/mounts && ls "$MNT" > /dev/null 2>&1 && kill -0 "$pid" 2>/dev/null; do
-    i=$((i + 1)); { [ $i -le 200 ] && kill -0 "$pid" 2>/dev/null; } || { wait "$pid"; pid=; return 1; }; sleep 0.1
-  done
+  # spec: tests/lib/fuse-answers.sh fuse_up -- mounted once LKL answers, not before, and a refused mount not at all;
+  #       an lklfuse still there after fuse_up gave up is killed, so the wait for it is bounded too
+  fuse_up "$MNT" "$pid" && return 0
+  ! kill -0 "$pid" 2>/dev/null || kill -9 "$pid"; wait "$pid"; pid=; return 1
 }
 unmount_it() { fusermount3 -u "$MNT" && wait "$pid"; r=$?; pid=; return $r; }
 # spec: tests/fixtures/apfs/expected.txt --
