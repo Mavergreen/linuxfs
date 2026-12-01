@@ -1394,8 +1394,8 @@ PARITY_SPOT_SECS=${PARITY_SPOT_SECS:-120}   # census_mdfind: once a second; the 
 PARITY_ICNS=${PARITY_ICNS:-/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/AlertStopIcon.icns}
 # spec: tests/parity-test.sh census_worst_default -- One guest running all of it (tests/smoke-mavericks.sh LINUXFS_SMOKE_PART all) has 180 min. Before the smoke: the VM's boot and the installs, about 5. The census begins nothing after
 #   PARITY_CENSUS_MIN = 132 min from the smoke's start (PARITY_T0, which the smoke sets first), and begins a step only if
-#   at its worst (census_worst_min: the console hung; spotlight 33, census_finder 31, busy 37,
-#   the sweep and dismissal after each counted in) it ends by 132 + 11 = 143: spotlight begins by 110, busy by 106, census_finder
+#   at its worst (census_worst_min: the console hung; spotlight 33, census_finder 31, busy 40,
+#   the sweep and dismissal after each counted in) it ends by 132 + 11 = 143: spotlight begins by 110, busy by 103, census_finder
 #   by 112, trash/tags/case by 115 (28), unicode by 126, a stall iteration by 80. After the census come
 #   census_refusals_bar (its system.log read bounded at 60 s: 1 min) and the smoke's non-admin mount (290 s at its
 #   bounds: 5 min), so PARITY_CENSUS_MIN is 132, not 135. Then before login (about 5) and the copyback and uploads
@@ -1415,16 +1415,16 @@ PARITY_ICNS=${PARITY_ICNS:-/System/Library/CoreServices/CoreTypes.bundle/Content
 #   census_finder's 24 at worst). A stall iteration's worst is 60 min (census_worst_min), and census_stall asks census_due
 #   "stall ..." before each of its 200 iterations, so none begins after minute 80 (63, the sweep after
 #   it counted) and every one ends by 143 like every other step (164 of 180 in all, as above). A step's larger worst
-#   case (31, 33, 37) moves only when it may begin, never that end.
+#   case (31, 33, 40) moves only when it may begin, never that end.
 PARITY_CENSUS_MIN=${PARITY_CENSUS_MIN:-132}
 # spec: tests/parity-test.sh census_part_min_defaults -- The split guest job (on-mavericks.yml guest, one guest a part, side by side): each census part
 #   has a deadline and a timeout of its own, the same arithmetic as above with that part's steps alone, and no non-admin mount or before-login
 #   section after it. Boot and installs are counted at 7 (run 46319805793 measured about 7; the 5 above was its estimate).
-#   census-a (parity_census_part a): PARITY_CENSUS_MIN_A = 56, so each step ends by 56 + 11 = 67 at its worst: spotlight begins by 34, busy by 30,
+#   census-a (parity_census_part a): PARITY_CENSUS_MIN_A = 56, so each step ends by 56 + 11 = 67 at its worst: spotlight begins by 34, busy by 27,
 #   unicode by 50, the stall (no loop at PARITY_STALL_N=0, but asked at its 63) by 4. Then the refusals bar (1) and the copyback and uploads (5):
 #   7 + 67 + 1 + 5 = 80 of its 90 minutes, 10 in reserve (eleven twelfths of 90 is 82.5, the 165 of 180 above). Typical: unicode 1.5 (all five),
 #   busy and spotlight 17.5 (run 46319805793), so spotlight begins about minute 15 (about 26 with a stuck disk at each busy re-attach), under 34;
-#   the settles add about 2.5 (two busy censuses of about 1.2 min), so the second busy begins about minute 10, under 30.
+#   the settles add about 2.5 (two busy censuses of about 1.2 min), so the second busy begins about minute 10, under 27.
 #   census-b (parity_census_part b): PARITY_CENSUS_MIN_B = 52, each step ending by 63: census_finder begins by 32, trash/tags/case by 35, Later by
 #   54: 7 + 63 + 1 + 5 = 76 of its 85, 9 in reserve (77.9 allowed). Typical: census_finder 6.5 (all six), trash/tags/case 8.5, so the last
 #   trash/tags/case begins about minute 16, under 35.
@@ -2263,9 +2263,10 @@ census_later() {
 #   = 30.9, still 31;
 #   Stopping UnmountAssistantAgent adds to census_busy the killall of UnmountAssistantAgent after Finder's eject step, bounded at 10 s: 31.5 + 10 /
 #   60 = 31.7, still 32, so 164 of 180 stays;
-# spec: tests/lib/settle.sh settle -- settle before census_busy's counted unmounts and ejects adds, at 6 s each (its 5 s bound, counted in its
-#   own 0.1 s ticks, and their few ms each): the control's unmount after its icon, 1; (a)'s 20 cycles on each side, 40; census_busy_ejects'
-#   counted ejects, 3 a side, 6: 47 x 6 = 282 s, 31.7 + 282 / 60 = 36.4, 37. That moves only when busy may begin (by 106 here, by 30 in census-a),
+# spec: tests/lib/settle.sh settle -- settle before census_busy's counted unmounts and ejects adds, at 10 s each (its 8 s bound, counted in its
+#   own 0.1 s ticks, which run over by up to a fifth: 9.6 s): the control's unmount after its icon, 1; (a)'s 20 cycles on each side, 40;
+#   census_busy_ejects' counted ejects, 3 a side, 6: 47 x 10 = 470 s, 31.7 + 470 / 60 = 39.5, 40. That moves only when busy may begin (by 103
+#   here, by 27 in census-a),
 #   never the end (143; 67); typically
 #   a settle is the volume's quiet second and its polls (two or three of about 0.5 s), about 1.5 s, so about 1.2 min a busy census;
 #   census_later 5 + 205 / 60 = 8.4, 9;
@@ -2274,7 +2275,7 @@ census_later() {
 census_worst_min() {
   case $1 in
   census_spotlight) echo 33 ;;
-  census_busy) echo 37 ;;
+  census_busy) echo 40 ;;
   census_finder) echo 31 ;;
   census_trash_tags_case) echo 28 ;;
   census_unicode) echo 17 ;;

@@ -123,40 +123,40 @@ if test -n "$st_h" -a -n "$st_t1"; then
   expect settle_quiet_restarts test "$rc" -eq 0 -a -z "$r" -a $((st_t1 - st_h)) -ge 1000
   test $((st_t1 - st_h)) -ge 1000 || echo "# settle returned $((st_t1 - st_h)) ms after the poll that saw a holder"
 else echo "ok - settle_quiet_restarts # SKIP needs Perl's Time::HiRes"; fi
-# spec: tests/lib/settle.sh settle -- settle_bound: a holder that stays is waited on for 5 s from settle's call, no longer; then who holds is said
+# spec: tests/lib/settle.sh settle -- settle_bound: a holder that stays is waited on for 8 s from settle's call, no longer; then who holds is said
 #   (and kept for the TAP output: settle_flush), and settle returns 0, so the unmount after it runs once, as before, and decides
 rm -f "$SETTLE_NOTES"
 st_t0=$(date +%s); r=$(st H settle /Volumes/x); rc=$?; st_t1=$(date +%s)
-st_said="# settle: /Volumes/x still held by Finder (pid 100), IconServicesAgent (pid 200) after 5 s; the unmount goes ahead"
+st_said="# settle: /Volumes/x still held by Finder (pid 100), IconServicesAgent (pid 200) after 8 s; the unmount goes ahead"
 expect settle_bound_said test "$r" = "$st_said"
 expect settle_bound_goes_on test "$rc" -eq 0
-expect settle_bound_secs test $((st_t1 - st_t0)) -ge 4 -a $((st_t1 - st_t0)) -le 7
-test $((st_t1 - st_t0)) -ge 4 -a $((st_t1 - st_t0)) -le 7 || echo "# settle took $((st_t1 - st_t0)) s"
+expect settle_bound_secs test $((st_t1 - st_t0)) -ge 7 -a $((st_t1 - st_t0)) -le 10
+test $((st_t1 - st_t0)) -ge 7 -a $((st_t1 - st_t0)) -le 10 || echo "# settle took $((st_t1 - st_t0)) s"
 # spec: tests/lib/settle.sh settle_flush -- settle_flush_diagnostic: the timeout is a # line in the TAP output, said before the next ok or not ok
 r=$( (ok() { settle_flush; echo "ok - $*"; }; ok next) 2>&1)
 expect settle_flush_diagnostic test "$r" = "$(printf '%s\n' "$st_said" 'ok - next')"
 r=$( (ok() { settle_flush; echo "ok - $*"; }; ok next) 2>&1)
 expect settle_flush_once test "$r" = "ok - next"
 # spec: tests/lib/settle.sh settle -- settle_bound_kept: the bound holds whatever lsof does: answering slowly (1.5 s a poll, held throughout: the
-#   holders said at 5 s), or never, its output kept open (said at once as a not ok when it has not answered in 2 s). Root's sudo cannot be killed
+#   holders said at 8 s), or never, its output kept open (said at once as a not ok when it has not answered in 4 s). Root's sudo cannot be killed
 #   by the user, so settle never waits on lsof's pipe: its output is a file, read once lsof has said its status
 st_t0=$(ms); r=$(st M settle /Volumes/x); rc=$?; st_t1=$(ms)
 if test -n "$st_t0" -a -n "$st_t1"; then
-  expect settle_bound_kept_slow test "$rc" -eq 0 -a "$r" = "$st_said" -a $((st_t1 - st_t0)) -lt 6500
-  test $((st_t1 - st_t0)) -lt 6500 || echo "# settle took $((st_t1 - st_t0)) ms over a slow lsof"
+  expect settle_bound_kept_slow test "$rc" -eq 0 -a "$r" = "$st_said" -a $((st_t1 - st_t0)) -lt 9500
+  test $((st_t1 - st_t0)) -lt 9500 || echo "# settle took $((st_t1 - st_t0)) ms over a slow lsof"
 else echo "ok - settle_bound_kept_slow # SKIP needs Perl's Time::HiRes"; fi
 rm -f "$SETTLE_NOTES"
 st_t0=$(ms); r=$(st S settle /Volumes/x); rc=$?; st_t1=$(ms)
-st_hung="# settle: cannot see who holds /Volumes/x ($st_lsof did not answer within 2 s); the unmount goes ahead"
+st_hung="# settle: cannot see who holds /Volumes/x ($st_lsof did not answer within 4 s); the unmount goes ahead"
 expect settle_bound_kept_hung test "$rc" -eq 0 -a "$r" = "$st_hung"
 test "$r" = "$st_hung" || echo "# got: $r"
 if test -n "$st_t0" -a -n "$st_t1"; then
-  expect settle_bound_kept_hung_secs test $((st_t1 - st_t0)) -lt 6500
-  test $((st_t1 - st_t0)) -lt 6500 || echo "# settle took $((st_t1 - st_t0)) ms over a hung lsof"
+  expect settle_bound_kept_hung_secs test $((st_t1 - st_t0)) -ge 3500 -a $((st_t1 - st_t0)) -lt 6500
+  test $((st_t1 - st_t0)) -ge 3500 -a $((st_t1 - st_t0)) -lt 6500 || echo "# settle took $((st_t1 - st_t0)) ms over a hung lsof"
 else echo "ok - settle_bound_kept_hung_secs # SKIP needs Perl's Time::HiRes"; fi
 r=$( (n=0 bad=; ok() { settle_flush; n=$((n + 1)); echo "ok $n - $*"; }; notok() { settle_flush; n=$((n + 1)); echo "not ok $n - $*"; bad=1; }
   ok next; echo "bad ${bad:-no}") 2>&1)
-expect settle_bound_kept_hung_notok test "$r" = "$(printf '%s\n' "not ok 1 - settle: cannot see who holds /Volumes/x ($st_lsof did not answer within 2 s)" 'ok 2 - next' 'bad 1')"
+expect settle_bound_kept_hung_notok test "$r" = "$(printf '%s\n' "not ok 1 - settle: cannot see who holds /Volumes/x ($st_lsof did not answer within 4 s)" 'ok 2 - next' 'bad 1')"
 # spec: tests/lib/settle.sh settle -- settle_cannot_see: when sudo -n or lsof fails, settle cannot tell a quiet volume from a held one: it says so at
 #   once, the next ok or not ok is preceded by a not ok naming the error, and the unmount goes ahead
 for st_c in "E:sudo: a password is required" "X:lsof: illegal option character: q"; do
@@ -1892,8 +1892,8 @@ expect census_worst_default test "$(census_worst_min zzz)" -eq 11
 # spec: tests/lib/parity.sh census_worst_min -- census_pair_up's census_da_root (bounded at 10 s) on each pair it makes: spotlight 33, census_finder 31, trash/tags/case 22
 # spec: tests/lib/parity.sh census_worst_min -- trash/tags/case adds what Finder's Trash holds (30 s), Finder's copy of an oversized xattr on each side (two
 #   census_finder_ask, 2 x 160 s) and big-src's making (30 s): 20.8 + 380 / 60 = 27.1, 28
-# spec: tests/lib/settle.sh settle -- census_busy adds a settle (6 s at its worst) before each of its 47 counted unmounts and ejects: 31.7 + 282 / 60 = 36.4, 37
-expect census_worst_table test "$(for c in census_unicode census_busy census_spotlight census_finder census_trash_tags_case census_later census_stall stall; do census_worst_min "$c"; done | tr '\n' ' ')" = '17 37 33 31 28 9 63 63 '
+# spec: tests/lib/settle.sh settle -- census_busy adds a settle (10 s at its worst) before each of its 47 counted unmounts and ejects: 31.7 + 470 / 60 = 39.5, 40
+expect census_worst_table test "$(for c in census_unicode census_busy census_spotlight census_finder census_trash_tags_case census_later census_stall stall; do census_worst_min "$c"; done | tr '\n' ' ')" = '17 40 33 31 28 9 63 63 '
 # spec: tests/lib/parity.sh census_due -- the census begins nothing past 132 min (it was 135), for the refusals bar and the non-admin mount after it
 r=$(unset PARITY_CENSUS_MIN; . "$here/lib/parity.sh"; echo "$PARITY_CENSUS_MIN")
 expect census_min_default test "$r" -eq 132

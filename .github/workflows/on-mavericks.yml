@@ -93,13 +93,13 @@ jobs:
     #       PARITY_CENSUS_MIN_A): about 7 for boot and installs + 56 + about 11 for the census step already begun + 1 for the refusals bar
     #       + about 5 for copyback and uploads = 80, leaving 10 in reserve;
     #       census-b, 85: the same with PARITY_CENSUS_MIN_B, 52: 7 + 52 + 11 + 1 + 5 = 76, leaving 9;
-    #       tests/lib/settle.sh settle (5 s, counted in its own 0.1 s ticks: 6 s at its worst) before each unmount and eject a test expects to work
-    #       is inside those: census-a's 47 a busy census are in census_busy's worst (37 with them, census_worst_min), which moves only when busy
-    #       may begin (by 30), never the 67 its step ends by; census-b has none;
+    #       tests/lib/settle.sh settle (8 s, counted in its own 0.1 s ticks: 10 s at its worst) before each unmount and eject a test expects to work
+    #       is inside those: census-a's 47 a busy census are in census_busy's worst (40 with them, census_worst_min), which moves only when busy
+    #       may begin (by 27), never the 67 its step ends by; census-b has none;
     #       smoke, 90: no census, so no deadline: the smoke's own sections have no total bound, only each wait's own. It typically takes
     #       about 13 (boot and installs 7, its own checks about 5, non-admin and before login about 1), and its 49 settles (14 CLI unmounts, 33
-    #       DiskArbitration unmounts and ejects, two partitions' second among them, one writer's 1, the non-admin's 1) add 49 x 6 = 294 s,
-    #       4.9, at their worst (each waits for a
+    #       DiskArbitration unmounts and ejects, two partitions' second among them, one writer's 1, the non-admin's 1) add 49 x 10 = 490 s,
+    #       8.2, at their worst (each waits for a
     #       quiet second, so about 1.2 typically); census-a's 90 keeps as much of the old
     #       job's tolerance for a slow smoke (stalled attaches) as the matrix allows, and costs no wall time, which census-a sets anyway
     strategy:
