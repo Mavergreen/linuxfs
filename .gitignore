@@ -2,3 +2,6 @@
 .idea/
 /VERSION
 docs/superpowers/
+# spec: tests/p3-darwin.sh, tests/gate0b-run-bundle.sh -- bundle entry points that write beside themselves (out/, sha.log); the suite runs them from tests/
+/tests/out/
+/tests/sha.log

@@ -301,6 +301,25 @@ int fsrules_hint(const char *err, char *hint, size_t len)
 	return 1;
 }
 
+/* nosuid and nodev always: DiskArbitration asks both for every external disk, and only mount_macfuse running as a user gets
+ * them by itself (XNU adds them to a user's mount). With owners (docs/DETAILS.md, Ownership), every user sees Linux's own ids
+ * through allow_other, so the kernel checks them (default_permissions): lklfuse, LKL's root, checks nothing itself. fsname=/dev/BSD,
+ * as HFS+'s mount is named: DiskArbitration, diskutil info and Finder tie the volume to its disk only through f_mntfromname.
+ * platform: macFUSE's blocksize (4096 unless given) sets the size of the kernel's cached-I/O READs; at 65536 a 1 MiB read (the
+ * volume icon IconServicesAgent reads after every mount) is 16 round trips to lklfuse instead of 256, so it no longer holds the
+ * icon open long enough to make an unmount busy. Files report st_blksize 65536; statfs's sizes (df, Finder's free space) are
+ * lklfuse's own reply, which libfuse passes on as it is. */
+int fsrules_root_opts(char *out, size_t outlen, const struct fsname *nm, const char *vol, const char *bsd, int owners, int ro)
+{
+	int n;
+
+	if (!nm || !vol || !bsd || !out || outlen == 0)
+		return -1;
+	n = snprintf(out, outlen, "allow_other,nosuid,nodev%s,local,volname=%s,fsname=/dev/%s,noappledouble,blocksize=65536,fstypename=%s,fssubtype=%d%s",
+		     owners ? ",default_permissions" : "", vol, bsd, nm->fstypename, nm->subtype, ro ? ",rdonly" : "");
+	return n < 0 || (size_t)n >= outlen ? -1 : 0;
+}
+
 int fsrules_valid_bsd(const char *s)
 {
 	const char *q = s;

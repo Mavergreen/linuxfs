@@ -88,6 +88,13 @@ void fsrules_volname(const char *label, char *out, size_t outlen);
  * into HINT (LEN bytes, cut to fit on a character boundary); 0 when ERR names none or the hint is not valid UTF-8. */
 int fsrules_hint(const char *err, char *hint, size_t len);
 
+/* Root's -o list for mount_macfuse (tools/fs.c mount_by_root) into OUT: allow_other,nosuid,nodev, default_permissions with
+ * OWNERS, local, volname=VOL, fsname=/dev/BSD, noappledouble, blocksize=65536, fstypename= and fssubtype= from NM, rdonly
+ * with RO. 0, or -1 when NM, VOL or BSD is NULL or it does not fit OUTLEN bytes (never cut: a cut list would lose a trailing rdonly).
+ * FSRULES_OPTS_MAX holds the longest: a 32-character BSD name (fsrules_valid_bsd) and a 255-byte VOL with every option. */
+#define FSRULES_OPTS_MAX 512
+int fsrules_root_opts(char *out, size_t outlen, const struct fsname *nm, const char *vol, const char *bsd, int owners, int ro);
+
 /* Whether S is a BSD disk name, disk[0-9]+(s[0-9]+)? and at most 32 characters: what root opens as /dev/r<S>. */
 int fsrules_valid_bsd(const char *s);
 

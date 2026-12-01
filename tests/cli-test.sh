@@ -7,6 +7,10 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/cli-test.XXXXXX"); T=$(cd "$T" && pwd); trap 'pkill -f "$T/bin/lklfuse" 2>/dev/null; rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/Volumes"; : > "$T/mtab"
+# platform: macOS -- hdiutil attach gives the attaching user /dev/diskN and /dev/rdiskN (lowest numbers first), and the CLI asks
+#   the real /dev whether a raw node is readable and writable before it uses its prober or the opener. So every disk here is
+#   disk9NN, a number no attach reaches: with disk3 and disk4, a test running beside this one (fs-test.sh attaches images) made
+#   them real and readable, and the Fusion and da-mount cases took the other path and failed.
 # spec: tools/fsrules.h fsrules_access -- the stand-in prober answers --access with the real one (tools/probe.c and fsrules.c),
 #       so the rule the CLI follows here is the one the root mount program follows
 if [ "$(uname -s)" = Linux ]; then
@@ -62,7 +66,7 @@ if [ "\$1" = --access ]; then echo "\$*" >> "$T/accesscalls"; exec "$T/realprobe
 if [ "\$1" = --groups ]; then echo "\${FAKE_GROUPS-20}"; exit 0; fi
 if [ "\$1" = --uuid ]; then [ -n "\${FAKE_UUID:-}" ] || exit 1; echo "\$FAKE_UUID"; exit 0; fi
 echo "\$1" >> "$T/probecalls"
-case "\$1" in */rdisk3) echo unknown; exit 1 ;; esac
+case "\$1" in */rdisk903) echo unknown; exit 1 ;; esac
 if [ -n "\${FAKE_FUSION:-}" ]; then
   case "\$1" in
     *ssd.img) printf 'apfs\tFused\tfusion-main 00112233445566778899aabbccddeeff\n'; exit 0 ;;
@@ -82,12 +86,12 @@ case "\$1" in
            if [ "\$2" = force ]; then echo "diskutil unmount force \$3" >> "$T/calls"; shift; else [ -z "\${FAKE_BUSY:-}" ] || exit 1; fi
            grep -vF " on \$2 (" "$T/mtab" > "$T/mtab.new"; mv "$T/mtab.new" "$T/mtab"; echo "Unmount successful for \$2" ;;
   mount) shift; echo "diskutil mount \$*" >> "$T/dcalls"
-         if [ "\${FAKE_DISKUTIL:-}" = busy ]; then echo "Volume on disk5 failed to mount: resource busy" >&2; exit 1; fi
-         if [ "\${FAKE_DISKUTIL:-}" = already ]; then echo "Volume on disk5 failed to mount; it is already mounted" >&2; exit 1; fi
+         if [ "\${FAKE_DISKUTIL:-}" = busy ]; then echo "Volume on disk905 failed to mount: resource busy" >&2; exit 1; fi
+         if [ "\${FAKE_DISKUTIL:-}" = already ]; then echo "Volume on disk905 failed to mount; it is already mounted" >&2; exit 1; fi
          echo "Volume NAME on \${2:-\$1} mounted" ;;
   info) printf '%s\n' "   Device Identifier:         \$2"
         case "\${FAKE_INFO:-}" in none) echo "   Mount Point:" ;; space) echo "   Mount Point:               /Volumes/My Disk" ;; *) echo "   Mount Point:               /Volumes/Fresh" ;; esac ;;
-  list) printf '%s\n' "/dev/disk3" "   #:  TYPE NAME  SIZE  IDENTIFIER" "   0:  GUID_partition_scheme  *16 GB  disk3" "   1:  Linux  data  8.0 GB  disk3s1" "   2:  Microsoft Basic Data  win  8.0 GB  disk3s2" "/dev/disk4" "   #:  TYPE NAME  SIZE  IDENTIFIER" "   0:  stick  *4.0 GB  disk4" ;;
+  list) printf '%s\n' "/dev/disk903" "   #:  TYPE NAME  SIZE  IDENTIFIER" "   0:  GUID_partition_scheme  *16 GB  disk903" "   1:  Linux  data  8.0 GB  disk903s1" "   2:  Microsoft Basic Data  win  8.0 GB  disk903s2" "/dev/disk904" "   #:  TYPE NAME  SIZE  IDENTIFIER" "   0:  stick  *4.0 GB  disk904" ;;
 esac
 EOF
 cat > "$T/bin/umount" <<EOF
@@ -101,7 +105,7 @@ cat > "$T/bin/hdiutil" <<EOF
 #!/bin/sh
 [ "\$1" = info ] || exit 1
 [ -n "\${FAKE_HDIUTIL_IMAGE:-}" ] || { echo "framework       : 1"; exit 0; }
-printf '%s\n' "framework       : 1" "================================================" "image-path      : /elsewhere/other.dmg" "/dev/disk6	GUID_partition_scheme" "/dev/disk6s1	Apple_HFS	/Volumes/Other" "================================================" "image-path      : \$FAKE_HDIUTIL_IMAGE" "/dev/disk7	GUID_partition_scheme	" "/dev/disk7s1	EFI	" "/dev/disk7s2	Linux	"
+printf '%s\n' "framework       : 1" "================================================" "image-path      : /elsewhere/other.dmg" "/dev/disk906	GUID_partition_scheme" "/dev/disk906s1	Apple_HFS	/Volumes/Other" "================================================" "image-path      : \$FAKE_HDIUTIL_IMAGE" "/dev/disk907	GUID_partition_scheme	" "/dev/disk907s1	EFI	" "/dev/disk907s2	Linux	"
 EOF
 chmod 755 "$T/bin/hdiutil"
 cat > "$T/bin/lsof" <<EOF
@@ -240,30 +244,30 @@ ok $? "a locked source is refused as already mounted, and the made mount point i
 #       too would be a second writer, so it is refused before anything runs, by any path to the file, and the disk named
 : > "$T/calls"; mkdir -p "$T/other"; ln -sf "$T/img" "$T/other/link.img"
 out=$(FAKE_HDIUTIL_IMAGE="$T/img" sh "$L" mount "$T/img" 2>&1); rc=$?
-test $rc -eq 1 && echo "$out" | grep -qF "$T/img is already attached as /dev/disk7 (hdiutil)" && test ! -s "$T/calls" && test ! -e "$T/Volumes/my data"
+test $rc -eq 1 && echo "$out" | grep -qF "$T/img is already attached as /dev/disk907 (hdiutil)" && test ! -s "$T/calls" && test ! -e "$T/Volumes/my data"
 ok $? "an image hdiutil attached is refused, its disk named, no lklfuse run, no mount point made (rc $rc: $out)"
 out=$(FAKE_HDIUTIL_IMAGE="$T/img" sh "$L" mount "$T/other/link.img" 2>&1); rc=$?
-test $rc -eq 1 && echo "$out" | grep -q "already attached as /dev/disk7" && test ! -s "$T/calls"
+test $rc -eq 1 && echo "$out" | grep -q "already attached as /dev/disk907" && test ! -s "$T/calls"
 ok $? "and so it is by another path to the same file (rc $rc: $out)"
 out=$(FAKE_HDIUTIL_IMAGE="$T/img2" sh "$L" mount "$T/img" 2>&1); rc=$?
 test $rc -eq 0 && test "$(grep -c . "$T/calls")" = 1; ok $? "an image that is not attached (another is) mounts (rc $rc: $out)"
 sh "$L" unmount "$T/img" > /dev/null 2>&1; rm -rf "$T/other"
 out=$(FAKE_PROBE=none sh "$L" mount "$T/img" 2>&1); rc=$?
 [ $rc -eq 1 ] && echo "$out" | grep -q "no filesystem linuxfs knows"; ok $? "an unknown filesystem is refused"
-echo "/dev/disk3s2 on /Volumes/win (ntfs, local, read-only)" >> "$T/mtab"
-out=$(LINUXFS_DA=1 sh "$L" mount disk3s2 2>&1); rc=$?
+echo "/dev/disk903s2 on /Volumes/win (ntfs, local, read-only)" >> "$T/mtab"
+out=$(LINUXFS_DA=1 sh "$L" mount disk903s2 2>&1); rc=$?
 [ $rc -eq 1 ] && echo "$out" | grep -q "mounted by the Mac at /Volumes/win"; ok $? "a device the Mac has mounted is refused"
-out=$(LINUXFS_DA=1 sh "$L" mount /dev/disk3s1 2>&1); rc=$?
+out=$(LINUXFS_DA=1 sh "$L" mount /dev/disk903s1 2>&1); rc=$?
 [ $rc -eq 1 ] && echo "$out" | grep -q "helper"; ok $? "an unreadable device without the helper is refused, naming the helper"
 cat > "$T/bin/open" <<EOF
 #!/bin/sh
 echo "open \$*" >> "$T/calls"
 echo "\${LINUXFS_OPEN_INHERITED:-0}" >> "$T/openenv"
-case "\$1:\$2" in --probe:*/rdisk4) [ -z "\${FAKE_OPEN_SLEEP:-}" ] || sleep "\$FAKE_OPEN_SLEEP" ;; esac
+case "\$1:\$2" in --probe:*/rdisk904) [ -z "\${FAKE_OPEN_SLEEP:-}" ] || sleep "\$FAKE_OPEN_SLEEP" ;; esac
 if [ "\$1" = --probe ] && [ -n "\${FAKE_FUSION:-}" ]; then
   case "\$2" in
-    */rdisk3s1) printf 'apfs\tFused\tfusion-main 00112233445566778899aabbccddeeff\n'; exit 0 ;;
-    */rdisk4) { [ "\$FAKE_FUSION" = notier2 ] && [ ! -e "$T/tier2here" ]; } || { printf 'apfs\t\tfusion-tier2 00112233445566778899aabbccddeeff\n'; exit 0; } ;;
+    */rdisk903s1) printf 'apfs\tFused\tfusion-main 00112233445566778899aabbccddeeff\n'; exit 0 ;;
+    */rdisk904) { [ "\$FAKE_FUSION" = notier2 ] && [ ! -e "$T/tier2here" ]; } || { printf 'apfs\t\tfusion-tier2 00112233445566778899aabbccddeeff\n'; exit 0; } ;;
   esac
   echo unknown; exit 1
 fi
@@ -281,27 +285,27 @@ shift
 exec "\$@"
 EOF
 chmod 755 "$T/bin/open"
-out=$(LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk3s1 2>&1); rc=$?
+out=$(LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk903s1 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$out" = "$T/Volumes/helped" ]; ok $? "a device mounts through the helper's linuxfs-open (got '$out')"
-grep -q "^open /dev/rdisk3s1 $T/bin/lklfuse -f -o .* /dev/fd/3 $T/Volumes/helped\$" "$T/calls"
+grep -q "^open /dev/rdisk903s1 $T/bin/lklfuse -f -o .* /dev/fd/3 $T/Volumes/helped\$" "$T/calls"
 ok $? "lklfuse gets the raw device's descriptor as /dev/fd/3"
-grep -q "lock=$T/locks/linuxfs-rdisk3s1.lock" "$T/calls"; ok $? "the lock is named for the raw device"
+grep -q "lock=$T/locks/linuxfs-rdisk903s1.lock" "$T/calls"; ok $? "the lock is named for the raw device"
 # spec: cli/linuxfs cmd_mount -- a DiskArbitration mount is named for its disk, as HFS+'s is; the CLI tells its own from the
 #       Mac's by the mount's type (one of the six macfuse_<fs>) and mount point, never by the name
-c=$(grep "^open /dev/rdisk3s1 " "$T/calls" | tail -n 1)
-case $c in *",fsname=/dev/disk3s1,"*) r=0 ;; *) r=1 ;; esac; ok $r "a DiskArbitration mount (LINUXFS_DA=1) is fsname=/dev/disk3s1, the block node (got: $c)"
-grep -qF "/dev/disk3s1 on $T/Volumes/helped (macfuse_ext4, " "$T/mtab"; ok $? "so its mount line is /dev/disk3s1 on MP (macfuse_ext4, ...)"
-sh "$L" status | grep -q "	/dev/rdisk3s1	$T/Volumes/helped	ext4	rw\$"; ok $? "status lists it (a guard: status reads its records, not the name)"
-out=$(LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk3s1 2>&1); rc=$?
+c=$(grep "^open /dev/rdisk903s1 " "$T/calls" | tail -n 1)
+case $c in *",fsname=/dev/disk903s1,"*) r=0 ;; *) r=1 ;; esac; ok $r "a DiskArbitration mount (LINUXFS_DA=1) is fsname=/dev/disk903s1, the block node (got: $c)"
+grep -qF "/dev/disk903s1 on $T/Volumes/helped (macfuse_ext4, " "$T/mtab"; ok $? "so its mount line is /dev/disk903s1 on MP (macfuse_ext4, ...)"
+sh "$L" status | grep -q "	/dev/rdisk903s1	$T/Volumes/helped	ext4	rw\$"; ok $? "status lists it (a guard: status reads its records, not the name)"
+out=$(LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk903s1 2>&1); rc=$?
 [ $rc -eq 1 ] && echo "$out" | grep -q "already mounted by linuxfs" && ! echo "$out" | grep -q "mounted by the Mac"
 ok $? "mounting it again is refused as linuxfs's own (its lock), not as the Mac's (got $rc: $(echo "$out" | tail -n 1))"
 out=$(FAKE_PROBE=unreadable LINUXFS_OPEN="$T/bin/open" sh "$L" list 2>&1)
-echo "$out" | grep -q "^/dev/disk3s1	ext4	helped	$T/Volumes/helped\$"; ok $? "list shows it mounted where linuxfs mounted it (got: $(echo "$out" | grep disk3s1 | tr '\t' ' '))"
-LINUXFS_OPEN="$T/bin/open" sh "$L" unmount disk3s1 > /dev/null 2>&1; ok $? "unmount by device name"
+echo "$out" | grep -q "^/dev/disk903s1	ext4	helped	$T/Volumes/helped\$"; ok $? "list shows it mounted where linuxfs mounted it (got: $(echo "$out" | grep disk903s1 | tr '\t' ' '))"
+LINUXFS_OPEN="$T/bin/open" sh "$L" unmount disk903s1 > /dev/null 2>&1; ok $? "unmount by device name"
 # spec: cli/linuxfs cmd_unmount -- with no record (a mount made before login, as _linuxfs), unmount by mount point takes only one of the six types
 mkdir -p "$T/Volumes/early" "$T/Volumes/hfsvol"
-echo "/dev/disk5s1 on $T/Volumes/early (macfuse_xfs, local, nodev, nosuid, synchronous, mounted by _linuxfs)" >> "$T/mtab"
-echo "/dev/disk5s2 on $T/Volumes/hfsvol (hfs, local, nodev, nosuid, journaled, noowners)" >> "$T/mtab"
+echo "/dev/disk905s1 on $T/Volumes/early (macfuse_xfs, local, nodev, nosuid, synchronous, mounted by _linuxfs)" >> "$T/mtab"
+echo "/dev/disk905s2 on $T/Volumes/hfsvol (hfs, local, nodev, nosuid, journaled, noowners)" >> "$T/mtab"
 out=$(sh "$L" unmount "$T/Volumes/early" 2>&1); rc=$?
 [ $rc -eq 0 ] && ! grep -qF " on $T/Volumes/early (" "$T/mtab"; ok $? "unmount of a macfuse_xfs mount it has no record of goes through diskutil (got $rc: $out)"
 out=$(sh "$L" unmount "$T/Volumes/hfsvol" 2>&1); rc=$?
@@ -320,33 +324,33 @@ grep -vF " on $T/Volumes/hfsvol (" "$T/mtab" | grep -vF " on $T/Volumes/other ("
 rmdir "$T/Volumes/hfsvol" "$T/Volumes/early" "$T/Volumes/img" "$T/Volumes/other" 2>/dev/null
 # spec: cli/linuxfs --
 #       a whole disk being ejected (the agent, P3-2): what linuxfs mounted from its partitions is unmounted
-mnt=$(LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk3s1 2>/dev/null)
-LINUXFS_OPEN="$T/bin/open" sh "$L" unmount --force disk3 > /dev/null 2>&1; rc=$?
-[ $rc -eq 0 ] && ! grep -qF "on $mnt (" "$T/mtab" && [ "$(sh "$L" status | grep -c "/dev/rdisk3s1")" = 0 ]
+mnt=$(LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk903s1 2>/dev/null)
+LINUXFS_OPEN="$T/bin/open" sh "$L" unmount --force disk903 > /dev/null 2>&1; rc=$?
+[ $rc -eq 0 ] && ! grep -qF "on $mnt (" "$T/mtab" && [ "$(sh "$L" status | grep -c "/dev/rdisk903s1")" = 0 ]
 ok $? "unmount of a whole disk unmounts its partitions' volumes ($rc)"
-sh "$L" unmount --force disk3 > /dev/null 2>&1; [ $? -ne 0 ]; ok $? "and with none mounted it says so, as before"
+sh "$L" unmount --force disk903 > /dev/null 2>&1; [ $? -ne 0 ]; ok $? "and with none mounted it says so, as before"
 # spec: cli/linuxfs --
 #       an image attached with hdiutil is the same disk as the image file, so both take the image's lock
 imglock=image-$(ls -i "$T/img" | awk '{ print $1 }')-$(stat -f %d "$T/img")
 : > "$T/calls"
-out=$(FAKE_HDIUTIL_IMAGE="$T/img" LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk7 2>&1)
+out=$(FAKE_HDIUTIL_IMAGE="$T/img" LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk907 2>&1)
 grep -q "lock=$T/locks/linuxfs-$imglock.lock" "$T/calls"; ok $? "an attached image's device takes the image file's lock"
-LINUXFS_OPEN="$T/bin/open" sh "$L" unmount disk7 > /dev/null 2>&1; : > "$T/calls"
-out=$(FAKE_HDIUTIL_IMAGE="$T/img" LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk7s2 2>&1)
+LINUXFS_OPEN="$T/bin/open" sh "$L" unmount disk907 > /dev/null 2>&1; : > "$T/calls"
+out=$(FAKE_HDIUTIL_IMAGE="$T/img" LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk907s2 2>&1)
 grep -q "lock=$T/locks/linuxfs-$imglock-s2.lock" "$T/calls"; ok $? "and its partition, that lock with the partition's number"
-LINUXFS_OPEN="$T/bin/open" sh "$L" unmount disk7s2 > /dev/null 2>&1
-out=$(LINUXFS_OPEN="$T/bin/open" FAKE_PROBE=ntfs3 FAKE_MODE=dirty LINUXFS_DA=1 sh "$L" mount /dev/disk3s1 2>&1); rc=$?
-[ $rc -eq 0 ] && grep -q "^open --ro /dev/rdisk3s1 " "$T/calls"; ok $? "a dirty NTFS device is opened read-only for the retry"
-LINUXFS_OPEN="$T/bin/open" sh "$L" unmount /dev/rdisk3s1 > /dev/null 2>&1
+LINUXFS_OPEN="$T/bin/open" sh "$L" unmount disk907s2 > /dev/null 2>&1
+out=$(LINUXFS_OPEN="$T/bin/open" FAKE_PROBE=ntfs3 FAKE_MODE=dirty LINUXFS_DA=1 sh "$L" mount /dev/disk903s1 2>&1); rc=$?
+[ $rc -eq 0 ] && grep -q "^open --ro /dev/rdisk903s1 " "$T/calls"; ok $? "a dirty NTFS device is opened read-only for the retry"
+LINUXFS_OPEN="$T/bin/open" sh "$L" unmount /dev/rdisk903s1 > /dev/null 2>&1
 out=$(FAKE_PROBE=unreadable LINUXFS_OPEN="$T/bin/open" sh "$L" list 2>&1)
-echo "$out" | grep -q "^/dev/disk3s1	ext4	helped	-\$"; ok $? "list asks the helper for a partition it cannot read"
+echo "$out" | grep -q "^/dev/disk903s1	ext4	helped	-\$"; ok $? "list asks the helper for a partition it cannot read"
 out=$(FAKE_PROBE=ext4 FAKE_LABEL=data sh "$L" list 2>&1)
-echo "$out" | grep -q "^/dev/disk4	ext4	data	-\$" && ! echo "$out" | grep -q "^/dev/disk3	"
+echo "$out" | grep -q "^/dev/disk904	ext4	data	-\$" && ! echo "$out" | grep -q "^/dev/disk903	"
 ok $? "list shows a disk with no partition table (a superfloppy, an attached image), not a partitioned one"
-echo "$out" | grep -q "^/dev/disk3s1	ext4	data	-\$" && echo "$out" | grep -q "^/dev/disk3s2	ext4	data	/Volumes/win\$"
+echo "$out" | grep -q "^/dev/disk903s1	ext4	data	-\$" && echo "$out" | grep -q "^/dev/disk903s2	ext4	data	/Volumes/win\$"
 ok $? "list probes each partition and shows the Mac's mount (got: $(echo "$out" | tr '\n' '|'))"
 out=$(FAKE_PROBE=ntfs3 FAKE_LABEL=data FAKE_FLAGS=dirty sh "$L" list 2>&1)
-echo "$out" | grep -q "^/dev/disk3s1	ntfs3	data	-\$"; ok $? "list shows the type and label only, not the probe's flags (got: $(echo "$out" | grep disk3s1 | tr '\t' ' '))"
+echo "$out" | grep -q "^/dev/disk903s1	ntfs3	data	-\$"; ok $? "list shows the type and label only, not the probe's flags (got: $(echo "$out" | grep disk903s1 | tr '\t' ' '))"
 cat > "$T/bin/defaults" <<EOF
 #!/bin/sh
 f="$T/defaults.\$2"; touch "\$f"
@@ -375,27 +379,27 @@ sh "$L" prefs Frobs on > /dev/null 2>&1; [ $? -eq 2 ]; ok $? "an unknown prefere
 sh "$L" prefs ReadOnly maybe > /dev/null 2>&1; [ $? -eq 2 ]; ok $? "a value other than on or off is misuse"
 LO="$T/bin/open"
 : > "$T/dcalls"
-out=$(LINUXFS_OPEN=$LO FAKE_PROBE=ext4 sh "$L" automount disk3s1 2>&1); rc=$?
-[ $rc -eq 0 ] && [ "$(cat "$T/dcalls")" = "diskutil mount disk3s1" ]; ok $? "automount asks diskutil to mount a Linux partition (got '$out')"
+out=$(LINUXFS_OPEN=$LO FAKE_PROBE=ext4 sh "$L" automount disk903s1 2>&1); rc=$?
+[ $rc -eq 0 ] && [ "$(cat "$T/dcalls")" = "diskutil mount disk903s1" ]; ok $? "automount asks diskutil to mount a Linux partition (got '$out')"
 # platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
 defaults write test.linuxfs Automount -bool false; defaults write test.linuxfs "Ignore:helped" -bool true; : > "$T/dcalls"
-out=$(LINUXFS_OPEN=$LO sh "$L" automount disk3s1 2>&1); rc=$?
-[ $rc -eq 0 ] && [ "$(cat "$T/dcalls")" = "diskutil mount disk3s1" ]; ok $? "automount reads no stale Automount or Ignore:<LABEL> (the agent's sweep checks /etc/fstab) (got $rc)"
+out=$(LINUXFS_OPEN=$LO sh "$L" automount disk903s1 2>&1); rc=$?
+[ $rc -eq 0 ] && [ "$(cat "$T/dcalls")" = "diskutil mount disk903s1" ]; ok $? "automount reads no stale Automount or Ignore:<LABEL> (the agent's sweep checks /etc/fstab) (got $rc)"
 # platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
 defaults delete test.linuxfs Automount; defaults delete test.linuxfs "Ignore:helped"
 for t in exfat vfat; do
-  LINUXFS_OPEN=$LO FAKE_PROBE=$t sh "$L" automount disk3s1 > /dev/null 2>&1; [ $? -eq 3 ]; ok $? "automount leaves $t to the Mac"
+  LINUXFS_OPEN=$LO FAKE_PROBE=$t sh "$L" automount disk903s1 > /dev/null 2>&1; [ $? -eq 3 ]; ok $? "automount leaves $t to the Mac"
 done
 sh "$L" prefs NTFSTakeover off
-LINUXFS_OPEN=$LO FAKE_PROBE=ntfs3 sh "$L" automount disk3s1 > /dev/null 2>&1; [ $? -eq 3 ]; ok $? "automount leaves NTFS to the Mac unless NTFSTakeover is on"
+LINUXFS_OPEN=$LO FAKE_PROBE=ntfs3 sh "$L" automount disk903s1 > /dev/null 2>&1; [ $? -eq 3 ]; ok $? "automount leaves NTFS to the Mac unless NTFSTakeover is on"
 sh "$L" prefs NTFSTakeover on
-out=$(LINUXFS_OPEN=$LO FAKE_PROBE=ntfs3 sh "$L" automount disk3s1 2>&1); ok $? "with NTFSTakeover on, automount takes NTFS ($out)"
+out=$(LINUXFS_OPEN=$LO FAKE_PROBE=ntfs3 sh "$L" automount disk903s1 2>&1); ok $? "with NTFSTakeover on, automount takes NTFS ($out)"
 LINUXFS_OPEN=$LO sh "$L" automount "$T/img" > /dev/null 2>&1; [ $? -eq 2 ]; ok $? "automount takes only a disk"
-LINUXFS_OPEN=$LO LINUXFS_DA=1 sh "$L" mount disk3s1 > /dev/null 2>&1
-FAKE_BUSY=1 LINUXFS_OPEN=$LO sh "$L" unmount --force disk3s1 > /dev/null 2>&1; rc=$?
+LINUXFS_OPEN=$LO LINUXFS_DA=1 sh "$L" mount disk903s1 > /dev/null 2>&1
+FAKE_BUSY=1 LINUXFS_OPEN=$LO sh "$L" unmount --force disk903s1 > /dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -q "^umount -f $T/Volumes/helped\$" "$T/calls" && ! grep -q "^diskutil unmount force" "$T/calls" && [ ! -e "$T/Volumes/helped" ]
 ok $? "unmount --force unmounts a busy volume (a yanked disk) with umount -f, not through DiskArbitration (P3-3)"
-sh "$L" unmount --force disk3s1 > /dev/null 2>&1; [ $? -eq 1 ]; ok $? "unmount --force of what is not mounted fails"
+sh "$L" unmount --force disk903s1 > /dev/null 2>&1; [ $? -eq 1 ]; ok $? "unmount --force of what is not mounted fails"
 out=$(FAKE_PROBE=apfs FAKE_LABEL="Time Machine" sh "$L" mount "$T/img" 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$out" = "$T/Volumes/Time Machine" ]; ok $? "APFS mounts at /Volumes/<volume name> (got '$out')"
 case $(last) in *type=apfs*,ro\ *) r=0 ;; *) r=1 ;; esac; ok $r "APFS is always mounted read-only, unasked"
@@ -419,9 +423,9 @@ out=$(printf 's3cret\n' | FAKE_PROBE=apfs FAKE_FLAGS=encrypted FAKE_ENCRYPTED=s3
 ok $? "with APFSWrite on, a volume the probe calls encrypted mounts read-only at once, saying why (rc $rc: $(tr '\n' '|' < "$T/calls"))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
 sh "$L" prefs APFSWrite off
-LINUXFS_DA=1 LINUXFS_OPEN=$LO FAKE_PROBE=apfs sh "$L" mount disk3s1 > /dev/null 2>&1; ok $? "a device mount takes APFS"
-grep "^open " "$T/calls" | grep -v -- "--probe" | tail -n 1 | grep -q "^open --ro /dev/rdisk3s1 "; ok $? "and asks the helper for a read-only descriptor"
-LINUXFS_OPEN=$LO sh "$L" unmount disk3s1 > /dev/null 2>&1
+LINUXFS_DA=1 LINUXFS_OPEN=$LO FAKE_PROBE=apfs sh "$L" mount disk903s1 > /dev/null 2>&1; ok $? "a device mount takes APFS"
+grep "^open " "$T/calls" | grep -v -- "--probe" | tail -n 1 | grep -q "^open --ro /dev/rdisk903s1 "; ok $? "and asks the helper for a read-only descriptor"
+LINUXFS_OPEN=$LO sh "$L" unmount disk903s1 > /dev/null 2>&1
 # spec: cli/linuxfs cmd_mount -- an APFS volume the probe calls nocase (case-insensitive as a whole) gets lklfuse's nocase, so
 #       macFUSE reports it case-insensitive; every other volume reports case-sensitive, so it never gets it
 : > "$T/calls"
@@ -447,10 +451,10 @@ c=$(last); case $c in *nocase*) r=1 ;; *) r=0 ;; esac
 test $rc -eq 0 && test -n "$c"; ok $(( $? | r )) "nocase_not_ext4: ext4 never gets nocase (rc $rc: $c)"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
 : > "$T/calls"
-LINUXFS_DA=1 LINUXFS_OPEN=$LO FAKE_PROBE=apfs FAKE_FLAGS=nocase sh "$L" mount disk3s1 > /dev/null 2>&1; rc=$?
+LINUXFS_DA=1 LINUXFS_OPEN=$LO FAKE_PROBE=apfs FAKE_FLAGS=nocase sh "$L" mount disk903s1 > /dev/null 2>&1; rc=$?
 c=$(grep "^open " "$T/calls" | grep -v -- "--probe" | tail -n 1); case $c in *" -o type=apfs,"*,nocase,*|*" -o type=apfs,"*,nocase" "*) r=0 ;; *) r=1 ;; esac
 test $rc -eq 0; ok $(( $? | r )) "nocase_device: a device the helper's probe calls nocase: lklfuse gets nocase through the opener (rc $rc: $c)"
-LINUXFS_OPEN=$LO sh "$L" unmount disk3s1 > /dev/null 2>&1
+LINUXFS_OPEN=$LO sh "$L" unmount disk903s1 > /dev/null 2>&1
 # spec: cli/linuxfs --
 #       APFS Fusion: one container on two devices, mounted read-only from both
 : > "$T/ssd.img"; : > "$T/hdd.img"
@@ -463,15 +467,15 @@ out=$(FAKE_FUSION=1 sh "$L" mount "$T/ssd.img" 2>&1); rc=$?
 out=$(FAKE_FUSION=1 sh "$L" mount "$T/hdd.img" 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -q "second device of an APFS Fusion container"; ok $? "the second device alone is refused, saying what it is"
 : > "$T/calls"
-out=$(FAKE_FUSION=1 LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk3s1 2>&1); rc=$?
-grep "^open " "$T/calls" | grep -v -- --probe | grep -q "^open --ro /dev/rdisk3s1 --also /dev/rdisk4 $T/bin/lklfuse -f -o .*tier2file=/dev/fd/4.* /dev/fd/3 "
+out=$(FAKE_FUSION=1 LINUXFS_OPEN="$T/bin/open" LINUXFS_DA=1 sh "$L" mount /dev/disk903s1 2>&1); rc=$?
+grep "^open " "$T/calls" | grep -v -- --probe | grep -q "^open --ro /dev/rdisk903s1 --also /dev/rdisk904 $T/bin/lklfuse -f -o .*tier2file=/dev/fd/4.* /dev/fd/3 "
 ok $? "a Fusion disk finds its second device among the attached disks, and the helper opens both (got '$out')"
-LINUXFS_OPEN="$T/bin/open" sh "$L" unmount disk3s1 > /dev/null 2>&1; : > "$T/calls"
+LINUXFS_OPEN="$T/bin/open" sh "$L" unmount disk903s1 > /dev/null 2>&1; : > "$T/calls"
 : > "$T/dcalls"
-FAKE_FUSION=1 LINUXFS_OPEN="$T/bin/open" sh "$L" automount disk4 > /dev/null 2>&1
-[ "$(cat "$T/dcalls")" = "diskutil mount disk3s1" ]; ok $? "automount of the second device mounts the container from its main device"
-LINUXFS_OPEN="$T/bin/open" sh "$L" unmount disk3s1 > /dev/null 2>&1
-FAKE_FUSION=notier2 LINUXFS_OPEN="$T/bin/open" sh "$L" automount disk3s1 > /dev/null 2>&1; [ $? -eq 3 ]; ok $? "automount of a main device whose second is not attached yet waits (exit 3)"
+FAKE_FUSION=1 LINUXFS_OPEN="$T/bin/open" sh "$L" automount disk904 > /dev/null 2>&1
+[ "$(cat "$T/dcalls")" = "diskutil mount disk903s1" ]; ok $? "automount of the second device mounts the container from its main device"
+LINUXFS_OPEN="$T/bin/open" sh "$L" unmount disk903s1 > /dev/null 2>&1
+FAKE_FUSION=notier2 LINUXFS_OPEN="$T/bin/open" sh "$L" automount disk903s1 > /dev/null 2>&1; [ $? -eq 3 ]; ok $? "automount of a main device whose second is not attached yet waits (exit 3)"
 # spec: cli/linuxfs --
 #       encrypted APFS: the password comes from the terminal or stdin, reaches lklfuse on a descriptor, never argv
 : > "$T/enc.img"; : > "$T/calls"
@@ -493,20 +497,20 @@ out=$(echo x | FAKE_PROBE=ext4 sh "$L" mount "$T/enc.img" --password-stdin 2>&1)
 [ $rc -eq 2 ] || { [ $rc -eq 1 ] && echo "$out" | grep -q "encrypted APFS"; }; ok $? "--password-stdin on a volume that is not APFS is refused (got $rc: '$out')"
 sh "$L" unmount "$T/enc.img" > /dev/null 2>&1
 mkdir -p "$T/dam"
-LINUXFS_DA=1 FAKE_PROBE=apfs FAKE_ENCRYPTED=s3cret LINUXFS_OPEN="$T/bin/open" sh "$L" da-mount /dev/disk2s1 "$T/dam" < /dev/null > /dev/null 2>&1; [ $? -eq 4 ]; ok $? "da-mount of an encrypted volume exits 4, for the bundle's mount program to ask"
+LINUXFS_DA=1 FAKE_PROBE=apfs FAKE_ENCRYPTED=s3cret LINUXFS_OPEN="$T/bin/open" sh "$L" da-mount /dev/disk902s1 "$T/dam" < /dev/null > /dev/null 2>&1; [ $? -eq 4 ]; ok $? "da-mount of an encrypted volume exits 4, for the bundle's mount program to ask"
 # spec: tools/fs.c run_cli -- the mount program passes --password-stdin to da-mount, in any order with --ro
 for order in "--password-stdin" "--ro --password-stdin" "--password-stdin --ro"; do
   rm -f "$T/pwgot"
-  out=$(printf 's3cret\n' | LINUXFS_DA=1 FAKE_PROBE=apfs FAKE_ENCRYPTED=s3cret LINUXFS_OPEN="$T/bin/open" sh "$L" da-mount $order /dev/disk2s1 "$T/dam" 2>&1); rc=$?
+  out=$(printf 's3cret\n' | LINUXFS_DA=1 FAKE_PROBE=apfs FAKE_ENCRYPTED=s3cret LINUXFS_OPEN="$T/bin/open" sh "$L" da-mount $order /dev/disk902s1 "$T/dam" 2>&1); rc=$?
   [ $rc -eq 0 ] && [ "$(cat "$T/pwgot" 2>/dev/null)" = s3cret ]; ok $? "da-mount $order mounts an encrypted volume with the password from stdin (got $rc: '$out')"
-  sh "$L" unmount "$T/dam" > /dev/null 2>&1; sh "$L" unmount disk2s1 > /dev/null 2>&1
+  sh "$L" unmount "$T/dam" > /dev/null 2>&1; sh "$L" unmount disk902s1 > /dev/null 2>&1
 done
 # spec: cli/linuxfs cmd_da_mount -- the password is read before any helper can inherit and drain stdin
 rm -f "$T/pwgot"
-out=$(printf 's3cret\n' | LINUXFS_DA=1 FAKE_OPEN_EAT=1 FAKE_PROBE=apfs FAKE_ENCRYPTED=s3cret LINUXFS_OPEN="$T/bin/open" sh "$L" da-mount --password-stdin /dev/disk2s1 "$T/dam" 2>&1); rc=$?
+out=$(printf 's3cret\n' | LINUXFS_DA=1 FAKE_OPEN_EAT=1 FAKE_PROBE=apfs FAKE_ENCRYPTED=s3cret LINUXFS_OPEN="$T/bin/open" sh "$L" da-mount --password-stdin /dev/disk902s1 "$T/dam" 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(cat "$T/pwgot" 2>/dev/null)" = s3cret ]; ok $? "a probe that reads stdin does not eat the da-mount password (got $rc: '$out')"
-sh "$L" unmount "$T/dam" > /dev/null 2>&1; sh "$L" unmount disk2s1 > /dev/null 2>&1
-out=$(printf 'nope\n' | LINUXFS_DA=1 FAKE_PROBE=apfs FAKE_ENCRYPTED=s3cret LINUXFS_OPEN="$T/bin/open" sh "$L" da-mount --password-stdin /dev/disk2s1 "$T/dam" 2>&1); rc=$?
+sh "$L" unmount "$T/dam" > /dev/null 2>&1; sh "$L" unmount disk902s1 > /dev/null 2>&1
+out=$(printf 'nope\n' | LINUXFS_DA=1 FAKE_PROBE=apfs FAKE_ENCRYPTED=s3cret LINUXFS_OPEN="$T/bin/open" sh "$L" da-mount --password-stdin /dev/disk902s1 "$T/dam" 2>&1); rc=$?
 [ $rc -eq 4 ] && echo "$out" | grep -q "wrong password"; ok $? "da-mount --password-stdin with a wrong password exits 4 (got $rc: '$out')"
 # spec: cli/linuxfs --
 #       after a reboot a record's pid may belong to some other process; it is not a mount
@@ -520,9 +524,9 @@ kill $sp; wait $sp 2>/dev/null
 #       for it in /Volumes goes with the record, not a folder the user named, and not one with anything in it
 sleep 60 & sp=$!; sleep 60 & sp2=$!; sleep 60 & sp3=$!
 mkdir -p "$T/Volumes/pulled" "$T/mine" "$T/Volumes/full" && touch "$T/Volumes/full/keep"
-printf '%s\t%s\t%s\t%s\n' /dev/rdisk7s1 "$T/Volumes/pulled" ext4 rw > "$T/state/$sp"
-printf '%s\t%s\t%s\t%s\n' /dev/rdisk8s1 "$T/mine" ext4 rw > "$T/state/$sp2"
-printf '%s\t%s\t%s\t%s\n' /dev/rdisk9s1 "$T/Volumes/full" ext4 rw > "$T/state/$sp3"
+printf '%s\t%s\t%s\t%s\n' /dev/rdisk907s1 "$T/Volumes/pulled" ext4 rw > "$T/state/$sp"
+printf '%s\t%s\t%s\t%s\n' /dev/rdisk908s1 "$T/mine" ext4 rw > "$T/state/$sp2"
+printf '%s\t%s\t%s\t%s\n' /dev/rdisk909s1 "$T/Volumes/full" ext4 rw > "$T/state/$sp3"
 kill $sp $sp2 $sp3; wait $sp $sp2 $sp3 2>/dev/null
 sh "$L" status > /dev/null
 [ ! -e "$T/Volumes/pulled" ]; ok $? "a stale record's empty folder in /Volumes is removed with it (a pulled disk)"
@@ -531,119 +535,119 @@ rmdir "$T/mine"; rm -rf "$T/Volumes/full"
 # spec: cli/linuxfs --
 #       a device mounts through DiskArbitration (diskutil mount); the bundle's mount program calls back as da-mount
 DU=$T/dcalls; : > "$DU"
-out=$(sh "$L" mount /dev/disk5 2>&1); rc=$?
-[ $rc -eq 0 ] && [ "$out" = /Volumes/Fresh ] && [ "$(cat "$DU")" = "diskutil mount disk5" ]; ok $? "mount DEVICE runs diskutil mount and prints the mount point (got '$out')"
-: > "$DU"; sh "$L" mount --ro /dev/disk5 > /dev/null 2>&1
-[ "$(cat "$DU")" = "diskutil mount readOnly disk5" ]; ok $? "mount --ro DEVICE runs diskutil mount readOnly"
+out=$(sh "$L" mount /dev/disk905 2>&1); rc=$?
+[ $rc -eq 0 ] && [ "$out" = /Volumes/Fresh ] && [ "$(cat "$DU")" = "diskutil mount disk905" ]; ok $? "mount DEVICE runs diskutil mount and prints the mount point (got '$out')"
+: > "$DU"; sh "$L" mount --ro /dev/disk905 > /dev/null 2>&1
+[ "$(cat "$DU")" = "diskutil mount readOnly disk905" ]; ok $? "mount --ro DEVICE runs diskutil mount readOnly"
 for a in "-o x" --linux-ids "--tier2 $T/img" "$T/Volumes"; do
-  : > "$DU"; out=$(sh "$L" mount /dev/disk5 $a 2>&1); rc=$?
+  : > "$DU"; out=$(sh "$L" mount /dev/disk905 $a 2>&1); rc=$?
   [ $rc -eq 2 ] && [ ! -s "$DU" ] && echo "$out" | grep -q "for a device, use linuxfs prefs; these options are for image files"; ok $? "mount DEVICE $a is misuse (exit 2)"
 done
 out=$(sh "$L" mount "$T/img" 2>&1); rc=$?
 [ $rc -eq 0 ] && last | grep -q "$T/img "; ok $? "an image still mounts directly with lklfuse"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
-out=$(FAKE_DISKUTIL=already sh "$L" mount /dev/disk5 2>&1); rc=$?
+out=$(FAKE_DISKUTIL=already sh "$L" mount /dev/disk905 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -q "already mounted"; ok $? "diskutil's 'already mounted' is passed through with a failure (got $rc: '$out')"
 : > "$DU"; rm -f "$T/agent.pw"
-out=$(printf 's3cret\n' | sh "$L" mount --password-stdin /dev/disk5 2>&1); rc=$?
-[ $rc -eq 0 ] && [ "$(cat "$DU")" = "agent --offer disk5
-diskutil mount disk5" ] && [ "$(cat "$T/agent.pw")" = s3cret ]; ok $? "--password-stdin offers the password to the agent, then mounts (got $rc)"
+out=$(printf 's3cret\n' | sh "$L" mount --password-stdin /dev/disk905 2>&1); rc=$?
+[ $rc -eq 0 ] && [ "$(cat "$DU")" = "agent --offer disk905
+diskutil mount disk905" ] && [ "$(cat "$T/agent.pw")" = s3cret ]; ok $? "--password-stdin offers the password to the agent, then mounts (got $rc)"
 : > "$DU"
-out=$(printf 's3cret\n' | FAKE_AGENT_RC=1 sh "$L" mount --password-stdin /dev/disk5 2>&1); rc=$?
-[ $rc -eq 4 ] && echo "$out" | grep -q "no one is logged in at the console to unlock /dev/disk5" && ! grep -q diskutil "$DU"; ok $? "with no agent answering, --password-stdin exits 4 and diskutil never runs (got $rc: '$out')"
-LINUXFS_OPEN=$LO sh "$L" da-mount /dev/disk3s1 "$T/dam" > /dev/null 2>&1; [ $? -eq 2 ]; ok $? "da-mount without LINUXFS_DA is misuse (exit 2)"
+out=$(printf 's3cret\n' | FAKE_AGENT_RC=1 sh "$L" mount --password-stdin /dev/disk905 2>&1); rc=$?
+[ $rc -eq 4 ] && echo "$out" | grep -q "no one is logged in at the console to unlock /dev/disk905" && ! grep -q diskutil "$DU"; ok $? "with no agent answering, --password-stdin exits 4 and diskutil never runs (got $rc: '$out')"
+LINUXFS_OPEN=$LO sh "$L" da-mount /dev/disk903s1 "$T/dam" > /dev/null 2>&1; [ $? -eq 2 ]; ok $? "da-mount without LINUXFS_DA is misuse (exit 2)"
 DA() { LINUXFS_DA=1 LINUXFS_OPEN=$LO sh "$L" da-mount "$@"; }
 # spec: cli/linuxfs cmd_da_mount -- DiskArbitration runs the mount program alike for a plug-in and for diskutil mount, so
 #       da-mount reads no Automount or Ignore:<LABEL>: /etc/fstab's noauto has kept the plug-in from ever calling it
 for d in test.linuxfs test.machine; do
   # platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
   defaults write $d Automount -bool false; defaults write $d "Ignore:helped" -bool true
-  DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1; ok $? "da-mount mounts with a stale Automount=false and Ignore:helped in $d"
+  DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1; ok $? "da-mount mounts with a stale Automount=false and Ignore:helped in $d"
   # platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
-  sh "$L" unmount disk3s1 > /dev/null 2>&1; defaults delete $d Automount; defaults delete $d "Ignore:helped"
+  sh "$L" unmount disk903s1 > /dev/null 2>&1; defaults delete $d Automount; defaults delete $d "Ignore:helped"
 done
 # platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
 defaults write test.machine ReadOnly -bool true
-DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1
+DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1
 case $(last) in *,ro\ *) r=0 ;; *) r=1 ;; esac; ok $r "ReadOnly set in the machine domain only mounts read-only"
 # platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
-sh "$L" unmount disk3s1 > /dev/null 2>&1; defaults delete test.machine ReadOnly
-DA --ro /dev/disk3s1 "$T/dam" > /dev/null 2>&1
+sh "$L" unmount disk903s1 > /dev/null 2>&1; defaults delete test.machine ReadOnly
+DA --ro /dev/disk903s1 "$T/dam" > /dev/null 2>&1
 case $(last) in *,ro\ *) r=0 ;; *) r=1 ;; esac; ok $r "da-mount --ro mounts read-only"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
-DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1
+sh "$L" unmount disk903s1 > /dev/null 2>&1
+DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1
 case $(last) in *,ro\ *|*,ro) r=1 ;; *) r=0 ;; esac; ok $r "and without either it is read-write"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
-(FAKE_FUSION=1; export FAKE_FUSION; DA /dev/disk4 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "da-mount of a Fusion tier2 device exits 3"
+sh "$L" unmount disk903s1 > /dev/null 2>&1
+(FAKE_FUSION=1; export FAKE_FUSION; DA /dev/disk904 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "da-mount of a Fusion tier2 device exits 3"
 rm -f "$T/tier2here"; (sleep 1; touch "$T/tier2here") &
-(FAKE_FUSION=notier2; export FAKE_FUSION; DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); ok $? "a Fusion main device waits for its partner, then mounts"
-wait; sh "$L" unmount disk3s1 > /dev/null 2>&1; rm -f "$T/tier2here"
-(FAKE_FUSION=notier2 LINUXFS_FUSION_WAIT=5; export FAKE_FUSION LINUXFS_FUSION_WAIT; DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "and without its partner it exits 3 after the wait"
-LINUXFS_ALL_USERS=1 LINUXFS_DA=1 LINUXFS_OPEN=$LO sh "$L" da-mount /dev/disk3s1 "$T/dam" > /dev/null 2>&1
+(FAKE_FUSION=notier2; export FAKE_FUSION; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); ok $? "a Fusion main device waits for its partner, then mounts"
+wait; sh "$L" unmount disk903s1 > /dev/null 2>&1; rm -f "$T/tier2here"
+(FAKE_FUSION=notier2 LINUXFS_FUSION_WAIT=5; export FAKE_FUSION LINUXFS_FUSION_WAIT; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "and without its partner it exits 3 after the wait"
+LINUXFS_ALL_USERS=1 LINUXFS_DA=1 LINUXFS_OPEN=$LO sh "$L" da-mount /dev/disk903s1 "$T/dam" > /dev/null 2>&1
 case $(last) in *allow_other,uid=99,gid=99*) r=0 ;; *) r=1 ;; esac; case $(last) in *owner=root*) r=1 ;; esac
 ok $r "LINUXFS_ALL_USERS=1 mounts allow_other,uid=99,gid=99, without owner=root"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
+sh "$L" unmount disk903s1 > /dev/null 2>&1
 # spec: cli/linuxfs cmd_da_mount -- da-mount --owners (DiskArbitration's owners, from an fstab or vsdb entry): Linux's own
 #       ids, checked by the kernel (default_permissions); no uid= or gid= mapping, and what a user makes is that user's
 #       (owner=caller, as on HFS+), never LKL's root
-DA --owners /dev/disk3s1 "$T/dam" > /dev/null 2>&1; rc=$?
+DA --owners /dev/disk903s1 "$T/dam" > /dev/null 2>&1; rc=$?
 c=$(last); case $c in *default_permissions*,owner=caller*) r=0 ;; *) r=1 ;; esac; case $c in *uid=*|*gid=*|*owner=root*) r=1 ;; esac
 [ $rc -eq 0 ]; ok $(( $? | r )) "da-mount --owners mounts with default_permissions and owner=caller, no uid= or gid= (got $rc: '$c')"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
-DA --ro --owners /dev/disk3s1 "$T/dam" > /dev/null 2>&1; rc=$?
+sh "$L" unmount disk903s1 > /dev/null 2>&1
+DA --ro --owners /dev/disk903s1 "$T/dam" > /dev/null 2>&1; rc=$?
 c=$(last); case $c in *default_permissions*,ro\ *) r=0 ;; *) r=1 ;; esac
 [ $rc -eq 0 ]; ok $(( $? | r )) "--ro --owners: read-only too (got $rc: '$c')"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
-DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1
+sh "$L" unmount disk903s1 > /dev/null 2>&1
+DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1
 case $(last) in *default_permissions*) r=1 ;; *uid=*,gid=*,owner=root*) r=0 ;; *) r=1 ;; esac; ok $r "without --owners (noowners): today's uid=,gid=,owner=root and no default_permissions"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
-LINUXFS_ALL_USERS=1 LINUXFS_DA=1 LINUXFS_OPEN=$LO sh "$L" da-mount --owners /dev/disk3s1 "$T/dam" > /dev/null 2>&1
+sh "$L" unmount disk903s1 > /dev/null 2>&1
+LINUXFS_ALL_USERS=1 LINUXFS_DA=1 LINUXFS_OPEN=$LO sh "$L" da-mount --owners /dev/disk903s1 "$T/dam" > /dev/null 2>&1
 c=$(last); case $c in *allow_other*default_permissions*owner=caller*) r=0 ;; *) r=1 ;; esac; case $c in *uid=*|*gid=*|*owner=root*) r=1 ;; esac
 ok $r "LINUXFS_ALL_USERS=1 with --owners: allow_other,default_permissions,owner=caller and no uid=99,gid=99 ('$c')"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
+sh "$L" unmount disk903s1 > /dev/null 2>&1
 LINUXFS_OPEN=$LO sh "$L" mount --owners "$T/img" "$T/dam" > /dev/null 2>&1; [ $? -eq 2 ]; ok $? "linuxfs mount takes no --owners: only DiskArbitration's da-mount does (exit 2)"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
+sh "$L" unmount disk903s1 > /dev/null 2>&1
 for t in exfat vfat; do
-  (FAKE_PROBE=$t; export FAKE_PROBE; DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "da-mount leaves $t to the Mac"
+  (FAKE_PROBE=$t; export FAKE_PROBE; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "da-mount leaves $t to the Mac"
 done
 sh "$L" prefs NTFSTakeover off
-(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "da-mount leaves NTFS to the Mac unless NTFSTakeover is on"
-(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA --asked /dev/disk3s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 2 ]; ok $? "da-mount takes no --asked: no mount is ever \"asked for\" by that name, so NTFS cannot bypass NTFSTakeover (exit 2)"
+(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "da-mount leaves NTFS to the Mac unless NTFSTakeover is on"
+(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA --asked /dev/disk903s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 2 ]; ok $? "da-mount takes no --asked: no mount is ever \"asked for\" by that name, so NTFS cannot bypass NTFSTakeover (exit 2)"
 sh "$L" prefs NTFSTakeover on
-(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); ok $? "with NTFSTakeover on, da-mount takes NTFS"
-sh "$L" unmount disk3s1 > /dev/null 2>&1; sh "$L" prefs NTFSTakeover off
-(FAKE_DISKUTIL=busy; export FAKE_DISKUTIL; sh "$L" mount /dev/disk5 > "$T/out" 2>&1); rc=$?
+(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); ok $? "with NTFSTakeover on, da-mount takes NTFS"
+sh "$L" unmount disk903s1 > /dev/null 2>&1; sh "$L" prefs NTFSTakeover off
+(FAKE_DISKUTIL=busy; export FAKE_DISKUTIL; sh "$L" mount /dev/disk905 > "$T/out" 2>&1); rc=$?
 [ $rc -ne 0 ] && grep -q "resource busy" "$T/out"; ok $? "a diskutil failure other than 'already mounted' passes its message through with a failure"
-out=$(FAKE_INFO=space sh "$L" mount /dev/disk5 2>&1)
+out=$(FAKE_INFO=space sh "$L" mount /dev/disk905 2>&1)
 [ "$out" = "/Volumes/My Disk" ]; ok $? "a mount point with a space is printed whole (got '$out')"
-out=$(FAKE_INFO=none sh "$L" mount /dev/disk5 2>&1); rc=$?
+out=$(FAKE_INFO=none sh "$L" mount /dev/disk905 2>&1); rc=$?
 [ $rc -ne 0 ] && [ -n "$out" ] && ! echo "$out" | grep -q '^/Volumes'; ok $? "a mount with no Mount Point afterwards fails, saying so (got $rc: '$out')"
 : > "$DU"
-out=$(printf 'pw\n' | FAKE_AGENT_RC=127 sh "$L" mount --password-stdin /dev/disk5 2>&1); rc=$?
+out=$(printf 'pw\n' | FAKE_AGENT_RC=127 sh "$L" mount --password-stdin /dev/disk905 2>&1); rc=$?
 [ $rc -eq 1 ] && ! grep -q diskutil "$DU" && ! echo "$out" | grep -q "no one is logged in"; ok $? "an agent that cannot be run is exit 1, not 4 (got $rc: '$out')"
 # platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
 defaults write test.machine NTFSTakeover -bool true; sh "$L" prefs NTFSTakeover off
-(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "a user-domain off overrides a machine-domain on"
+(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "a user-domain off overrides a machine-domain on"
 # platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
 defaults delete test.machine NTFSTakeover
 : > "$T/probecalls"; : > "$T/openenv"
-(LINUXFS_OPEN_INHERITED=1; export LINUXFS_OPEN_INHERITED; DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); ok $? "LINUXFS_OPEN_INHERITED=1 still mounts through the opener"
+(LINUXFS_OPEN_INHERITED=1; export LINUXFS_OPEN_INHERITED; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); ok $? "LINUXFS_OPEN_INHERITED=1 still mounts through the opener"
 [ ! -s "$T/probecalls" ] && [ -s "$T/openenv" ] && ! grep -qv '^1$' "$T/openenv"; ok $? "and only through it: no direct probe, every opener call inherited"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
+sh "$L" unmount disk903s1 > /dev/null 2>&1
 for f in 1 notier2; do
   s0=$(date +%s)
-  (FAKE_FUSION=$f LINUXFS_OPEN_INHERITED=1; export FAKE_FUSION LINUXFS_OPEN_INHERITED; DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); rc=$?
-  (FAKE_FUSION=$f LINUXFS_OPEN_INHERITED=1; export FAKE_FUSION LINUXFS_OPEN_INHERITED; DA /dev/disk4 "$T/dam" > /dev/null 2>&1); rc2=$?
+  (FAKE_FUSION=$f LINUXFS_OPEN_INHERITED=1; export FAKE_FUSION LINUXFS_OPEN_INHERITED; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); rc=$?
+  (FAKE_FUSION=$f LINUXFS_OPEN_INHERITED=1; export FAKE_FUSION LINUXFS_OPEN_INHERITED; DA /dev/disk904 "$T/dam" > /dev/null 2>&1); rc2=$?
   [ $rc -eq 3 ] && [ $rc2 -eq 3 ] && [ $(( $(date +%s) - s0 )) -lt 5 ]; ok $? "inherited, da-mount of a Fusion main or tier2 device exits 3 at once ($f)"
 done
 s0=$(date +%s)
-(FAKE_FUSION=notier2 LINUXFS_FUSION_WAIT=5 FAKE_OPEN_SLEEP=3; export FAKE_FUSION LINUXFS_FUSION_WAIT FAKE_OPEN_SLEEP; DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); rc=$?
+(FAKE_FUSION=notier2 LINUXFS_FUSION_WAIT=5 FAKE_OPEN_SLEEP=3; export FAKE_FUSION LINUXFS_FUSION_WAIT FAKE_OPEN_SLEEP; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); rc=$?
 [ $rc -eq 3 ] && [ $(( $(date +%s) - s0 )) -lt 8 ]; ok $? "the Fusion wait is wall-clock time, not iterations (took $(( $(date +%s) - s0 )) s)"
 # spec: tools/fs.c mount_as_root -- before login root mounts macFUSE and hands the device on as LINUXFS_FUSE_FD: da-mount
 #       (inherited only) gives lklfuse /dev/fd/N as its mount point and leaves the kernel's options (allow_other) to root
 : > "$T/fdcalls"
 (LINUXFS_OPEN_INHERITED=1 LINUXFS_ALL_USERS=1 LINUXFS_FUSE_FD=4 FAKE_FD_MNT=$T/dam; export LINUXFS_OPEN_INHERITED LINUXFS_ALL_USERS LINUXFS_FUSE_FD FAKE_FD_MNT
- DA /dev/disk3s1 "$T/dam" 4</dev/null > "$T/out" 2>&1); rc=$?
+ DA /dev/disk903s1 "$T/dam" 4</dev/null > "$T/out" 2>&1); rc=$?
 c=$(last)
 [ $rc -eq 0 ] && case $c in *" /dev/fd/3 /dev/fd/4") true ;; *) false ;; esac; ok $? "with LINUXFS_FUSE_FD=4, lklfuse's mount point is /dev/fd/4 (got $rc: '$c')"
 grep -qx 'fd 4 open' "$T/fdcalls"; ok $? "and lklfuse holds fd 4 ($(cat "$T/fdcalls"))"
@@ -651,19 +655,19 @@ case $c in *uid=99,gid=99*) r=0 ;; *) r=1 ;; esac; case $c in *allow_other*|*vol
 ok $r "lklfuse gets uid=99,gid=99 and none of the mount's own options (allow_other, volname, noappledouble): root gave them to mount_macfuse"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
 : > "$T/calls"
-(LINUXFS_FUSE_FD=4; export LINUXFS_FUSE_FD; DA /dev/disk3s1 "$T/dam" 4</dev/null > "$T/out" 2>&1); rc=$?
+(LINUXFS_FUSE_FD=4; export LINUXFS_FUSE_FD; DA /dev/disk903s1 "$T/dam" 4</dev/null > "$T/out" 2>&1); rc=$?
 [ $rc -eq 2 ] && ! grep -q lklfuse "$T/calls"; ok $? "LINUXFS_FUSE_FD without LINUXFS_OPEN_INHERITED is refused, exit 2, no lklfuse (got $rc)"
 for v in abc 3 5 2 04x; do
   : > "$T/calls"
-  (LINUXFS_OPEN_INHERITED=1 LINUXFS_FUSE_FD=$v; export LINUXFS_OPEN_INHERITED LINUXFS_FUSE_FD; DA /dev/disk3s1 "$T/dam" 4</dev/null 5</dev/null > "$T/out" 2>&1); rc=$?
+  (LINUXFS_OPEN_INHERITED=1 LINUXFS_FUSE_FD=$v; export LINUXFS_OPEN_INHERITED LINUXFS_FUSE_FD; DA /dev/disk903s1 "$T/dam" 4</dev/null 5</dev/null > "$T/out" 2>&1); rc=$?
   [ $rc -eq 2 ] && ! grep -q lklfuse "$T/calls"; ok $? "LINUXFS_FUSE_FD='$v' is refused, exit 2 (got $rc)"
 done
 # spec: cli/linuxfs run_lklfuse -- with root's channel (LINUXFS_FUSE_CHAN=C, beside LINUXFS_FUSE_FD) the opener is told to check
 #       the lock, say "ready" on C and put the device root sends on FUSE_FD: --fuse-chan C:FD --lock FILE, before the device
 : > "$T/calls"; : > "$T/fdcalls"
 (LINUXFS_OPEN_INHERITED=1 LINUXFS_ALL_USERS=1 LINUXFS_FUSE_FD=4 LINUXFS_FUSE_CHAN=6 FAKE_FD_MNT=$T/dam; export LINUXFS_OPEN_INHERITED LINUXFS_ALL_USERS LINUXFS_FUSE_FD LINUXFS_FUSE_CHAN FAKE_FD_MNT
- DA /dev/disk3s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
-grep -q "^open --fuse-chan 6:4 --lock $T/locks/linuxfs-rdisk3s1.lock /dev/rdisk3s1 $T/bin/lklfuse .* /dev/fd/3 /dev/fd/4\$" "$T/calls"
+ DA /dev/disk903s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
+grep -q "^open --fuse-chan 6:4 --lock $T/locks/linuxfs-rdisk903s1.lock /dev/rdisk903s1 $T/bin/lklfuse .* /dev/fd/3 /dev/fd/4\$" "$T/calls"
 ok $? "with LINUXFS_FUSE_CHAN=6 the opener gets --fuse-chan 6:4 and the lock file, and lklfuse still serves /dev/fd/4 (got $rc: $(grep '^open ' "$T/calls" | tail -n 1))"
 grep -q "^open --fuse-chan .*lock=/dev/fd/7[, ]" "$T/calls"; ok $? "and lklfuse's lock= is /dev/fd/7, the lock the opener holds"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
@@ -673,8 +677,8 @@ sh "$L" prefs NTFSTakeover on   # (the dirty NTFS cases below)
 : > "$T/calls"
 (LINUXFS_OPEN_INHERITED=1 LINUXFS_ALL_USERS=1 LINUXFS_FUSE_FD=4 LINUXFS_FUSE_CHAN=6 FAKE_PROBE=ntfs3 FAKE_MODE=dirty FAKE_FD_MNT=$T/dam
  export LINUXFS_OPEN_INHERITED LINUXFS_ALL_USERS LINUXFS_FUSE_FD LINUXFS_FUSE_CHAN FAKE_PROBE FAKE_MODE FAKE_FD_MNT
- DA /dev/disk3s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
-[ $rc -eq 1 ] && grep -q "dirty NTFS volume the check did not see; mount it again read-only (linuxfs mount --ro /dev/disk3s1)" "$T/out" && [ "$(grep -c '^open .*bin/lklfuse' "$T/calls")" = 1 ]
+ DA /dev/disk903s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
+[ $rc -eq 1 ] && grep -q "dirty NTFS volume the check did not see; mount it again read-only (linuxfs mount --ro /dev/disk903s1)" "$T/out" && [ "$(grep -c '^open .*bin/lklfuse' "$T/calls")" = 1 ]
 ok $? "with root's channel, a dirty NTFS volume the probe missed is not retried: one lklfuse, and it says to mount it again read-only (rc $rc: $(tail -n 2 "$T/out" | tr '\n' '|'))"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
 # spec: cli/linuxfs cmd_mount -- with root's channel root is authoritative on read-only: ro only from --ro, no preference read, never ro
@@ -687,37 +691,37 @@ chanrun() { # ENV... -- ARGS...: da-mount with root's channel and device descrip
 }
 # spec: cli/linuxfs cmd_da_mount -- with root's device, --owners drops the mapping; default_permissions is root's, given to
 #       mount_macfuse (tools/fs.c mount_by_root), so lklfuse gets neither it nor allow_other; it does get owner=caller
-chanrun -- --owners /dev/disk3s1 "$T/dam"
+chanrun -- --owners /dev/disk903s1 "$T/dam"
 c=$(grep '^open --fuse-chan' "$T/calls" | tail -n 1); case $c in *uid=*|*gid=*|*owner=root*|*default_permissions*|*allow_other*) r=1 ;; *owner=caller*) r=0 ;; *) r=1 ;; esac
 [ $rc -eq 0 ] && [ -n "$c" ]; ok $(( $? | r )) "with root's device and --owners: owner=caller, no uid=99,gid=99, and no kernel options (got $rc: '$c')"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
-chanrun FAKE_PROBE=apfs -- /dev/disk3s1 "$T/dam"
+chanrun FAKE_PROBE=apfs -- /dev/disk903s1 "$T/dam"
 [ $rc -eq 0 ] && grep -q "opts=readwrite" "$T/calls" && ! grep -q ",ro " "$T/calls"; ok $? "root said rw (no --ro) for APFS: the CLI mounts read-write though its own APFSWrite preference is off (rc $rc)"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
 # spec: cli/linuxfs cmd_da_mount -- with root's device too: lklfuse answers macFUSE's FUSE_INIT, so nocase reaches it on this path as well
-chanrun FAKE_PROBE=apfs FAKE_FLAGS=nocase -- --ro /dev/disk3s1 "$T/dam"
+chanrun FAKE_PROBE=apfs FAKE_FLAGS=nocase -- --ro /dev/disk903s1 "$T/dam"
 c=$(grep '^open --fuse-chan' "$T/calls" | tail -n 1); case $c in *" -o type=apfs,"*,nocase,*|*" -o type=apfs,"*,nocase" "*) r=0 ;; *) r=1 ;; esac
 test $rc -eq 0; ok $(( $? | r )) "nocase_root_device: with root's device, an APFS volume the probe calls nocase: lklfuse gets nocase (rc $rc: $c)"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
 # platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
 defaults write test.linuxfs ReadOnly -bool true
-chanrun FAKE_PROBE=ext4 -- /dev/disk3s1 "$T/dam"
+chanrun FAKE_PROBE=ext4 -- /dev/disk903s1 "$T/dam"
 # platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
 defaults delete test.linuxfs ReadOnly
 [ $rc -eq 0 ] && ! grep -q ",ro " "$T/calls"; ok $? "root said rw: the CLI's own ReadOnly preference is not read, so it never serves read-only under a rw mount (rc $rc)"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
-chanrun FAKE_PROBE=ntfs3 FAKE_FLAGS=dirty -- /dev/disk3s1 "$T/dam"
+chanrun FAKE_PROBE=ntfs3 FAKE_FLAGS=dirty -- /dev/disk903s1 "$T/dam"
 [ $rc -eq 1 ] && grep -q "root mounted macFUSE read-write, but this volume would be read-only" "$T/out" && ! grep -q "fuse-chan" "$T/calls"
 ok $? "root said rw but the volume probes dirty: the CLI refuses before the opener, so no mount (rc $rc: $(head -n 2 "$T/out" | tr '\n' '|'))"
-chanrun FAKE_PROBE=ntfs3 FAKE_FLAGS=dirty -- --ro /dev/disk3s1 "$T/dam"
+chanrun FAKE_PROBE=ntfs3 FAKE_FLAGS=dirty -- --ro /dev/disk903s1 "$T/dam"
 [ $rc -eq 0 ] && grep -q "^open --fuse-chan .*,ro " "$T/calls"; ok $? "root said ro for the same dirty volume: it mounts read-only on the first try (rc $rc)"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
 sh "$L" prefs NTFSTakeover off
-(LINUXFS_OPEN_INHERITED=1 LINUXFS_FUSE_CHAN=6; export LINUXFS_OPEN_INHERITED LINUXFS_FUSE_CHAN; : > "$T/calls"; DA /dev/disk3s1 "$T/dam" 6</dev/null > "$T/out" 2>&1); rc=$?
+(LINUXFS_OPEN_INHERITED=1 LINUXFS_FUSE_CHAN=6; export LINUXFS_OPEN_INHERITED LINUXFS_FUSE_CHAN; : > "$T/calls"; DA /dev/disk903s1 "$T/dam" 6</dev/null > "$T/out" 2>&1); rc=$?
 [ $rc -eq 2 ] && ! grep -q lklfuse "$T/calls"; ok $? "LINUXFS_FUSE_CHAN without LINUXFS_FUSE_FD is refused, exit 2 (got $rc)"
 for v in abc 3 5 4 04x; do
   : > "$T/calls"
-  (LINUXFS_OPEN_INHERITED=1 LINUXFS_FUSE_FD=4 LINUXFS_FUSE_CHAN=$v; export LINUXFS_OPEN_INHERITED LINUXFS_FUSE_FD LINUXFS_FUSE_CHAN; DA /dev/disk3s1 "$T/dam" 4</dev/null > "$T/out" 2>&1); rc=$?
+  (LINUXFS_OPEN_INHERITED=1 LINUXFS_FUSE_FD=4 LINUXFS_FUSE_CHAN=$v; export LINUXFS_OPEN_INHERITED LINUXFS_FUSE_FD LINUXFS_FUSE_CHAN; DA /dev/disk903s1 "$T/dam" 4</dev/null > "$T/out" 2>&1); rc=$?
   [ $rc -eq 2 ] && ! grep -q lklfuse "$T/calls"; ok $? "LINUXFS_FUSE_CHAN='$v' is refused, exit 2 (got $rc)"
 done
 out=$(LINUXFS_FUSE_FD=4 LINUXFS_OPEN_INHERITED=1 sh "$L" mount "$T/img" 4</dev/null 2>&1); rc=$?
@@ -756,10 +760,10 @@ sh "$L" unmount "$T/img" > /dev/null 2>&1
 LINUXFS_ICON_OWNER=$(id -u) FAKE_PROBE=exfat sh "$L" mount "$T/img" > /dev/null 2>&1
 case $(last) in *",volicon=$(icon macfuse_ext4),"*) r=0 ;; *) r=1 ;; esac; ok $r "an exFAT image, which no bundle mounts: ext4's ($(last))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
-LINUXFS_ICON_OWNER=$(id -u) LINUXFS_DA=1 LINUXFS_OPEN=$LO sh "$L" da-mount /dev/disk3s1 "$T/dam" > /dev/null 2>&1
+LINUXFS_ICON_OWNER=$(id -u) LINUXFS_DA=1 LINUXFS_OPEN=$LO sh "$L" da-mount /dev/disk903s1 "$T/dam" > /dev/null 2>&1
 case $(last) in *",volicon=$(icon macfuse_ext4),"*) r=0 ;; *) r=1 ;; esac; ok $r "a DiskArbitration mount: volicon= too ($(last))"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
-chanrun LINUXFS_ICON_OWNER=$(id -u) -- /dev/disk3s1 "$T/dam"
+sh "$L" unmount disk903s1 > /dev/null 2>&1
+chanrun LINUXFS_ICON_OWNER=$(id -u) -- /dev/disk903s1 "$T/dam"
 c=$(grep '^open --fuse-chan' "$T/calls" | tail -n 1)
 case $c in *",volicon=$(icon macfuse_ext4),"*) r=0 ;; *) r=1 ;; esac; [ $rc -eq 0 ]; ok $(( $? | r )) "before login (root's device): volicon= too (got $rc: '$c')"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
@@ -770,21 +774,21 @@ rm -rf "$T/Filesystems"/*
 #       of that name. linuxfs ignore alone lists linuxfs's entries.
 U=0123ABCD-4567-89EF-0123-456789ABCDEF
 NA() { : > "$T/noauto"; LINUXFS_OPEN=$LO sh "$L" "$@"; }
-out=$(FAKE_UUID=$U NA ignore /dev/disk3s1 2>&1); rc=$?
+out=$(FAKE_UUID=$U NA ignore /dev/disk903s1 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(cat "$T/noauto")" = "--noauto-add UUID=$U macfuse_ext4" ]; ok $? "ignore DEVICE with a UUID asks the helper for UUID= and the probed bundle (got $rc: '$out' $(cat "$T/noauto"))"
-out=$(FAKE_UUID=0123abcd-4567-89ef-0123-456789abcdef NA ignore disk3s1 2>&1)
+out=$(FAKE_UUID=0123abcd-4567-89ef-0123-456789abcdef NA ignore disk903s1 2>&1)
 [ "$(cat "$T/noauto")" = "--noauto-add UUID=$U macfuse_ext4" ]; ok $? "a bare diskNsM works too, and the UUID is uppercased ($(cat "$T/noauto"))"
-out=$(FAKE_PROBE=ntfs3 NA ignore disk3s1 2>&1); rc=$?
+out=$(FAKE_PROBE=ntfs3 NA ignore disk903s1 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(cat "$T/noauto")" = "--noauto-add LABEL=helped macfuse_ntfs" ]; ok $? "ignore DEVICE with no UUID (NTFS) asks for LABEL= (got $rc: $(cat "$T/noauto"))"
-out=$(FAKE_PROBE=btrfs FAKE_OPEN_LABEL="a/b:c" NA ignore disk3s1 2>&1)
+out=$(FAKE_PROBE=btrfs FAKE_OPEN_LABEL="a/b:c" NA ignore disk903s1 2>&1)
 [ "$(cat "$T/noauto")" = "--noauto-add LABEL=a-b-c macfuse_btrfs" ]; ok $? "the label is the safe name DiskArbitration sees, not the raw one ($(cat "$T/noauto"))"
-out=$(FAKE_OPEN_LABEL="" NA ignore disk3s1 2>&1); rc=$?
+out=$(FAKE_OPEN_LABEL="" NA ignore disk903s1 2>&1); rc=$?
 [ $rc -eq 1 ] && [ ! -s "$T/noauto" ] && echo "$out" | grep -q "no UUID or label"; ok $? "a device with neither a UUID nor a label is refused (got $rc: '$out')"
 for t in vfat exfat; do
-  out=$(FAKE_PROBE=$t FAKE_UUID=$U NA ignore disk3s1 2>&1); rc=$?
+  out=$(FAKE_PROBE=$t FAKE_UUID=$U NA ignore disk903s1 2>&1); rc=$?
   [ $rc -eq 1 ] && [ ! -s "$T/noauto" ] && echo "$out" | grep -q "the Mac mounts"; ok $? "ignore of $t is refused: the Mac mounts it (got $rc: '$out')"
 done
-out=$(FAKE_PROBE=none NA ignore disk3s1 2>&1); rc=$?
+out=$(FAKE_PROBE=none NA ignore disk903s1 2>&1); rc=$?
 [ $rc -eq 1 ] && [ ! -s "$T/noauto" ]; ok $? "ignore of a disk with no filesystem linuxfs knows is refused (got $rc: '$out')"
 out=$(NA ignore helped 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(cat "$T/noauto")" = "--noauto-add LABEL=helped macfuse_ext4" ]; ok $? "ignore LABEL asks for LABEL= with the bundle of the attached disk of that name (got $rc: '$out' $(cat "$T/noauto"))"
@@ -792,12 +796,12 @@ out=$(FAKE_PROBE=f2fs FAKE_OPEN_LABEL="a/b" NA ignore "a/b" 2>&1)
 [ "$(cat "$T/noauto")" = "--noauto-add LABEL=a-b macfuse_f2fs" ]; ok $? "a label given raw is matched and written as its safe name ($(cat "$T/noauto"))"
 out=$(NA ignore "no such" 2>&1); rc=$?
 [ $rc -eq 1 ] && [ ! -s "$T/noauto" ] && echo "$out" | grep -q "linuxfs ignore /dev/diskNsM"; ok $? "ignore LABEL with no attached disk of that name is refused, asking for the device (got $rc: '$out')"
-out=$(FAKE_UUID=$U FAKE_NOAUTO_NO="a label with # cannot be written to /etc/fstab" NA ignore disk3s1 2>&1); rc=$?
+out=$(FAKE_UUID=$U FAKE_NOAUTO_NO="a label with # cannot be written to /etc/fstab" NA ignore disk903s1 2>&1); rc=$?
 [ $rc -eq 1 ] && echo "$out" | grep -q "cannot be written"; ok $? "the helper's refusal is passed through with exit 1 (got $rc: '$out')"
-out=$(FAKE_UUID=$U NA unignore /dev/disk3s1 2>&1); rc=$?
+out=$(FAKE_UUID=$U NA unignore /dev/disk903s1 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(cat "$T/noauto")" = "--noauto-remove UUID=$U
 --noauto-remove LABEL=helped" ]; ok $? "unignore DEVICE removes its UUID= and its LABEL= entries (got $rc: $(tr '\n' '|' < "$T/noauto"))"
-out=$(FAKE_PROBE=ntfs3 NA unignore disk3s1 2>&1)
+out=$(FAKE_PROBE=ntfs3 NA unignore disk903s1 2>&1)
 [ "$(cat "$T/noauto")" = "--noauto-remove LABEL=helped" ]; ok $? "with no UUID, its LABEL= entry ($(tr '\n' '|' < "$T/noauto"))"
 out=$(NA unignore "my data" 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$(cat "$T/noauto")" = "--noauto-remove LABEL=my data" ]; ok $? "unignore LABEL removes LABEL=, with no disk attached (got $rc: $(cat "$T/noauto"))"
@@ -833,7 +837,7 @@ case $(last) in *fstypename*|*fssubtype*) r=1 ;; *type=exfat*) r=0 ;; *) r=1 ;; 
 sh "$L" unmount "$T/img" > /dev/null 2>&1
 : > "$T/calls"
 (LINUXFS_OPEN_INHERITED=1 LINUXFS_ALL_USERS=1 LINUXFS_FUSE_FD=4 LINUXFS_FUSE_CHAN=6 FAKE_FD_MNT=$T/dam; export LINUXFS_OPEN_INHERITED LINUXFS_ALL_USERS LINUXFS_FUSE_FD LINUXFS_FUSE_CHAN FAKE_FD_MNT
- DA /dev/disk3s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
+ DA /dev/disk903s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
 case $(last) in *type=ext4*) case $(last) in *fstypename*|*fssubtype*) r=1 ;; *) r=0 ;; esac ;; *) r=1 ;; esac
 ok $r "with root's channel there is no fstypename on lklfuse's -o (rc $rc: $(last))"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
@@ -842,6 +846,44 @@ FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o fstypename=zzz,fssubtype=99,sync > /de
 case $(last) in *fstypename=ext4,fssubtype=7*) case $(last) in *zzz*|*=99*) r=1 ;; *,sync[,\ ]*) r=0 ;; *) r=1 ;; esac ;; *) r=1 ;; esac
 ok $r "a user's -o fstypename/fssubtype is dropped, ours kept, other -o options kept (rc $rc: $(last))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
+# spec: cli/linuxfs cmd_mount -- a mount the CLI makes itself (an image, a device, da-mount's fallback to the user's own) reads in
+#       64 KiB blocks: blocksize=65536 on lklfuse's -o, once, for every filesystem; with root's channel none (root gave it to
+#       mount_macfuse); a user's own -o blocksize= stands alone, as a user's allow_other does
+for ft in ext4 exfat; do
+  : > "$T/calls"
+  FAKE_PROBE=$ft sh "$L" mount "$T/img" > /dev/null 2>&1; rc=$?
+  c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize=')
+  case $c in *,blocksize=65536[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
+  ok $r "blocksize_$ft: an $ft image mounts with blocksize=65536, once (rc $rc: $c)"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1
+done
+: > "$T/calls"
+(LINUXFS_OPEN_INHERITED=1 LINUXFS_ALL_USERS=1 LINUXFS_FUSE_FD=4 LINUXFS_FUSE_CHAN=6 FAKE_FD_MNT=$T/dam; export LINUXFS_OPEN_INHERITED LINUXFS_ALL_USERS LINUXFS_FUSE_FD LINUXFS_FUSE_CHAN FAKE_FD_MNT
+ DA /dev/disk903s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
+case $(last) in *type=ext4*) case $(last) in *blocksize=*) r=1 ;; *) r=0 ;; esac ;; *) r=1 ;; esac
+ok $r "blocksize_root_channel: with root's channel there is no blocksize on lklfuse's -o (rc $rc: $(last))"
+sh "$L" unmount "$T/dam" > /dev/null 2>&1
+: > "$T/calls"
+FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o blocksize=131072,sync > /dev/null 2>&1; rc=$?
+c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize=')
+case $c in *,blocksize=131072,sync[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
+ok $r "blocksize_user: the user's -o blocksize=131072 stands alone, no blocksize=65536 beside it (rc $rc: $c)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1
+# spec: cli/linuxfs cmd_mount -- a bare -o blocksize (no value) is the user's too: it stands alone, and macFUSE says what it makes of it
+: > "$T/calls"
+FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o blocksize,sync > /dev/null 2>&1; rc=$?
+c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize')
+case $c in *,blocksize,sync[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
+ok $r "blocksize_user_bare: the user's bare -o blocksize stands alone, no blocksize=65536 beside it (rc $rc: $c)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1
+# spec: cli/linuxfs cmd_mount -- da-mount through the opener without root's channel (the user's own DiskArbitration mount) is the
+#       CLI's own mount: blocksize=65536 on lklfuse's -o, once
+: > "$T/calls"
+DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1; rc=$?
+c=$(grep "^open " "$T/calls" | grep -v -- --probe | tail -n 1); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize')
+case $c in *" /dev/fd/3 $T/dam") case $c in *,blocksize=65536[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac ;; *) r=1 ;; esac
+ok $r "blocksize_da_mount: da-mount through the opener, no root's channel, passes blocksize=65536 once (rc $rc: $c)"
+sh "$L" unmount "$T/dam" > /dev/null 2>&1
 # spec: cli/linuxfs share_opt, cmd_mount -- SHARE_OPT is passed on lklfuse's -o only when macFUSE lets this user share
 #       (tunables.allow_other is 1, or the process's own groups, linuxfs-probe --groups, hold tunables.admin_group; never id -G), and only on the CLI's own path: not with root's
 #       fusefd, not with LINUXFS_ALL_USERS; an unreadable sysctl gives nothing, and the mount still runs
@@ -868,7 +910,7 @@ case $(last) in *allow_root*) r=1 ;; esac; ok $r "share_all_users: LINUXFS_ALL_U
 sh "$L" unmount "$T/img" > /dev/null 2>&1
 : > "$T/calls"
 (LINUXFS_OPEN_INHERITED=1 LINUXFS_FUSE_FD=4 LINUXFS_FUSE_CHAN=6 FAKE_FD_MNT=$T/dam FAKE_SYSCTL_RC=0 FAKE_ALLOW_OTHER=1 FAKE_GROUPS="20 80"; export LINUXFS_OPEN_INHERITED LINUXFS_FUSE_FD LINUXFS_FUSE_CHAN FAKE_FD_MNT FAKE_SYSCTL_RC FAKE_ALLOW_OTHER FAKE_GROUPS
- DA /dev/disk3s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
+ DA /dev/disk903s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
 case $(last) in *type=ext4*) case $(last) in *allow_*) r=1 ;; *) r=0 ;; esac ;; *) r=1 ;; esac
 ok $r "share_not_root_channel: with root's channel there is no share option (rc $rc: $(last))"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
@@ -890,16 +932,16 @@ sh "$L" unmount "$T/img" > /dev/null 2>&1
 #       process's own groups (linuxfs-probe --groups, the kernel's getgroups) decide, never id -G (the directory's list)
 : > "$T/calls"
 (FAKE_SYSCTL_RC=0 FAKE_ADMIN_GROUP=80 FAKE_ALLOW_OTHER=0 FAKE_GROUPS="20 80" FAKE_ID_G="20 80"; export FAKE_SYSCTL_RC FAKE_ADMIN_GROUP FAKE_ALLOW_OTHER FAKE_GROUPS FAKE_ID_G
- DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); rc=$?
+ DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); rc=$?
 case $(last) in *allow_root*) r=1 ;; *type=ext4*) r=0 ;; *) r=1 ;; esac
 [ $rc -eq 0 ]; ok $(( $? | r )) "share_da_mount: on DiskArbitration's path admin_group gives no ${SHARE_OPT:-}, and the mount runs (rc $rc: $(last))"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
+sh "$L" unmount disk903s1 > /dev/null 2>&1
 : > "$T/calls"
 (FAKE_SYSCTL_RC=0 FAKE_ADMIN_GROUP=80 FAKE_ALLOW_OTHER=1 FAKE_GROUPS="20" FAKE_ID_G="20"; export FAKE_SYSCTL_RC FAKE_ADMIN_GROUP FAKE_ALLOW_OTHER FAKE_GROUPS FAKE_ID_G
- DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); rc=$?
+ DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); rc=$?
 case $(last) in *,${SHARE_OPT:-none}[,\ ]*) r=0 ;; *) r=1 ;; esac
 ok $r "share_da_mount_tunable: on DiskArbitration's path the allow_other tunable gives ${SHARE_OPT:-} (rc $rc: $(last))"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
+sh "$L" unmount disk903s1 > /dev/null 2>&1
 : > "$T/calls"
 FAKE_PROBE=ext4 FAKE_SYSCTL_RC=0 FAKE_ADMIN_GROUP=80 FAKE_ALLOW_OTHER=0 FAKE_GROUPS="20" FAKE_ID_G="20 80" sh "$L" mount "$T/img" > /dev/null 2>&1; rc=$?
 case $(last) in *allow_root*) r=1 ;; *type=ext4*) r=0 ;; *) r=1 ;; esac
@@ -911,55 +953,55 @@ st0=$(ls "$T/state" 2>/dev/null | wc -l | tr -d ' ')
 out=$(FAKE_MODE=exit0 sh "$L" mount "$T/img" 2>/dev/null); rc=$?
 [ $rc -eq 1 ] && [ -z "$out" ] && [ "$(ls "$T/state" 2>/dev/null | wc -l | tr -d ' ')" = "$st0" ] && grep -q 'lklfuse exited (status 0) before the mount appeared' "$T/logs/img.log"
 ok $? "lklfuse_exit0_unmounted: mount IMAGE whose lklfuse exits 0 unmounted exits 1, prints nothing, records nothing (rc $rc: '$out'; $(tail -n 1 "$T/logs/img.log" 2>/dev/null))"
-out=$(FAKE_MODE=exit0 DA /dev/disk3s1 "$T/dam" 2>/dev/null); rc=$?
-[ $rc -eq 1 ] && [ -z "$out" ] && [ "$(ls "$T/state" 2>/dev/null | wc -l | tr -d ' ')" = "$st0" ] && grep -q 'lklfuse exited (status 0) before the mount appeared' "$T/logs/rdisk3s1.log"
-ok $? "lklfuse_exit0_unmounted: and so does da-mount (rc $rc: '$out'; $(tail -n 1 "$T/logs/rdisk3s1.log" 2>/dev/null))"
+out=$(FAKE_MODE=exit0 DA /dev/disk903s1 "$T/dam" 2>/dev/null); rc=$?
+[ $rc -eq 1 ] && [ -z "$out" ] && [ "$(ls "$T/state" 2>/dev/null | wc -l | tr -d ' ')" = "$st0" ] && grep -q 'lklfuse exited (status 0) before the mount appeared' "$T/logs/rdisk903s1.log"
+ok $? "lklfuse_exit0_unmounted: and so does da-mount (rc $rc: '$out'; $(tail -n 1 "$T/logs/rdisk903s1.log" 2>/dev/null))"
 out=$(FAKE_MODE=exit3 sh "$L" mount "$T/img" 2>/dev/null); rc=$?
 [ $rc -ne 0 ] && [ -z "$out" ] && grep -q 'lklfuse exited (status 3) before the mount appeared' "$T/logs/img.log"
 ok $? "lklfuse_exit3_kept: an lklfuse exiting 3 early fails the mount, and the log says status 3 (rc $rc)"
 # spec: cli/linuxfs cmd_da_mount -- with root's channel root decided whether NTFS mounts (the console user's NTFSTakeover, read by root),
 #       as it decided ReadOnly: the CLI does not read the preference again
 sh "$L" prefs NTFSTakeover off
-chanrun FAKE_PROBE=ntfs3 -- /dev/disk3s1 "$T/dam"
+chanrun FAKE_PROBE=ntfs3 -- /dev/disk903s1 "$T/dam"
 [ $rc -eq 0 ] && grep -q '^open --fuse-chan .*type=ntfs3' "$T/calls"; ok $? "da_chan_ntfs_root_decides: with root's channel NTFS mounts though this user's NTFSTakeover is off (rc $rc: $(head -n 2 "$T/out" | tr '\n' '|'))"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
-(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "da_chan_ntfs_root_decides: without the channel, NTFSTakeover off is still exit 3"
+(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "da_chan_ntfs_root_decides: without the channel, NTFSTakeover off is still exit 3"
 # spec: cli/linuxfs cmd_unmount -- a mount of linuxfs's from a disk that this user has no record of (root's,
 #       before login) is listed, shown by status, and unmounted by its device; --force uses umount -f only on the user's own mount
 #       (mounted by this user), and otherwise diskutil's force, which DiskArbitration lets do
 mkdir -p "$T/Volumes"
-rootline="/dev/disk3s1 on /Volumes/x (macfuse_ext4, local, nodev, nosuid)"
+rootline="/dev/disk903s1 on /Volumes/x (macfuse_ext4, local, nodev, nosuid)"
 echo "$rootline" >> "$T/mtab"
 out=$(sh "$L" list 2>&1)
-echo "$out" | grep -q "^/dev/disk3s1	.*	/Volumes/x\$"; ok $? "list_root_mount: list shows root's mount of disk3s1 at /Volumes/x (got: $(echo "$out" | grep disk3s1 | tr '\t' ' '))"
+echo "$out" | grep -q "^/dev/disk903s1	.*	/Volumes/x\$"; ok $? "list_root_mount: list shows root's mount of disk903s1 at /Volumes/x (got: $(echo "$out" | grep disk903s1 | tr '\t' ' '))"
 out=$(sh "$L" status 2>&1)
-echo "$out" | grep -qx -- "-	/dev/disk3s1	/Volumes/x	ext4	rw"; ok $? "status_root_mount: status lists it as -, its device, mount point, type and mode (got: $(echo "$out" | tr '\t\n' ' |'))"
+echo "$out" | grep -qx -- "-	/dev/disk903s1	/Volumes/x	ext4	rw"; ok $? "status_root_mount: status lists it as -, its device, mount point, type and mode (got: $(echo "$out" | tr '\t\n' ' |'))"
 : > "$T/ucalls"
-sh "$L" unmount disk3s1 > /dev/null 2>&1; rc=$?
+sh "$L" unmount disk903s1 > /dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -qx "unmount /Volumes/x" "$T/ucalls" && ! grep -qF " on /Volumes/x (" "$T/mtab"; ok $? "unmount_device_root: unmount DEVICE with no record unmounts root's mount through diskutil (rc $rc: $(tr '\n' '|' < "$T/ucalls"))"
 echo "$rootline" >> "$T/mtab"; : > "$T/ucalls"; : > "$T/calls"
 sh "$L" unmount --force /Volumes/x > /dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -qx "unmount force /Volumes/x" "$T/ucalls" && ! grep -q '^umount' "$T/calls"; ok $? "force_root_mount: unmount --force of a mount not this user's runs diskutil unmount force, not umount -f (rc $rc: $(tr '\n' '|' < "$T/ucalls"))"
-echo "/dev/disk3s1 on /Volumes/x (macfuse_ext4, local, nodev, nosuid, mounted by $(id -un))" >> "$T/mtab"; : > "$T/ucalls"; : > "$T/calls"
+echo "/dev/disk903s1 on /Volumes/x (macfuse_ext4, local, nodev, nosuid, mounted by $(id -un))" >> "$T/mtab"; : > "$T/ucalls"; : > "$T/calls"
 sh "$L" unmount --force /Volumes/x > /dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -qx "umount -f /Volumes/x" "$T/calls" && [ ! -s "$T/ucalls" ]; ok $? "force_own_mount: unmount --force of this user's own mount runs umount -f (rc $rc: $(tr '\n' '|' < "$T/calls"))"
 grep -vF " on /Volumes/x (" "$T/mtab" > "$T/mtab.new"; mv "$T/mtab.new" "$T/mtab"
-# spec: cli/linuxfs ours_parts -- a whole disk, as diskutil unmountDisk: root's mounts from its partitions too, exactly its own (disk3sN, not disk33s1)
-printf '%s\n' "$rootline" "/dev/disk3s2 on /Volumes/y (macfuse_xfs, local, nodev, nosuid)" "/dev/disk33s1 on /Volumes/z (macfuse_ext4, local)" >> "$T/mtab"
+# spec: cli/linuxfs ours_parts -- a whole disk, as diskutil unmountDisk: root's mounts from its partitions too, exactly its own (disk903sN, not disk9033s1)
+printf '%s\n' "$rootline" "/dev/disk903s2 on /Volumes/y (macfuse_xfs, local, nodev, nosuid)" "/dev/disk9033s1 on /Volumes/z (macfuse_ext4, local)" >> "$T/mtab"
 : > "$T/ucalls"
-sh "$L" unmount disk3 > /dev/null 2>&1; rc=$?
+sh "$L" unmount disk903 > /dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -qx "unmount /Volumes/x" "$T/ucalls" && grep -qx "unmount /Volumes/y" "$T/ucalls" && ! grep -q z "$T/ucalls" && grep -qF " on /Volumes/z (" "$T/mtab"
 ok $? "unmount_disk_root: unmount of a whole disk unmounts root's mounts from its partitions, and no other disk's (rc $rc: $(tr '\n' '|' < "$T/ucalls"))"
 echo "$rootline" >> "$T/mtab"; : > "$T/ucalls"
-DA /dev/disk3s4 "$T/dam" > /dev/null 2>&1   # (disk3s2 is the Mac's NTFS mount, above)
-sh "$L" unmount --force disk3 > /dev/null 2>&1; rc=$?
-[ $rc -eq 0 ] && grep -qx "unmount force /Volumes/x" "$T/ucalls" && grep -q "^umount -f $T/dam\$" "$T/calls" && [ "$(sh "$L" status | grep -c "/dev/rdisk3s4")" = 0 ]
+DA /dev/disk903s4 "$T/dam" > /dev/null 2>&1   # (disk903s2 is the Mac's NTFS mount, above)
+sh "$L" unmount --force disk903 > /dev/null 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -qx "unmount force /Volumes/x" "$T/ucalls" && grep -q "^umount -f $T/dam\$" "$T/calls" && [ "$(sh "$L" status | grep -c "/dev/rdisk903s4")" = 0 ]
 ok $? "unmount_disk_root: --force: root's with diskutil's force, the user's own (a record) with umount -f (rc $rc: $(tr '\n' '|' < "$T/ucalls"))"
 grep -vF " on /Volumes/z (" "$T/mtab" > "$T/mtab.new"; mv "$T/mtab.new" "$T/mtab"
-DA /dev/disk3s1 "$T/dam" > /dev/null 2>&1
+DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1
 out=$(sh "$L" status 2>&1)
 [ "$(echo "$out" | grep -c "	$T/dam	")" = 1 ] && ! echo "$out" | grep -q '^-	'; ok $? "status lists a recorded DiskArbitration mount once, by its record (got: $(echo "$out" | tr '\t\n' ' |'))"
-sh "$L" unmount disk3s1 > /dev/null 2>&1
+sh "$L" unmount disk903s1 > /dev/null 2>&1
 # spec: cli/linuxfs bundle_of, fstype_opts -- agree with tools/fsrules.c's table (fsrules-test --names)
 names=$(sh "$ROOT/tests/fsrules-test.sh" --names 2>/dev/null); [ -n "$names" ]; ok $? "fsrules-test --names prints the table"
 eval "$(grep '^bundle_of()' "$L")"; eval "$(sed -n '/^fstype_opts()/,/; }$/p' "$L")"

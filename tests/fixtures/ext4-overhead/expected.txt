@@ -1,0 +1,9 @@
+default-1k 13869 117203
+blocks-4k 2059 57300
+no-64bit 6540 26228
+no-journal 2828 29940
+no-resize-inode 7189 41963
+no-sparse-super 2573 22003
+sparse-super2 11039 87265
+many-groups 7867 196933
+no-extents 6540 26228
