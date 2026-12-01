@@ -215,7 +215,9 @@ blksize_is() {  # MOUNTPOINT
 #       ext4_bg_has_super says a backup lives (sparse_super's 0, 1 and powers of 3, 5 and 7; sparse_super2's two groups; every group
 #       without sparse_super), the inode table and the two bitmaps, then the internal journal's blocks: its JBD2 superblock's s_maxlen
 #       (big-endian, after the magic, in the journal inode's first block), which the kernel takes as j_total_len (not the inode's
-#       i_size). A journal without that magic, bigalloc, meta_bg and an external journal are refused, not counted. mke2fs counts the same independently and records it: the
+#       i_size); its first block is the inode's first extent, or its first direct block without extents. A journal without that
+#       magic, one whose extent tree is deeper than the inode (mke2fs lays a journal out contiguously, in the inode's own extents),
+#       bigalloc, meta_bg and an external journal are refused, not counted. mke2fs counts the same independently and records it: the
 #       count agrees with it on every layout of tests/fixtures/ext4-overhead (tests/parity-test.sh), and the smoke prints both.
 #       A block size is a multiple of 1 KiB, so df's total is that count exactly; a block size taken from the mount option would
 #       make it 16 or 64 times as much.
@@ -248,10 +250,9 @@ ext4_df_kib() {  # IMAGE: the KiB df -k must total for IMAGE, its overhead in bl
       my $it = unpack("V", substr($d, 8, 4)) + ($is64 && $dsz >= 64 ? unpack("V", substr($d, 0x28, 4)) * 4294967296 : 0);
       my $ino = $rd->($it * $bs + $jx * $isz, 0x70); my $ib = substr($ino, 0x28, 60); my $jb;
       if (unpack("V", substr($ino, 0x20, 4)) & 0x80000) {
-        while (1) { unpack("v", $ib) == 0xf30a && unpack("v", substr($ib, 2, 2)) or die "$f: the journal inode has no extents\n";
-          my $e = substr($ib, 12, 12);
-          if (unpack("v", substr($ib, 6, 2)) == 0) { $jb = unpack("V", substr($e, 8, 4)) + unpack("v", substr($e, 6, 2)) * 4294967296; last }
-          $ib = $rd->((unpack("V", substr($e, 4, 4)) + unpack("v", substr($e, 8, 2)) * 4294967296) * $bs, $bs) }
+        unpack("v", $ib) == 0xf30a && unpack("v", substr($ib, 2, 2)) or die "$f: the journal inode has no extents\n";
+        unpack("v", substr($ib, 6, 2)) == 0 or die "$f: journal extent tree deeper than 1: not counted\n";
+        $jb = unpack("V", substr($ib, 20, 4)) + unpack("v", substr($ib, 18, 2)) * 4294967296;
       } else { $jb = unpack("V", $ib) }
       my $j = $rd->($jb * $bs, 0x14);
       unpack("N", $j) == 0xc03b3998 or die "$f: no JBD2 superblock at the journal\x27s first block ($jb)\n";

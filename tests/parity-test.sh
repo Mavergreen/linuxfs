@@ -2009,7 +2009,8 @@ while read -r eo_n eo_ov eo_kib; do
   eo_got=$( (eval "$(smoke_fn ext4_df_kib)"; ext4_df_kib "$T/eo.img") 2>&1)
   expect "smoke_ext4_df_kib_$eo_n" test "$eo_got" = "$eo_kib $eo_ov $eo_ov"
 done < "$eo/expected.txt"
-expect smoke_ext4_df_kib_layouts test "$(grep -c . "$eo/expected.txt")" -ge 8
+expect smoke_ext4_df_kib_layouts test "$(grep -c . "$eo/expected.txt")" -ge 9
+expect smoke_ext4_df_kib_block_map_journal grep -q "^no-extents " "$eo/expected.txt"
 # spec: tests/smoke-mavericks.sh ext4_df_kib -- eo_bit OFFSET BITS: the default image with BITS ORed into one superblock field, refused
 eo_bit() { gunzip -c "$eo/default-1k.img.gz" > "$T/eo.img"; perl -e 'open(F, "+<", $ARGV[0]) or die; binmode F; seek(F, 1024 + $ARGV[1], 0); read(F, my $b, 4);
   seek(F, 1024 + $ARGV[1], 0); print F pack("V", unpack("V", $b) | $ARGV[2]); close F' "$T/eo.img" "$1" "$2"; (eval "$(smoke_fn ext4_df_kib)"; ext4_df_kib "$T/eo.img") > /dev/null 2>&1; }
@@ -2026,6 +2027,17 @@ eo_jsb() { gunzip -c "$eo/default-1k.img.gz" > "$T/eo.img"; perl -e 'open(F, "+<
   if ($ARGV[1] eq "-") { seek(F, $o, 0); print F pack("N", 0) } else { seek(F, $o + 0x10, 0); print F pack("N", unpack("N", substr($b, 0x10, 4)) - $ARGV[1]) }
   close F' "$T/eo.img" "$1" && (eval "$(smoke_fn ext4_df_kib)"; ext4_df_kib "$T/eo.img") 2>&1; }
 eo_jsb_gone() { eo_jsb - > /dev/null; }
+# spec: tests/smoke-mavericks.sh ext4_df_kib -- eo_jdepth DEPTH: default-1k with its journal inode's (8's) extent header given
+#       DEPTH, found through group 0's descriptor; deeper than the inode's own extents is refused, not followed
+eo_jdepth() { gunzip -c "$eo/default-1k.img.gz" > "$T/eo.img"; perl -e 'open(F, "+<", $ARGV[0]) or die; binmode F; my $sb; seek(F, 1024, 0); read(F, $sb, 1024);
+  my $bs = 1024 << unpack("V", substr($sb, 0x18, 4)); my $dsz = unpack("V", substr($sb, 0x60, 4)) & 0x80 ? unpack("v", substr($sb, 0xfe, 2)) : 32;
+  seek(F, (unpack("V", substr($sb, 0x14, 4)) + 1) * $bs, 0); read(F, my $d, $dsz);
+  my $it = unpack("V", substr($d, 8, 4)) + ($dsz >= 64 ? unpack("V", substr($d, 0x28, 4)) * 4294967296 : 0);
+  my $o = $it * $bs + 7 * unpack("v", substr($sb, 0x58, 2)) + 0x28; seek(F, $o, 0); read(F, my $h, 2); unpack("v", $h) == 0xf30a or die "no extent header\n";
+  seek(F, $o + 6, 0); print F pack("v", $ARGV[1]); close F' "$T/eo.img" "$1" && (eval "$(smoke_fn ext4_df_kib)"; ext4_df_kib "$T/eo.img") 2>&1; }
+eo_jdepth_refused() { eo_jdepth 1 | grep -q 'journal extent tree deeper than 1: not counted'; }
+expect smoke_ext4_df_kib_journal_depth0 test "$(eo_jdepth 0)" = "$(awk '$1 == "default-1k" { print $3, $2, $2 }' "$eo/expected.txt")"
+expect smoke_ext4_df_kib_journal_deeper_refused eo_jdepth_refused
 expect smoke_ext4_df_kib_journal_s_maxlen test "$(eo_jsb 1000)" = "$(awk '$1 == "default-1k" { print $3 + 1000, $2 - 1000, $2 }' "$eo/expected.txt")"
 expect smoke_ext4_df_kib_journal_no_magic not eo_jsb_gone
 : > "$T/eo.img"; expect smoke_ext4_df_kib_not_ext4 not sh -c '(eval "$1"; ext4_df_kib "$2") > /dev/null 2>&1' _ "$(smoke_fn ext4_df_kib)" "$T/eo.img"

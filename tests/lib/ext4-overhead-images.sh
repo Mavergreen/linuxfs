@@ -2,7 +2,8 @@
 # platform: host-agnostic
 #   usage: ext4-overhead-images.sh DIR
 #          Makes tests/fixtures/ext4-overhead's images with Linux's mke2fs, one per layout that changes ext4's overhead count
-#          (block size, 64bit, sparse_super and sparse_super2, resize_inode, a journal or none), gzipped, and expected.txt:
+#          (block size, 64bit, sparse_super and sparse_super2, resize_inode, a journal or none, a journal in extents or in a
+#          block map), gzipped, and expected.txt:
 #          each image's name, mke2fs's own s_overhead_clusters and the kernel's f_blocks (s_blocks_count less it) in KiB, as
 #          dumpe2fs reads them. tests/smoke-mavericks.sh ext4_df_kib must compute the same from the image alone. Linux only.
 # spec: tests/smoke-mavericks.sh ext4_df_kib -- mke2fs counts the overhead itself (and records it), independently of the
@@ -28,3 +29,4 @@ mk no-resize-inode 48M -O ^resize_inode
 mk no-sparse-super 24M -O ^sparse_super,^resize_inode
 mk sparse-super2 96M -O sparse_super2
 mk many-groups 200M -b 1024 -g 1024 -N 2048
+mk no-extents 32M -O ^extent,^64bit
