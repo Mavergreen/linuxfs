@@ -313,7 +313,7 @@ int fsrules_root_opts(char *out, size_t outlen, const struct fsname *nm, const c
 {
 	int n;
 
-	if (!nm || !out || outlen == 0)
+	if (!nm || !vol || !bsd || !out || outlen == 0)
 		return -1;
 	n = snprintf(out, outlen, "allow_other,nosuid,nodev%s,local,volname=%s,fsname=/dev/%s,noappledouble,blocksize=65536,fstypename=%s,fssubtype=%d%s",
 		     owners ? ",default_permissions" : "", vol, bsd, nm->fstypename, nm->subtype, ro ? ",rdonly" : "");

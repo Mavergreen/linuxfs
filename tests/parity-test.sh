@@ -2017,6 +2017,17 @@ expect smoke_ext4_df_kib_bigalloc not eo_bit 100 512
 expect smoke_ext4_df_kib_meta_bg not eo_bit 96 16
 gunzip -c "$eo/default-1k.img.gz" > "$T/eo.img"; perl -e 'open(F, "+<", $ARGV[0]) or die; seek(F, 1024 + 0xe0, 0); print F pack("V", 0); close F' "$T/eo.img"
 expect smoke_ext4_df_kib_external_journal not sh -c '(eval "$1"; ext4_df_kib "$2") > /dev/null 2>&1' _ "$(smoke_fn ext4_df_kib)" "$T/eo.img"
+# spec: tests/smoke-mavericks.sh ext4_df_kib -- the journal's blocks are its JBD2 superblock's s_maxlen (the kernel's j_total_len), not
+#       its inode's i_size: eo_jsb LESS|-: default-1k with s_maxlen made LESS blocks smaller, or its JBD2 magic cleared (-), that
+#       superblock found by its magic and type (v1 or v2) at a block boundary, then counted
+eo_jsb() { gunzip -c "$eo/default-1k.img.gz" > "$T/eo.img"; perl -e 'open(F, "+<", $ARGV[0]) or die; binmode F; my ($o, $b) = (0, "");
+  while (read(F, $b, 1024) == 1024) { last if substr($b, 0, 4) eq pack("N", 0xc03b3998) && unpack("N", substr($b, 4, 4)) =~ /^[34]$/; $o += 1024 }
+  substr($b, 0, 4) eq pack("N", 0xc03b3998) or die "no journal superblock\n";
+  if ($ARGV[1] eq "-") { seek(F, $o, 0); print F pack("N", 0) } else { seek(F, $o + 0x10, 0); print F pack("N", unpack("N", substr($b, 0x10, 4)) - $ARGV[1]) }
+  close F' "$T/eo.img" "$1" && (eval "$(smoke_fn ext4_df_kib)"; ext4_df_kib "$T/eo.img") 2>&1; }
+eo_jsb_gone() { eo_jsb - > /dev/null; }
+expect smoke_ext4_df_kib_journal_s_maxlen test "$(eo_jsb 1000)" = "$(awk '$1 == "default-1k" { print $3 + 1000, $2 - 1000, $2 }' "$eo/expected.txt")"
+expect smoke_ext4_df_kib_journal_no_magic not eo_jsb_gone
 : > "$T/eo.img"; expect smoke_ext4_df_kib_not_ext4 not sh -c '(eval "$1"; ext4_df_kib "$2") > /dev/null 2>&1' _ "$(smoke_fn ext4_df_kib)" "$T/eo.img"
 # spec: tests/smoke-mavericks.sh df_total_exact -- df_total_exact MP KIB: df -k's total is exactly KIB; nothing given is a failure
 dte() { (eval "$(smoke_fn df_total_exact)"; df() { printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x %s 10 20 1%% /mp\n' "$dte_t"; }; df_total_exact /mp "$dte_k") > /dev/null 2>&1; }

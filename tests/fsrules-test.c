@@ -341,6 +341,8 @@ int main(int argc, char **argv)
 		is(fsrules_root_opts(o, 400, fsrules_name("btrfs"), vol, bsd, 1, 1), -1, "so 400 bytes refuse it");
 		is(fsrules_root_opts(o, 20, fsrules_name("ext4"), "NAME", "disk1", 0, 0), -1, "options that do not fit are refused");
 		is(fsrules_root_opts(o, sizeof o, NULL, "NAME", "disk1", 0, 0), -1, "no filesystem is refused");
+		is(fsrules_root_opts(o, sizeof o, fsrules_name("ext4"), NULL, "disk1", 0, 0), -1, "no volume name is refused");
+		is(fsrules_root_opts(o, sizeof o, fsrules_name("ext4"), "NAME", NULL, 0, 0), -1, "no disk is refused");
 	}
 
 	fsrules_volname("", out, sizeof out);
