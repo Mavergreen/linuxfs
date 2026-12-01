@@ -50,7 +50,7 @@ ascending() { # N...: every N given, each less than the next
 }
 
 # spec: tests/lib/settle.sh settle -- st SEQ CMD...: CMD with a stand-in sudo, whose lsof answers one poll per word of SEQ, the last word
-#   for every poll after, as lsof -F pcn lists files (the whole table: settle_parse matches the names): H, Finder and IconServicesAgent have
+#   for every poll after, as lsof -F pcn lists files (scoped to the volume, +f -- MP: settle_parse matches the names): H, Finder and IconServicesAgent have
 #   files open on /Volumes/x (and mds, and others elsewhere and on /Volumes/xy); C, mds alone; M, H answered after 1.5 s; Q, C answered after
 #   1.5 s; E, sudo -n refused; X, lsof refused (status 2); S, lsof that never answers, its output kept open for 12 s. /Volumes/x is mounted
 #   (the stand-in mount), /Volumes/gone is not. Its calls in $T/st.calls, each with the time (ms: milliseconds, Perl's Time::HiRes; nothing
@@ -80,14 +80,14 @@ st_table() { sudo -n lsof > "$T/st.table"; }
 lsofs() { grep -c '^sudo ' "$T/st.calls"; }
 SETTLE_NOTES=$T/settle-notes.txt; export SETTLE_NOTES
 st_lsof="sudo -n lsof -b -w -n -P +c 0 -F pcn +f -- /Volumes/x"
-# spec: tests/lib/settle.sh settle_parse -- settle_parse MP: who has a file open on MP or under it, from lsof -F pcn's whole table: mds left
+# spec: tests/lib/settle.sh settle_parse -- settle_parse MP: who has a file open on MP or under it, from lsof -F pcn scoped to the volume (+f -- MP): mds left
 #   out, each process once, nothing for a name that only begins like MP (/Volumes/xy)
 st H st_table; r=$(settle_parse /Volumes/x < "$T/st.table")
 expect settle_parse_holders test "$r" = "Finder (pid 100), IconServicesAgent (pid 200)"
 st C st_table; r=$(settle_parse /Volumes/x < "$T/st.table")
 expect settle_parse_mds_alone test -z "$r"
 # spec: tests/lib/settle.sh settle -- settle_clears: three polls held, then clear: it returns, saying nothing, once only mds has held the volume
-#   for a second; root's lsof lists the whole table (no stat of MP, which a stalled lklfuse would block: -b) and the names are matched
+#   for a second; root's lsof asks about the volume alone, +f -- MP (no stat of MP, which a stalled lklfuse would block: -b) and the names are matched
 r=$(st "H H H C" settle /Volumes/x); rc=$?
 expect settle_clears test "$rc" -eq 0 -a -z "$r"
 expect settle_clears_quiet_polls test "$(lsofs)" -ge 5
