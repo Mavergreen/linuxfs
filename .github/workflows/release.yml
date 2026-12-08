@@ -1,9 +1,9 @@
 name: release
 
 # spec: mavergreen-conventions SKILL.md "Release workflow" -- auto-cut on main: a push to main whose UPSTREAM_VERSION has no
-#       release yet cuts <upstream>-mavericks.1; a dispatch with local_release=true cuts .N+1 (repackage-on-ingredient-bump.yml);
-#       reconcile=true (reconcile.yml) publishes only while no release carries this declared state. PRs and other branches build
-#       and gate, never publish.
+#       release yet cuts <upstream>-mavericks.1; a declared state or own code no release carries cuts .N+1 from the push itself
+#       (shipyard release-decision.sh); a person's local_release=true dispatch cuts .N+1 regardless; reconcile=true (reconcile.yml)
+#       decides like a push. PRs and other branches build and gate, never publish.
 # spec: .github/workflows/pins-bot.yml -- the pins bot pushes to Renovate's branch with a GitHub App token, which starts the
 #       pull_request run below (that run's required check is the PR's); renovate/** is left out of the push trigger so that
 #       push does not build the same head twice.
@@ -24,7 +24,7 @@ on:
         type: boolean
         default: false
       reconcile:
-        description: "Set by the nightly reconcile backstop: publish only if no release carries this declared state"
+        description: "Set by the nightly reconcile backstop; decided like a push (release-decision.sh)"
         type: boolean
         default: false
 
@@ -78,30 +78,16 @@ jobs:
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           LOCAL_RELEASE: ${{ inputs.local_release }}
-          RECONCILE: ${{ inputs.reconcile }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          effective_local_release="$LOCAL_RELEASE"
-          if [ "$RECONCILE" = true ]; then effective_local_release=true; fi
-          mode="$(LOCAL_RELEASE="$effective_local_release" sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
-          t="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product linuxfs --mode "$mode")"
-          # spec: mavergreen-conventions SKILL.md "Versioning" (port) -- auto publishes only an upstream with no
-          #       -mavericks tag yet; local (a local_release or reconcile dispatch) cuts N+1 and publishes it
-          if [ "$mode" = local ] || [ -z "$(git tag --list "$t")" ]; then rel=yes; else rel=no; fi
-          # spec: mavergreen-conventions SKILL.md "Release workflow" -- only a push to main or a dispatch on main publishes (never a branch)
-          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            push:refs/heads/main|workflow_dispatch:refs/heads/main) : ;;
-            *) rel=no ;;
-          esac
-          # spec: mavergreen-conventions SKILL.md "A release is a declared state" -- a reconcile dispatch publishes only while no
-          #       release carries this state
-          if [ "$rel" = yes ] && [ "$RECONCILE" = true ]; then
-            digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
-            answer="$(sh "$SHIPYARD_SCRIPTS/release-needed.sh" --digest "$digest" --version "$t")"
-            echo "release-needed: $answer"
-            [ "$answer" = PUBLISH ] || rel=no
-          fi
+          # spec: SKILL.md "A release is a declared state, not an event" -- one decision for push, dispatch
+          #       and reconcile alike (shipyard QUEUE 230, release-decision.sh)
+          sh "$SHIPYARD_SCRIPTS/release-decision.sh" --product linuxfs --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/decision"
+          echo "::notice title=release decision::$(tr '\n' ' ' < "$RUNNER_TEMP/decision")"   # an annotation shows before the run ends
+          cat "$RUNNER_TEMP/decision"
+          get() { sed -n "s/^$1=//p" "$RUNNER_TEMP/decision"; }
+          t="$(get version)"; rel="$(get publish)"; mode="$(get mode)"
           sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product linuxfs --mode "$mode" --version "$t" --sha "$GITHUB_SHA" \
             --publishing "$rel"
           { echo "tag=$t"; echo "publish=$rel"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"
