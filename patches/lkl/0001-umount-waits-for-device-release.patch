@@ -4,11 +4,11 @@
  				mnt_str_len);
  }
  
--long lkl_umount_timeout(char *path, int flags, long timeout_ms)
+-lkl_long_t lkl_umount_timeout(char *path, int flags, lkl_long_t timeout_ms)
 +/* umount(), retried while busy; *timeout_ms is what is left of the budget afterwards */
-+static long umount_within(char *path, int flags, long *timeout_ms)
++static lkl_long_t umount_within(char *path, int flags, lkl_long_t *timeout_ms)
  {
- 	long incr = 10000000; /* 10 ms */
+ 	lkl_long_t incr = 10000000; /* 10 ms */
  	struct __lkl__kernel_timespec ts = {
 @@ -285,31 +286,57 @@
  		err = lkl_sys_umount(path, flags);
@@ -23,18 +23,18 @@
  	return err;
  }
  
-+long lkl_umount_timeout(char *path, int flags, long timeout_ms)
++lkl_long_t lkl_umount_timeout(char *path, int flags, lkl_long_t timeout_ms)
 +{
 +	return umount_within(path, flags, &timeout_ms);
 +}
 +
- long lkl_umount_blkdev(unsigned int dev, int flags, long timeout_ms)
+ lkl_long_t lkl_umount_blkdev(unsigned int dev, int flags, lkl_long_t timeout_ms)
  {
  	char dev_str[] = { "/dev/xxxxxxxx" };
  	char mnt_str[] = { "/mnt/xxxxxxxx" };
 -	int err;
 +	struct __lkl__kernel_timespec ts = { .tv_sec = 0, .tv_nsec = 10000000 };
-+	long err, fd;
++	lkl_long_t err, fd;
  
  	snprintf(dev_str, sizeof(dev_str), "/dev/%08x", dev);
  	snprintf(mnt_str, sizeof(mnt_str), "/mnt/%08x", dev);
@@ -75,4 +75,4 @@
 +	return fd < 0 ? fd : err;
  }
  
- long lkl_umount_dev(unsigned int disk_id, unsigned int part, int flags,
+ lkl_long_t lkl_umount_dev(unsigned int disk_id, unsigned int part, int flags,

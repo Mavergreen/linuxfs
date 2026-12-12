@@ -21,7 +21,7 @@
 #include <crypto/aes.h>
 #include <crypto/sha2.h>
 typedef struct crypto_aes_ctx apfs_aes_ctx;
-typedef struct sha256_state apfs_sha256_ctx;
+typedef struct sha256_ctx apfs_sha256_ctx;
 #define apfs_aes_setkey(c, k, len)	aes_expandkey((c), (k), (len))
 #define apfs_aes_encrypt(c, out, in)	aes_encrypt((c), (out), (in))
 #define apfs_aes_decrypt(c, out, in)	aes_decrypt((c), (out), (in))
