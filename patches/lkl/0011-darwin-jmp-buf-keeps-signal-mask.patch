@@ -18,8 +18,8 @@ Upstreamable: a one-file change to LKL's tools/lkl/lib/jmp_buf.c, wanted by any 
 diff -ru a/tools/lkl/lib/jmp_buf.c b/tools/lkl/lib/jmp_buf.c
 --- a/tools/lkl/lib/jmp_buf.c
 +++ b/tools/lkl/lib/jmp_buf.c
-@@ -1,13 +1,26 @@
- #include <setjmp.h>
+@@ -11,6 +11,19 @@
+ #include <stdint.h>
  #include <lkl_host.h>
  
 +/*
@@ -35,15 +35,20 @@ diff -ru a/tools/lkl/lib/jmp_buf.c b/tools/lkl/lib/jmp_buf.c
 +#define lkl_longjmp(b, v) longjmp(b, v)
 +#endif
 +
+ static jmp_buf *get_jmp_buf(struct lkl_jmp_buf *jmpb)
+ {
+ #ifdef _WIN64
+@@ -25,11 +38,11 @@
+ 
  void jmp_buf_set(struct lkl_jmp_buf *jmpb, void (*f)(void))
  {
--	if (!setjmp(*((jmp_buf *)jmpb->buf)))
-+	if (!lkl_setjmp(*((jmp_buf *)jmpb->buf)))
+-	if (!setjmp(*get_jmp_buf(jmpb)))
++	if (!lkl_setjmp(*get_jmp_buf(jmpb)))
  		f();
  }
  
  void jmp_buf_longjmp(struct lkl_jmp_buf *jmpb, int val)
  {
--	longjmp(*((jmp_buf *)jmpb->buf), val);
-+	lkl_longjmp(*((jmp_buf *)jmpb->buf), val);
+-	longjmp(*get_jmp_buf(jmpb), val);
++	lkl_longjmp(*get_jmp_buf(jmpb), val);
  }

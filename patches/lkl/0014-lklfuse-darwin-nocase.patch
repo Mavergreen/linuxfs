@@ -42,10 +42,10 @@ diff -ru a/tools/lkl/lklfuse.c b/tools/lkl/lklfuse.c
  "    -o lock=FILE           only mount after taking an exclusive lock on FILE\n"
  "    -o owner=root|UID:GID  owner of new files: the filesystem root's, or these ids\n"
  "    -o opts=options        mount options (use \\ to escape , and =)\n"
-@@ -2117,6 +2124,18 @@
+@@ -2122,6 +2129,18 @@
  	cfg->negative_timeout = 0;
- 	/* lkl provides valid st_ino values */
- 	cfg->use_ino = 1;
+ 	/* btrfs st_ino values are only unique within a subvolume */
+ 	cfg->use_ino = strcmp(lklfuse.type, "btrfs") != 0;
 +#ifdef __APPLE__
 +	/*
 +	 * Case-sensitivity, as macFUSE reports it (pathconf _PC_CASE_SENSITIVE, VOL_CAP_FMT_CASE_SENSITIVE): with the Darwin

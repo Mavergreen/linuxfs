@@ -1,0 +1,1 @@
+Ejecting a Linux disk still waits until everything is written to it, now with LKL's Linux 6.18 kernel.
