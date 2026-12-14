@@ -147,11 +147,10 @@ jobs:
         run: |
           set -eu
           mf="$(tr -d '[:space:]' < components/macfuse/version)"
-          sh "$SHIPYARD_SCRIPTS/fetch-release-pkg.sh" macfuse "$mf" "macfuse-$mf.pkg" deps
           . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
           shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
           rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
-          sh "$SHIPYARD_SCRIPTS/fetch-release-pkg.sh" recaulk "$rc" "recaulk-$rc.pkg" deps
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
       - uses: Mavergreen/mavericks-vm@v1
         env:
           LINUXFS_VERSION: ${{ inputs.version }}
@@ -165,8 +164,7 @@ jobs:
           run: |
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
-            sudo installer -pkg deps/recaulk-*.pkg -target /
-            sudo installer -pkg deps/macfuse-*.pkg -target /
+            sh deps/install.sh || exit 1
             sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
             # spec: tests/smoke-mavericks.sh header -- over ssh, as the guest's user: the smoke goes through guest-macosx-aqua for what needs the console session, and
             #       ends with the before-login checks (it logs the console user out and does not bring the session back); LINUXFS_SMOKE_PART says which part
