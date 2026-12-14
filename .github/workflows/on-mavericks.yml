@@ -8,7 +8,7 @@ name: on-mavericks
 #       bundles, the password dialog and keychain for encrypted APFS, and the before-login mount (root mounts, lklfuse as _linuxfs serves); then Linux checks every image
 #       the guest wrote with its own fsck (tests/lib/check-fs.sh), and the Unicode names it wrote (tests/lib/check-names.py:
 #       NFC on ext4 and on Apple's FAT32), and the Mac xattrs it wrote, each in its file's scheme (tests/lib/check-xattrs.sh).
-#       Any panic, hang, skip (77), failed fsck, wrong name or misplaced xattr fails. The guest job is three guests side by side, one
+#       Any panic, hang, skip (77), failed fsck, wrong name or misplaced xattr fails. The on-mavericks job is three guests side by side, one
 #       a part of the smoke (tests/smoke-mavericks.sh LINUXFS_SMOKE_PART): smoke, all but the census; census-a and census-b, the census's two
 #       halves (tests/lib/parity.sh parity_census_part); the fsck job checks what all three returned.
 #       release.yml calls it, and its publish job needs it.
@@ -93,7 +93,7 @@ jobs:
           if-no-files-found: error
           path: ${{ runner.temp }}/up/*.img.gz
 
-  guest:
+  on-mavericks:
     name: Mount, write, read back and automount on Mac OS X 10.9 (mavericks-vm, ${{ matrix.part }})
     needs: [images]
     runs-on: ubuntu-latest
@@ -193,7 +193,7 @@ jobs:
 
   fsck:
     name: Linux's own fsck on every image the guest wrote
-    needs: [guest]
+    needs: [on-mavericks]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
