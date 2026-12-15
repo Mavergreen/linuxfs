@@ -3073,9 +3073,9 @@ unguarded=$(G=$guards awk '
   /(^|[ ;(&|])(check|ok|notok|die) "/ { print }' "$sm")
 expect smoke_unguarded_steps test -z "$(printf '%s\n' "$unguarded" | grep -v -e 'the installed manifest is' -e 'the root helper is running' -e 'linuxfs status runs' -e '(a required image)' -e 'cannot make the payload')"
 expect smoke_unguarded_steps_found test "$(printf '%s\n' "$unguarded" | grep -c .)" -eq 5
-# spec: .github/workflows/on-mavericks.yml guest -- three guests side by side, one per part (a matrix, fail-fast off), each told its part through mavericks-vm's
+# spec: .github/workflows/on-mavericks.yml on-mavericks -- three guests side by side, one per part (a matrix, fail-fast off), each told its part through mavericks-vm's
 #   envs, its records and images uploaded under its own name, each with its own timeout; the fsck job takes every part's images, and fails on a name two returned
-g=$(awk '/^  guest:/ { g = 1 } /^  fsck:/ { g = 0 } g' "$wf")
+g=$(awk '/^  on-mavericks:/ { g = 1 } /^  fsck:/ { g = 0 } g' "$wf")
 expect workflow_guest_fail_fast has "$g" '^      fail-fast: false$'
 for p in smoke census-a census-b; do expect "workflow_part_$p" has "$g" "^          - { part: $p, timeout: [0-9][0-9]* }$"; done
 expect workflow_part_three test "$(printf '%s\n' "$g" | grep -c '^          - { part: ')" -eq 3
@@ -3095,9 +3095,9 @@ to() { printf '%s\n' "$g" | sed -n "s/^          - { part: $1, timeout: \([0-9]*
 mins=$(unset PARITY_CENSUS_MIN_A PARITY_CENSUS_MIN_B; . "$here/lib/parity.sh"; echo "$PARITY_CENSUS_MIN_A $PARITY_CENSUS_MIN_B")
 expect census_a_fits test $((7 + ${mins% *} + 11 + 1 + 5)) -le $(($(to census-a) * 11 / 12))
 expect census_b_fits test $((7 + ${mins#* } + 11 + 1 + 5)) -le $(($(to census-b) * 11 / 12))
-# spec: .github/workflows/on-mavericks.yml guest -- the smoke's own sections have no total bound, only each wait's: its leg gets census-a's 90, which sets the wall time anyway
+# spec: .github/workflows/on-mavericks.yml on-mavericks -- the smoke's own sections have no total bound, only each wait's: its leg gets census-a's 90, which sets the wall time anyway
 expect smoke_part_timeout test "$(to smoke)" -eq "$(to census-a)"
-# spec: .github/workflows/on-mavericks.yml guest -- census-b's census writes no image in W/img or OUT: its leg uploads no images-after (no warning on every green run)
+# spec: .github/workflows/on-mavericks.yml on-mavericks -- census-b's census writes no image in W/img or OUT: its leg uploads no images-after (no warning on every green run)
 expect workflow_census_b_no_images_upload has "$g" "^        if: always() && matrix.part != 'census-b'$"
 # platform: sh -c '...' takes its script as one single-quoted word, so a quote inside it (an apostrophe in a comment) ends the
 #           script early and passes the rest as arguments: the fsck job's container script once got "image," as its image directory

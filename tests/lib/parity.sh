@@ -1417,7 +1417,7 @@ PARITY_ICNS=${PARITY_ICNS:-/System/Library/CoreServices/CoreTypes.bundle/Content
 #   it counted) and every one ends by 143 like every other step (164 of 180 in all, as above). A step's larger worst
 #   case (31, 33, 40) moves only when it may begin, never that end.
 PARITY_CENSUS_MIN=${PARITY_CENSUS_MIN:-132}
-# spec: tests/parity-test.sh census_part_min_defaults -- The split guest job (on-mavericks.yml guest, one guest a part, side by side): each census part
+# spec: tests/parity-test.sh census_part_min_defaults -- The split guest job (on-mavericks.yml on-mavericks, one guest a part, side by side): each census part
 #   has a deadline and a timeout of its own, the same arithmetic as above with that part's steps alone, and no non-admin mount or before-login
 #   section after it. Boot and installs are counted at 7 (run 46319805793 measured about 7; the 5 above was its estimate).
 #   census-a (parity_census_part a): PARITY_CENSUS_MIN_A = 56, so each step ends by 56 + 11 = 67 at its worst: spotlight begins by 34, busy by 27,
