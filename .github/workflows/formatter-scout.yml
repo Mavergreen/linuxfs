@@ -2,12 +2,16 @@ name: Mavericks formatter launch scout (no Erase)
 on:
   push:
     branches: [spike/erase-registration]
-    paths: ['.github/workflows/formatter-scout.yml', 'erase-spike/build-f2fs-scout.sh']
+    paths: ['.github/workflows/formatter-scout.yml', 'erase-spike/build-*-scout.sh', 'erase-spike/apfs-darwin-file-only.patch']
 
 jobs:
-  f2fs:
+  launch:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        fs: [apfs]
     permissions:
       contents: read
       packages: write
@@ -15,30 +19,56 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: Mavergreen/shipyard/.github/actions/install@v1
-      - name: Cross-build F2FS with the 10.9 SDK
+      - name: Cross-build the candidate with the 10.9 SDK
+        env:
+          FS: ${{ matrix.fs }}
         run: |
           set -eu
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
           export DOCKER_CONFIG LINUX_HOST_SHARE="$HOME"
           docker build --progress=plain -t linuxfs-gate0-host build/linux-host
-          sh build/linux-host.sh sh erase-spike/build-f2fs-scout.sh scout-bin
+          sh build/linux-host.sh sh "erase-spike/build-$FS-scout.sh" scout-bin
       - uses: Mavergreen/mavericks-vm@d8b1ff506d73022ca50640d247bb17824ea03672
+        env:
+          FORMATTER_SCOUT_FS: ${{ matrix.fs }}
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
           cache-after-prepare: 'false'
           copyback: 'true'
+          envs: FORMATTER_SCOUT_FS
           run: |
             set -eu
             mkdir -p scout-out
             /usr/bin/sw_vers > scout-out/mavericks.txt
-            ./scout-bin/mkfs.f2fs -V > scout-out/f2fs-version.txt 2>&1 || {
-              cat scout-out/f2fs-version.txt >&2
-              exit 1
-            }
-            grep -F 'mkfs.f2fs 1.16.0' scout-out/f2fs-version.txt
+            case "$FORMATTER_SCOUT_FS" in
+              f2fs) ./scout-bin/mkfs.f2fs -V > scout-out/f2fs-version.txt 2>&1 ;;
+              apfs)
+                ./scout-bin/mkapfs -v > scout-out/apfs-version.txt 2>&1
+                tmp=$(mktemp -d /var/tmp/linuxfs-apfs-file.XXXXXX)
+                file="$tmp/apfs.img"
+                /usr/sbin/mkfile -n 64m "$file"
+                [ -f "$file" ] && [ ! -L "$file" ] || exit 1
+                ./scout-bin/mkapfs -L APFSSCOUT "$file" > scout-out/apfs-mkfs.txt 2>&1
+                /usr/bin/gzip -c "$file" > scout-out/apfs.img.gz ;;
+              *) exit 2 ;;
+            esac
+      - name: Check the APFS image on Linux without mounting it
+        if: matrix.fs == 'apfs'
+        run: |
+          set -eu
+          gzip -dc scout-out/apfs.img.gz > scout-out/apfs.img
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
+          export DOCKER_CONFIG
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh apfsck scout-out/apfs.img > scout-out/apfs-check.txt 2>&1 || {
+            cat scout-out/apfs-check.txt >&2
+            exit 1
+          }
+          printf 'apfsck exit 0\n' >> scout-out/apfs-check.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: formatter-scout
-          path: scout-out/
+          name: formatter-scout-${{ matrix.fs }}
+          path: |
+            scout-out/*.txt
+            scout-out/*.gz
           if-no-files-found: warn
