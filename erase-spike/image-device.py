@@ -6,7 +6,6 @@ import re
 import stat
 import subprocess
 import sys
-import tempfile
 
 
 def fail(message):
@@ -71,21 +70,6 @@ def require_guest():
             fail('missing or invalid workflow prepare receipt')
 
 
-def with_device_held(image, receipt, command):
-    device = verified_device(image, receipt)
-    fd = os.open(device, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        st = os.fstat(fd)
-        if (not stat.S_ISBLK(st.st_mode) or verified_device(image, receipt) != device
-                or os.stat(device).st_rdev != st.st_rdev):
-            fail('attached image could not be pinned and reverified')
-        # Our parent holds the vnode until diskutil exits. On 10.9.5 a normal
-        # hdiutil detach returned EBUSY and diskutil eject failed with this FD open.
-        return subprocess.call(command + [device], stdin=open('/dev/null'), close_fds=True)
-    finally:
-        os.close(fd)
-
-
 def report(label, command):
     print('\n=== %s ===' % label)
     sys.stdout.flush()
@@ -105,42 +89,10 @@ def layout(device, when):
     return disk, gpt
 
 
-def run_case(fs):
-    require_guest()
-    if fs not in ('ext4', 'ntfs'):
-        fail('unexpected format')
-    scratch = tempfile.mkdtemp(prefix='linuxfs-erase-', dir='/var/tmp')
-    image, receipt = [os.path.join(scratch, name) for name in ('target.raw', 'attach.plist')]
-    fd = os.open(image, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0600)
-    try:
-        os.ftruncate(fd, 256 * 1024 * 1024)
-    finally:
-        os.close(fd)
-    with open(receipt, 'w') as stream:
-        subprocess.check_call(['/usr/bin/hdiutil', 'attach', '-nomount', '-imagekey',
-                               'diskimage-class=CRawDiskImage', '-plist', image], stdout=stream)
-    device = verified_device(image, receipt)
-    # Do not detach by a reusable BSD name. The disposable guest owns cleanup.
-    disk, _ = layout(device, 'before')
-    if disk:
-        return 1
-    print('\n=== diskutil eraseDisk (stub must refuse) ===')
-    sys.stdout.flush()
-    rc = with_device_held(image, receipt, ['/usr/sbin/diskutil', 'eraseDisk', 'EraseSpike-' + fs, 'SPIKETEST', 'GPT'])
-    print('diskutil eraseDisk exit: %s' % rc)
-    sys.stdout.flush()
-    if verified_device(image, receipt) != device:
-        return 1
-    after_disk, after_gpt = layout(device, 'after')
-    return int(not rc or bool(after_disk or after_gpt))
-
-
 if __name__ == '__main__':
     args = sys.argv[1:]
     if args == ['--check-guest']:
         require_guest()
-    elif len(args) == 2 and args[0] == '--erase':
-        sys.exit(run_case(args[1]))
     elif len(args) == 2 and not args[0].startswith('--'):
         print(verified_device(*args))
     else:

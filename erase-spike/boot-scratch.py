@@ -16,7 +16,7 @@ if text.count(anchor) != 1:
 if not re.fullmatch(r'[-/._a-zA-Z0-9]+', str(scratch)) or not scratch.is_absolute():
     sys.exit('unexpected scratch path')
 with scratch.open('xb') as image:
-    image.truncate(64 * 1024 * 1024)
+    image.truncate(256 * 1024 * 1024)
     image.seek(4096)
     image.write(('linuxfs-scratch:' + nonce).encode('ascii'))
 boot.write_text(text.replace(anchor, anchor +

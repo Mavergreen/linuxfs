@@ -1,0 +1,50 @@
+#!/usr/bin/python
+"""Invoke the refusing formatter only through the fixed CI scratch binding."""
+import subprocess
+import sys
+
+probe = __import__('image-device')
+scratch = __import__('check-boot-scratch')
+
+
+def authorize(expected, writer):
+    probe.require_guest()
+    if scratch.observe_identity(scratch.marker()) != expected:
+        sys.exit('scratch marker, BSD name or IOMedia identity changed')
+    # Do not hold a device FD over diskutil's exclusive open. The pinned QEMU
+    # boot configuration presents the marked image on a fixed SATA port with
+    # no monitor or QMP control channel. No in-guest media can replace that IDE
+    # disk by ejecting it (measured in run 49824918605). This is not a host guard.
+    return writer(expected[0])
+
+
+def main(fs):
+    probe.require_guest()
+    if fs not in ('ext4', 'ntfs'):
+        sys.exit('unexpected Erase format')
+    expected = scratch.observe_identity(scratch.marker())
+    device = '/dev/' + expected[0]
+    if any(probe.layout(device, 'before')):
+        return 1
+
+    def erase(name):
+        print('\n=== diskutil eraseDisk (stub must refuse) ===')
+        sys.stdout.flush()
+        return subprocess.call(['/usr/sbin/diskutil', 'eraseDisk', 'EraseSpike-' + fs,
+                                'SPIKETEST', 'GPT', '/dev/' + name],
+                               stdin=open('/dev/null'), close_fds=True)
+
+    rc = authorize(expected, erase)
+    print('diskutil eraseDisk exit: %s' % rc)
+    sys.stdout.flush()
+    # GPT writes may overwrite the on-disk nonce; no later operation may write.
+    if expected[0] == scratch.boot_disk() or scratch.registry_id(expected[0]) != expected[1]:
+        sys.exit('scratch registry identity changed before after-layout capture')
+    after = probe.layout(device, 'after')
+    return int(not rc or any(after))
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 2:
+        sys.exit('usage: boot-writer.py ext4|ntfs')
+    sys.exit(main(sys.argv[1]))

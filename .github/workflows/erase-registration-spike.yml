@@ -1,4 +1,4 @@
-name: Boot-attached scratch guard diagnostic (no Erase)
+name: Erase invocation on boot-attached disposable scratch images
 on:
   push:
     branches: [spike/erase-registration]
@@ -7,6 +7,10 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fs: [ext4, ntfs]
     permissions:
       contents: read
       packages: write
@@ -34,9 +38,10 @@ jobs:
         env:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
+          LINUXFS_ERASE_SPIKE_FORMAT: '${{ matrix.fs }}'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
-          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE'
+          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_ERASE_SPIKE_FORMAT'
           cache-after-prepare: 'false'
           prepare: |
             sudo -n -E /usr/bin/python -E - <<'PY'
@@ -55,13 +60,20 @@ jobs:
           run: |
             set -eu
             mkdir -p erase-spike-out
-            rc=0
-            sudo -n -E /usr/bin/python -B -E erase-spike/check-boot-scratch.py >erase-spike-out/boot-scratch.txt 2>&1 || rc=$?
-            cat erase-spike-out/boot-scratch.txt
-            exit "$rc"
+            checked() {
+              log=$1
+              shift
+              rc=0
+              "$@" >"erase-spike-out/$log" 2>&1 || rc=$?
+              cat "erase-spike-out/$log"
+              return "$rc"
+            }
+            checked boot-scratch.txt sudo -n -E /usr/bin/python -B -E erase-spike/check-boot-scratch.py
+            checked writer-guard.txt sudo -n -E /usr/bin/python -B -E erase-spike/test-boot-writer.py
+            sh erase-spike/invoke.sh "$LINUXFS_ERASE_SPIKE_FORMAT"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: boot-scratch-diagnostic
+          name: erase-invocation-${{ matrix.fs }}
           path: erase-spike-out/
           if-no-files-found: error

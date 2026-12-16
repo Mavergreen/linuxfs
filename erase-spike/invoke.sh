@@ -2,9 +2,12 @@
 # Throwaway CI experiment. Never run this workflow script on the host Mac.
 set -eu
 run=${LINUXFS_ERASE_SPIKE_RUN:?missing workflow run ID}
-sudo -n -E /usr/bin/python -E erase-spike/image-device.py --check-guest
+[ "$#" -eq 1 ] || exit 2
+fs=$1
+case "$fs" in ext4|ntfs) ;; *) exit 2 ;; esac
+sudo -n -E /usr/bin/python -B -E erase-spike/image-device.py --check-guest
 out="$PWD/erase-spike-out"
-mkdir "$out"
+mkdir -p "$out"
 printf '%s\n' "$run" > "$out/ci-attempt.txt"
 collect() {
     rc=$?
@@ -13,14 +16,12 @@ collect() {
         printf '%s\n' 'ASL query failed; formatter evidence unavailable' > "$out/formatter-status.txt"
         rc=1
     else
-        for fs in ext4 ntfs; do
-            if grep -Fq "fs=$fs refusing to format" "$out/formatter-argv.txt" && grep -Fq "fs=$fs argv[" "$out/formatter-argv.txt"; then
-                printf '%s\n' "$fs: stub refusal and arguments captured"
-            else
-                printf '%s\n' "$fs: ASL query succeeded but no complete stub receipt; stub may not have run or logs may be lost"
-                rc=1
-            fi
-        done > "$out/formatter-status.txt"
+        if awk -v fs="$fs" -f erase-spike/check-formatter-receipt.awk "$out/formatter-argv.txt"; then
+            printf '%s\n' "$fs: stub refusal and arguments captured" > "$out/formatter-status.txt"
+        else
+            printf '%s\n' "$fs: ASL query succeeded but no complete stub receipt; stub may not have run or logs may be lost" > "$out/formatter-status.txt"
+            rc=1
+        fi
     fi
     /bin/cat "$out/formatter-status.txt"
     exit "$rc"
@@ -29,8 +30,7 @@ trap collect EXIT
 work=$(mktemp -d /var/tmp/erase-invoke.XXXXXX)
 sh erase-spike/stage.sh build/fs-bundles.sh "$work/bundles"
 pb=/usr/libexec/PlistBuddy
-for fs in ext4 ntfs; do
-    case "$fs" in
+case "$fs" in
         ext4) guid=0FC63DAF-8483-4772-8E79-3D69D8477DE4 ;;
         ntfs) guid=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7 ;;
     esac
@@ -51,15 +51,10 @@ for fs in ext4 ntfs; do
     [ ! -e "$dest" ] && [ ! -L "$dest" ] || exit 1
     sudo -n /usr/bin/ditto "$bundle" "$dest"
     sudo -n /usr/sbin/chown -R root:wheel "$dest"
-done
 /usr/sbin/diskutil listFilesystems > "$out/formats.txt"
-for fs in ext4 ntfs; do grep -q "^EraseSpike-$fs " "$out/formats.txt"; done
+grep -q "^EraseSpike-$fs " "$out/formats.txt"
 
 status=0
-for fs in ext4 ntfs; do
-    if ! sudo -n -E /usr/bin/python -E erase-spike/image-device.py --erase "$fs" > "$out/$fs.txt" 2>&1; then
-        status=1
-    fi
-    /bin/cat "$out/$fs.txt"
-done
+sudo -n -E /usr/bin/python -B -E erase-spike/boot-writer.py "$fs" > "$out/$fs.txt" 2>&1 || status=$?
+/bin/cat "$out/$fs.txt"
 exit "$status"

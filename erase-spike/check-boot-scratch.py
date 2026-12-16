@@ -7,11 +7,19 @@ import sys
 import tempfile
 
 probe = __import__('image-device')
-SIZE = 64 * 1024 * 1024
+SIZE = 256 * 1024 * 1024
+
+
+def boot_disk():
+    return probe.plist(['/usr/sbin/diskutil', 'info', '-plist', '/'])['ParentWholeDisk']
+
+
+def marker():
+    return 'linuxfs-scratch:' + os.environ['LINUXFS_ERASE_SPIKE_NONCE']
 
 
 def identify(marker):
-    boot = probe.plist(['/usr/sbin/diskutil', 'info', '-plist', '/'])['ParentWholeDisk']
+    boot = boot_disk()
     names = probe.plist(['/usr/sbin/diskutil', 'list', '-plist'])['WholeDisks']
     candidates = []
     for name in names:
@@ -20,8 +28,8 @@ def identify(marker):
         info = probe.plist(['/usr/sbin/diskutil', 'info', '-plist', name])
         if (info.get('WholeDisk') is not True or info.get('DeviceNode') != '/dev/' + name
                 or not info.get('MediaName', '').startswith('QEMU HARDDISK')
-                or info.get('BusProtocol') == 'Disk Image'
-                or info.get('TotalSize') != SIZE):
+                or info.get('BusProtocol') != 'SATA' or info.get('Internal') is not True
+                or info.get('Ejectable') is not False or info.get('TotalSize') != SIZE):
             continue
         raw = '/dev/r' + name
         fd = os.open(raw, os.O_RDONLY | os.O_NOFOLLOW)
@@ -58,16 +66,29 @@ def exclusive(name):
     print('exclusive raw open succeeded (no writes)')
 
 
+def attach_alternate(contents):
+    directory = tempfile.mkdtemp(prefix='linuxfs-boot-scratch-alt-', dir='/var/tmp')
+    image, receipt = [os.path.join(directory, name) for name in ('alternate.raw', 'attach.plist')]
+    with open(image, 'wb') as stream:
+        stream.truncate(SIZE)
+        stream.seek(4096)
+        stream.write(contents)
+    with open(receipt, 'w') as stream:
+        subprocess.check_call(['/usr/bin/hdiutil', 'attach', '-nomount', '-imagekey',
+                               'diskimage-class=CRawDiskImage', '-plist', image], stdout=stream)
+    return image, receipt
+
+
 def main():
     probe.require_guest()
-    marker = 'linuxfs-scratch:' + os.environ['LINUXFS_ERASE_SPIKE_NONCE']
+    token = marker()
     try:
         identify('not-the-scratch-marker')
     except ValueError:
         print('wrong image marker rejected')
     else:
         sys.exit('wrong image marker unexpectedly accepted')
-    name, info = identify(marker)
+    name, info = identify(token)
     print('verified scratch: %s; %s; %d bytes; internal=%s; ejectable=%s' %
           (name, info.get('BusProtocol'), SIZE, info.get('Internal'), info.get('Ejectable')))
     sys.stdout.flush()
@@ -78,21 +99,15 @@ def main():
                     ['/usr/bin/hdiutil', 'detach', '/dev/' + name]):
         rc = probe.report(' '.join(command[:2]), command)
         try:
-            after = observe_identity(marker)
+            after = observe_identity(token)
         except ValueError as error:
             sys.exit('scratch media no longer observable after %s (exit %s): %s' % (command[1], rc, error))
         print('after %s (exit %s), BSD name and IOMedia ID: %s %s' % ((command[1], rc) + after))
         if after != identity:
             sys.exit('eject/detach changed scratch IOMedia identity')
         exclusive(name)
-    directory = tempfile.mkdtemp(prefix='linuxfs-boot-scratch-alt-', dir='/var/tmp')
-    alt = os.path.join(directory, 'alternate.raw')
-    with open(alt, 'wb') as stream:
-        stream.truncate(SIZE)
-    with open(os.path.join(directory, 'attach.plist'), 'w') as stream:
-        subprocess.check_call(['/usr/bin/hdiutil', 'attach', '-nomount', '-imagekey',
-                               'diskimage-class=CRawDiskImage', '-plist', alt], stdout=stream)
-    if observe_identity(marker) != identity:
+    attach_alternate('not-the-scratch-marker')
+    if observe_identity(token) != identity:
         sys.exit('attachment changed scratch identity')
     exclusive(name)
     print('scratch identity survived eject, detach and alternate image attach')
