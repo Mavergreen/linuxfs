@@ -1,8 +1,8 @@
-name: F2FS Erase argument probe (refusing formatter)
+name: APFS Erase argument probe (refusing formatter)
 on:
   push:
     branches: [spike/erase-registration]
-    paths: ['.github/workflows/f2fs-formatter-argv.yml']
+    paths: ['.github/workflows/apfs-formatter-argv.yml']
 
 jobs:
   measure:
@@ -60,10 +60,10 @@ jobs:
               cat erase-spike-out/writer-guard.txt >&2
               exit 1
             }
-            sh erase-spike/invoke.sh f2fs
+            sh erase-spike/invoke.sh apfs
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: f2fs-formatter-argv
+          name: apfs-formatter-argv
           path: erase-spike-out/
           if-no-files-found: warn

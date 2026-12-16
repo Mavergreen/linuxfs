@@ -12,6 +12,7 @@ for fs in $formats; do
         ext4) original=ext4; mask=0FC63DAF-8483-4772-8E79-3D69D8477DE4 ;;
         ntfs) original=NTFS-linuxfs; mask=Windows_NTFS ;;
         f2fs) original=F2FS; mask=0FC63DAF-8483-4772-8E79-3D69D8477DE4 ;;
+        apfs) original=APFS; mask=7C3457EF-0000-11AA-AA11-00306543ECAC ;;
         *) exit 2 ;;
     esac
     name="linuxfs_erase_spike_$fs"
