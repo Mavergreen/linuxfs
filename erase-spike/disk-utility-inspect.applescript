@@ -193,11 +193,9 @@ on checkConfirmation(parentPath, attemptID, modelName, expectedLabel, performCli
             if (enabled of sheetButton is true) and my exactText(name of sheetButton, "Erase") then set end of confirmButtons to contents of sheetButton
         end repeat
         if (count confirmButtons) is not 1 then error "missing unique enabled confirmation button"
-        if performClick then
-            set confirmButton to item 1 of confirmButtons
-            if (enabled of confirmButton is not true) or not my exactText(name of confirmButton, "Erase") then error "confirmation button changed"
-            perform action "AXPress" of confirmButton
-        end if
+        set confirmButton to item 1 of confirmButtons
+        if (enabled of confirmButton is not true) or not my exactText(name of confirmButton, "Erase") then error "confirmation button changed"
+        if performClick then perform action "AXPress" of confirmButton
     end tell
 end checkConfirmation
 
