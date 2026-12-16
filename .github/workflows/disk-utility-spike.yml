@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [confirm-only]
+        mode: [ext4, ntfs]
     permissions:
       contents: read
       packages: write
