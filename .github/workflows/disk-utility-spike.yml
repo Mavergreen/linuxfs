@@ -1,4 +1,4 @@
-name: Disk Utility Accessibility check (no Erase)
+name: Disk Utility confirmation probe (no acceptance)
 on:
   push:
     branches: [spike/erase-registration]

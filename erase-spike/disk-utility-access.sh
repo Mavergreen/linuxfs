@@ -1,29 +1,19 @@
 #!/bin/sh
-# A guest-only, no-Erase probe of Disk Utility's Accessibility control tree.
+# Guest-only probe of Disk Utility's controls and its unaccepted confirmation.
 set -eu
 sudo -n -E /usr/bin/python -B -E erase-spike/image-device.py --check-guest
 out="$PWD/erase-spike-out"
 aqua=/usr/local/bin/guest-macosx-aqua
 mkdir -p "$out"
 scratch_identity() {
-    sudo -n -E /usr/bin/python -B -E - <<'PY'
-import os
-import sys
-sys.path.insert(0, 'erase-spike')
-scratch = __import__('check-boot-scratch')
-scratch.probe.require_guest()
-name, info = scratch.identify(scratch.marker(), marker_offset=32768)
-expected_media = 'QEMU HARDDISK LFS' + os.environ['LINUXFS_ERASE_SPIKE_RUN'] + ' Media'
-if info['MediaName'] != expected_media:
-    sys.exit('unique model not recognized: %r (expected %r)' % (info['MediaName'], expected_media))
-print('scratch=%s registry=%s bytes=%s media=%s boot=%s content=%s' % (
-    name, scratch.registry_id(name), info['TotalSize'], info['MediaName'], scratch.boot_disk(), info.get('Content')))
-PY
+    sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-identity.py "$@"
 }
 scratch_identity > "$out/ui-scratch.txt"
+scratch_identity "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-app-identity.txt"
+/usr/bin/cmp "$out/ui-scratch.txt" "$out/ui-app-identity.txt"
+printf '%s' "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-run.txt"
 /usr/sbin/diskutil listFilesystems > "$out/ui-filesystems-before.txt"
-printf '268.4 MB QEMU HARDDISK LFS%s Media' "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-expected-row.txt"
-# Register product metadata with a refusing stand-in. The app does not invoke Erase.
+# Register product metadata with a refusing stand-in. The app opens but never accepts the confirmation.
 stage=$(mktemp -d /var/tmp/linuxfs-ui-stage.XXXXXX)
 sh build/fs-bundles.sh --version 0 --out "$stage" --with-formatters
 for fs in ext4 ntfs; do
