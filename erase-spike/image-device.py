@@ -54,7 +54,7 @@ def guest_marker(run):
     model = plist(['/usr/sbin/diskutil', 'info', '-plist', boot]).get('MediaName', '')
     if not model.startswith('QEMU HARDDISK'):
         fail('not the QEMU guest boot disk: %s' % model)
-    return '/var/run/linuxfs-erase-spike-' + run
+    return '/var/db/linuxfs-erase-spike-' + run
 
 
 def require_guest():
