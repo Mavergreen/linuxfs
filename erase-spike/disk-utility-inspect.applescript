@@ -11,6 +11,7 @@ on run
                     set directControls to get UI elements of window 1
                     set controlCount to count of directControls
                     set selectedText to my selectScratch(window 1)
+                    my revealErasePane(window 1)
                     set controlReport to my describeChildren(window 1, 0)
                 end tell
             end tell
@@ -49,6 +50,18 @@ on selectScratch(diskWindow)
         return selectedLabel
     end tell
 end selectScratch
+
+-- Only the AXRadioButton in the tab group; never the AXButton in the pane.
+on revealErasePane(diskWindow)
+    tell application "System Events"
+        set eraseTabs to (get radio buttons of tab group 1 of splitter group 1 of diskWindow whose name is "Erase")
+        if (count eraseTabs) is not 1 then error "expected a single Erase tab radio button"
+        set eraseTab to item 1 of eraseTabs
+        if (role of eraseTab) is not "AXRadioButton" then error "refusing to press a non-tab control"
+        perform action "AXPress" of eraseTab
+        if (value of eraseTab) is not 1 then error "Erase tab did not become selected"
+    end tell
+end revealErasePane
 
 on describeChildren(parentElement, depth)
     set reportText to ""
