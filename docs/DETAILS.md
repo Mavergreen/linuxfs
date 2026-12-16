@@ -35,6 +35,19 @@ is 4 KiB), so the Mac fetches a large file in a sixteenth of the requests, and a
 is 65536. A volume's capacity and free space (`df`, Finder) are the filesystem's own, as before. An image mounted with
 `linuxfs mount IMAGE -o blocksize=N` uses N instead.
 
+## Erase formatters
+
+The ext4 and NTFS bundles ship separate formatter executables; the other bundles are mount-only.
+Mavericks passes the Erase adapter a label and a raw BSD device path (`-v LABEL /dev/rdisk…`).
+The adapters constrain labels to 11 printable ASCII bytes; Mavericks also applies its own name validation.
+The NTFS adapter opens the corresponding block device for `mkntfs`, without forcing past its safety checks.
+On GPT, ext4 uses Linux Filesystem Data and NTFS uses Microsoft Basic Data. Formatting does not turn on
+NTFS mount takeover or add Verify/Repair support.
+
+The native formatter sources and checksums are pinned in `components/e2fsprogs/version` and
+`components/ntfs-3g/version`; `build/build-formatters.sh` builds them without the optional filesystem
+mount programs. Their upstream notices and license files are installed in the respective bundle resources.
+
 ## Spotlight and fsevents
 
 An image you mount with `linuxfs mount IMAGE` is open to root's fseventsd and Spotlight only when macFUSE lets you share
