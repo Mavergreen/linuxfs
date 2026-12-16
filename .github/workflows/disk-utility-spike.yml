@@ -1,4 +1,4 @@
-name: Disk Utility confirmation probe (no acceptance)
+name: Disk Utility Erase on fixed disposable scratch disks
 on:
   push:
     branches: [spike/erase-registration]
@@ -7,7 +7,11 @@ on:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [confirm-only]
     permissions:
       contents: read
       packages: write
@@ -20,6 +24,21 @@ jobs:
           ref: d8b1ff506d73022ca50640d247bb17824ea03672
           path: .github/mvm-spike
           persist-credentials: false
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+        if: matrix.mode != 'confirm-only'
+      - name: Stage native formatters and fetch baseline package
+        if: matrix.mode != 'confirm-only'
+        run: |
+          set -eu
+          built="$RUNNER_TEMP/formatter-input"
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh build/build-formatters.sh "$built"
+          touch "$built/lklfuse" "$built/linuxfs-fs"
+          sh build/stage.sh --built "$built" --out formatter-stage --version 6.18.0.20261205-mavericks.8
+          mf="$(tr -d '[:space:]' < components/macfuse/version)"
+          . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+          shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
+          rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf" linuxfs@6.18.0.20261205-mavericks.8
       - name: Create one-time guest credential
         id: credential
         run: |
@@ -43,9 +62,10 @@ jobs:
         env:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
+          LINUXFS_GUI_ERASE_MODE: '${{ matrix.mode }}'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
-          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE'
+          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_GUI_ERASE_MODE'
           cache-after-prepare: 'false'
           prepare: |
             sudo -n -E /usr/bin/python -B -E - <<'PY'
@@ -62,10 +82,29 @@ jobs:
           aqua-session: 'true'
           copyback: 'true'
           debug-on-error: true
-          run: sh erase-spike/disk-utility-access.sh
+          run: |
+            set -eu
+            sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-identity.py
+            if [ "$LINUXFS_GUI_ERASE_MODE" != confirm-only ]; then sh deps/install.sh; fi
+            sh erase-spike/disk-utility-access.sh
+      - name: Verify exported filesystem independently on Linux
+        if: matrix.mode != 'confirm-only'
+        env:
+          FS: '${{ matrix.mode }}'
+        run: |
+          set -eu
+          gzip -dc "erase-spike-out/$FS.img.gz" > "erase-spike-out/$FS.linux-check.img"
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/verify-format-linux.sh "$FS" "erase-spike-out/$FS.linux-check.img" raw >erase-spike-out/ui-linux-check.txt 2>&1 || {
+            cat erase-spike-out/ui-linux-check.txt >&2
+            exit 1
+          }
+          cat erase-spike-out/ui-linux-check.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: disk-utility-access
-          path: erase-spike-out/
+          name: disk-utility-${{ matrix.mode }}
+          path: |
+            erase-spike-out/*.txt
+            erase-spike-out/*.png
+            erase-spike-out/*.img.gz
           if-no-files-found: error

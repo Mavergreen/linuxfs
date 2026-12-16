@@ -4,9 +4,19 @@ on run
     set resultPath to parentPath & "/ui-app-result.txt"
     try
         set attemptID to do shell script "/bin/cat " & quoted form of (parentPath & "/ui-run.txt")
+        set testMode to do shell script "/bin/cat " & quoted form of (parentPath & "/ui-mode.txt")
+        if testMode is "confirm-only" then
+            set formatName to "Windows NTFS (linuxfs)"
+        else if testMode is "ext4" then
+            set formatName to "Linux ext4 (linuxfs)"
+        else if testMode is "ntfs" then
+            set formatName to "Windows NTFS (linuxfs)"
+        else
+            error "unknown confirmation mode"
+        end if
         set modelName to "QEMU HARDDISK LFS" & attemptID & " Media"
         set expectedLabel to "268.4 MB " & modelName
-        with timeout of 15 seconds
+        with timeout of 110 seconds
             tell application "System Events"
                 tell process "Disk Utility"
                     if (count windows) is not 1 then error "expected one Disk Utility window"
@@ -17,17 +27,24 @@ on run
                     my revealErasePane(window 1)
                     my dismissUnreadableDiskAlert()
                     set frontmost to true
-                    set formatReport to my inspectFormatOptions(window 1)
+                    set formatReport to my inspectFormatOptions(window 1, formatName)
                     set controlReport to my describeChildren(window 1, 0)
-                    my requestConfirmation(parentPath, attemptID, modelName, expectedLabel)
+                    my requestConfirmation(parentPath, attemptID, modelName, expectedLabel, formatName)
                     delay 1
                     if (count sheets of window 1) is not 1 then error "expected one confirmation sheet; no confirmation sent"
                     set confirmationReport to my describeChildren(sheet 1 of window 1, 0)
+                    my checkConfirmation(parentPath, attemptID, modelName, expectedLabel, testMode is not "confirm-only")
+                    if testMode is "confirm-only" then
+                        set confirmationStatus to "not accepted"
+                    else
+                        my waitForEraseUI()
+                        set confirmationStatus to "accepted"
+                    end if
                 end tell
             end tell
         end timeout
         if controlCount is 0 then error "window has no direct Accessibility children"
-        set reportText to "OK: " & windowName & "; " & controlCount & " direct controls" & linefeed & "Selected: " & selectedText & linefeed & formatReport & controlReport & linefeed & "Confirmation (not accepted):" & linefeed & confirmationReport
+        set reportText to "OK: " & windowName & "; " & controlCount & " direct controls" & linefeed & "Selected: " & selectedText & linefeed & formatReport & controlReport & linefeed & "Confirmation (" & confirmationStatus & "):" & linefeed & confirmationReport
     on error errorText number errorNumber
         set reportText to "ERROR " & errorNumber & ": " & errorText
     end try
@@ -41,7 +58,7 @@ on selectScratch(diskWindow, diskLabel)
         set matchingIndexes to {}
         repeat with i from 1 to (count rows of diskOutline)
             if exists static text 1 of row i of diskOutline then
-                if (value of static text 1 of row i of diskOutline as text) is diskLabel then set end of matchingIndexes to i as integer
+                if my exactText(value of static text 1 of row i of diskOutline, diskLabel) then set end of matchingIndexes to i as integer
             end if
         end repeat
         if (count matchingIndexes) is not 1 then error "scratch row is absent or ambiguous"
@@ -55,7 +72,7 @@ on selectScratch(diskWindow, diskLabel)
         set selectedRows to (get rows of currentOutline whose selected is true)
         if (count selectedRows) is not 1 then error "expected only one selected row"
         set selectedLabel to value of static text 1 of item 1 of selectedRows as text
-        if selectedLabel is not diskLabel then error "selected row is not the scratch row"
+        if not my exactText(selectedLabel, diskLabel) then error "selected row is not the scratch row"
         return selectedLabel
     end tell
 end selectScratch
@@ -102,56 +119,114 @@ on hasUnreadableText(containerElement, depth)
     return false
 end hasUnreadableText
 
-on inspectFormatOptions(diskWindow)
+on inspectFormatOptions(diskWindow, formatName)
     set reportText to ""
     tell application "System Events"
         set paneGroup to group 1 of tab group 1 of splitter group 1 of diskWindow
         set formatPopup to pop up button 1 of paneGroup
         set labelField to text field 1 of paneGroup
         if (name of labelField) is not "Name:" then error "unexpected Erase label field"
-        repeat with filesystem in {"Linux ext4 (linuxfs)", "Windows NTFS (linuxfs)"}
-            set formatName to filesystem as text
-            perform action "AXPress" of formatPopup
-            repeat 10 times
-                if exists menu 1 of formatPopup then exit repeat
-                delay 0.2
-            end repeat
-            set formatItems to (get menu items of menu 1 of formatPopup whose name is formatName)
-            if (count formatItems) is not 1 then error "missing unique format choice: " & formatName
-            click item 1 of formatItems
-            if (value of formatPopup) is not formatName then error "format choice did not stick: " & formatName
-            set value of labelField to "SPIKETEST"
-            if (value of labelField) is not "SPIKETEST" then error "Erase label did not stick"
-            set reportText to reportText & "Verified choice: " & formatName & " / SPIKETEST" & linefeed
+        perform action "AXPress" of formatPopup
+        repeat 10 times
+            if exists menu 1 of formatPopup then exit repeat
+            delay 0.2
         end repeat
+        set formatItems to (get menu items of menu 1 of formatPopup whose name is formatName)
+        if (count formatItems) is not 1 then error "missing unique format choice: " & formatName
+        click item 1 of formatItems
+        if (value of formatPopup) is not formatName then error "format choice did not stick: " & formatName
+        set value of labelField to "SPIKETEST"
+        if (value of labelField) is not "SPIKETEST" then error "Erase label did not stick"
+        set reportText to "Verified choice: " & formatName & " / SPIKETEST" & linefeed
     end tell
     return reportText
 end inspectFormatOptions
 
--- Stop at the first sheet. This probe contains no action on the sheet itself.
-on requestConfirmation(parentPath, attemptID, modelName, expectedLabel)
+on requireLiveIdentity(parentPath, attemptID)
     set guardPath to parentPath & "/../erase-spike/disk-utility-identity.py"
     set beforeIdentity to do shell script "/bin/cat " & quoted form of (parentPath & "/ui-scratch.txt")
     set liveIdentity to do shell script "/usr/bin/sudo -n /usr/bin/python -B -E " & quoted form of guardPath & " " & quoted form of attemptID
-    if liveIdentity is not beforeIdentity then error "scratch identity changed before requesting confirmation"
+    if not my exactText(liveIdentity, beforeIdentity) then error "scratch identity changed before a GUI action"
+end requireLiveIdentity
+
+on requireScratchSelection(modelName, expectedLabel)
     tell application "System Events" to tell process "Disk Utility"
         if (count windows) is not 1 then error "unexpected Disk Utility window count"
-        if (name of window 1) is not modelName then error "unexpected Disk Utility title before requesting confirmation"
-        if exists sheet 1 of window 1 then error "unexpected pre-existing Disk Utility sheet"
+        if not my exactText(name of window 1, modelName) then error "unexpected Disk Utility title before a GUI action"
         set diskOutline to outline 1 of scroll area 1 of splitter group 1 of window 1
         set selectedRows to (get rows of diskOutline whose selected is true)
         if (count selectedRows) is not 1 then error "expected only one selected row"
-        if (value of static text 1 of item 1 of selectedRows as text) is not expectedLabel then error "wrong disk selected before requesting confirmation"
+        if not my exactText(value of static text 1 of item 1 of selectedRows, expectedLabel) then error "wrong disk selected before a GUI action"
+    end tell
+end requireScratchSelection
+
+on requestConfirmation(parentPath, attemptID, modelName, expectedLabel, formatName)
+    my requireLiveIdentity(parentPath, attemptID)
+    my requireScratchSelection(modelName, expectedLabel)
+    tell application "System Events" to tell process "Disk Utility"
+        if exists sheet 1 of window 1 then error "unexpected pre-existing Disk Utility sheet"
         set eraseGroup to tab group 1 of splitter group 1 of window 1
         if (value of radio button "Erase" of eraseGroup) is not 1 then error "Erase tab is not selected"
         set paneGroup to group 1 of eraseGroup
-        if (value of pop up button 1 of paneGroup) is not "Windows NTFS (linuxfs)" then error "wrong format before requesting confirmation"
-        if (value of text field 1 of paneGroup) is not "SPIKETEST" then error "wrong label before requesting confirmation"
+        if not my exactText(value of pop up button 1 of paneGroup, formatName) then error "wrong format before requesting confirmation"
+        if not my exactText(value of text field 1 of paneGroup, "SPIKETEST") then error "wrong label before requesting confirmation"
         set eraseButtons to (get buttons of paneGroup whose name is "Erase…" and enabled is true)
         if (count eraseButtons) is not 1 then error "missing unique enabled Erase… button"
         perform action "AXPress" of item 1 of eraseButtons
     end tell
 end requestConfirmation
+
+on checkConfirmation(parentPath, attemptID, modelName, expectedLabel, performClick)
+    my requireLiveIdentity(parentPath, attemptID)
+    my requireScratchSelection(modelName, expectedLabel)
+    set expectedPrompt to "Are you sure you want to erase the disk “" & modelName & "”?"
+    tell application "System Events" to tell process "Disk Utility"
+        if (count sheets of window 1) is not 1 then error "unexpected confirmation sheet count"
+        set eraseSheet to sheet 1 of window 1
+        set promptMatches to 0
+        repeat with textElement in (get static texts of eraseSheet)
+            if my exactText(value of textElement, expectedPrompt) then set promptMatches to promptMatches + 1
+        end repeat
+        if promptMatches is not 1 then error "confirmation does not name the exact scratch disk"
+        set confirmButtons to {}
+        repeat with sheetButton in (get buttons of eraseSheet)
+            if (enabled of sheetButton is true) and my exactText(name of sheetButton, "Erase") then set end of confirmButtons to contents of sheetButton
+        end repeat
+        if (count confirmButtons) is not 1 then error "missing unique enabled confirmation button"
+        if performClick then
+            set confirmButton to item 1 of confirmButtons
+            if (enabled of confirmButton is not true) or not my exactText(name of confirmButton, "Erase") then error "confirmation button changed"
+            perform action "AXPress" of confirmButton
+        end if
+    end tell
+end checkConfirmation
+
+on exactText(actualText, expectedText)
+    if actualText is missing value then return false
+    try
+        do shell script "/bin/test " & quoted form of (actualText as text) & " = " & quoted form of (expectedText as text)
+        return true
+    on error errorText number errorNumber
+        if errorNumber is 1 then return false
+        error errorText number errorNumber
+    end try
+end exactText
+
+on waitForEraseUI()
+    set idleCount to 0
+    repeat 100 times
+        delay 1
+        tell application "System Events" to tell process "Disk Utility"
+            if (count windows) is 1 and (count sheets of window 1) is 0 then
+                set idleCount to idleCount + 1
+            else
+                set idleCount to 0
+            end if
+        end tell
+        if idleCount is 3 then return
+    end repeat
+    error "Disk Utility did not return to a single window without sheets"
+end waitForEraseUI
 
 on describeChildren(parentElement, depth)
     set reportText to ""

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Guest-only probe of Disk Utility's controls and its unaccepted confirmation.
+# Guest-only Disk Utility probe on the attested fixed scratch disk.
 set -eu
 sudo -n -E /usr/bin/python -B -E erase-spike/image-device.py --check-guest
 out="$PWD/erase-spike-out"
@@ -12,19 +12,39 @@ scratch_identity > "$out/ui-scratch.txt"
 scratch_identity "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-app-identity.txt"
 /usr/bin/cmp "$out/ui-scratch.txt" "$out/ui-app-identity.txt"
 printf '%s' "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-run.txt"
+mode=${LINUXFS_GUI_ERASE_MODE:-confirm-only}
+case "$mode" in confirm-only|ext4|ntfs) ;; *) exit 2 ;; esac
+printf '%s' "$mode" > "$out/ui-mode.txt"
 /usr/sbin/diskutil listFilesystems > "$out/ui-filesystems-before.txt"
-# Register product metadata with a refusing stand-in. The app opens but never accepts the confirmation.
+# Confirm-only uses refusing stand-ins; live jobs stage native formatter payloads.
 stage=$(mktemp -d /var/tmp/linuxfs-ui-stage.XXXXXX)
 sh build/fs-bundles.sh --version 0 --out "$stage" --with-formatters
 for fs in ext4 ntfs; do
     src="$stage/macfuse_$fs.fs"
     dst="/System/Library/Filesystems/macfuse_$fs.fs"
-    [ ! -e "$dst" ]
-    mkdir "$src/Contents/Resources"
-    printf '#!/bin/sh\nexit 1\n' > "$src/Contents/Resources/newfs_linuxfs_$fs"
-    chmod 755 "$src/Contents/Resources/newfs_linuxfs_$fs"
-    sudo -n /usr/bin/ditto "$src" "$dst"
-    sudo -n /usr/sbin/chown -R root:wheel "$dst"
+    if [ "$mode" = confirm-only ]; then
+        [ ! -e "$dst" ]
+        mkdir "$src/Contents/Resources"
+        printf '#!/bin/sh\nexit 1\n' > "$src/Contents/Resources/newfs_linuxfs_$fs"
+        chmod 755 "$src/Contents/Resources/newfs_linuxfs_$fs"
+        sudo -n /usr/bin/ditto "$src" "$dst"
+        sudo -n /usr/sbin/chown -R root:wheel "$dst"
+    else
+        built="formatter-stage$dst/Contents"
+        dest="$dst/Contents"
+        [ -f "$dest/Info.plist" ]
+        sudo -n /usr/bin/install -o root -g wheel -m 644 "$built/Info.plist" "$dest/Info.plist"
+        case $fs in
+            ext4) executable=mke2fs; data=mke2fs.conf ;;
+            ntfs) executable=mkntfs; data= ;;
+        esac
+        for file in "$executable" "newfs_linuxfs_$fs"; do
+            sudo -n /usr/bin/install -o root -g wheel -m 755 "$built/Resources/$file" "$dest/Resources/$file"
+        done
+        if [ -n "$data" ]; then
+            sudo -n /usr/bin/install -o root -g wheel -m 644 "$built/Resources/$data" "$dest/Resources/$data"
+        fi
+    fi
 done
 /usr/sbin/diskutil listFilesystems > "$out/ui-filesystems-registered.txt"
 grep -F 'Linux ext4 (linuxfs)' "$out/ui-filesystems-registered.txt"
@@ -43,7 +63,9 @@ sleep 4
 query() {
     /bin/rm -f "$result"
     "$aqua" /usr/bin/open -n -a "$app"
-    for attempt in $(/usr/bin/jot 25); do
+    limit=25
+    [ "$mode" = confirm-only ] || limit=125
+    for attempt in $(/usr/bin/jot "$limit"); do
         if [ -s "$result" ]; then return 0; fi
         sleep 1
     done
@@ -67,6 +89,16 @@ else
 fi
 "$aqua" /usr/sbin/screencapture -x "$out/disk-utility.png" || :
 /bin/cat "$out/ui-after.txt"
-scratch_identity > "$out/ui-scratch-after.txt"
-/usr/bin/cmp "$out/ui-scratch.txt" "$out/ui-scratch-after.txt"
+if [ "$mode" = confirm-only ]; then
+    scratch_identity > "$out/ui-scratch-after.txt"
+    /usr/bin/cmp "$out/ui-scratch.txt" "$out/ui-scratch-after.txt"
+    grep -Fx 'Confirmation (not accepted):' "$out/ui-after.txt"
+else
+    grep -Fx 'Confirmation (accepted):' "$out/ui-after.txt"
+    sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-export.py "$mode" "$out/ui-scratch.txt" > "$out/ui-export.txt" 2>&1 || {
+        /bin/cat "$out/ui-export.txt" >&2
+        exit 1
+    }
+    /usr/bin/gzip "${out:?}/$mode.img"
+fi
 grep -q '^OK:' "$out/ui-after.txt"
