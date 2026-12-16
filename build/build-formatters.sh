@@ -1,0 +1,71 @@
+#!/bin/sh
+# Build only the formatter executables and their bundled config/license files.
+# Usage (Linux build container): sh build/build-formatters.sh OUT
+set -eu
+[ "$#" -eq 1 ] || { echo 'usage: build-formatters.sh OUT' >&2; exit 2; }
+[ "$(uname -s)" = Linux ] || { echo 'build-formatters.sh: Linux host only' >&2; exit 77; }
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/build/msc.sh"
+mkdir -p "$1"
+OUT=$(cd "$1" && pwd)
+CL=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/clang22")
+SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")
+CACHE=${MAVERICKS_SOURCE_CACHE:-$HOME/Library/Caches/mavericks-sources}
+mkdir -p "$CACHE"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+JOBS=${FORMATTER_JOBS:-4}
+TARGET=x86_64-apple-darwin13
+BUILD=$(cc -dumpmachine)
+fetch() {
+    name=$1 url=$2 sha=$3
+    cached="$CACHE/$name"
+    if [ ! -f "$cached" ]; then
+        tmp=$(mktemp "$CACHE/$name.XXXXXX")
+        if curl -fsSL --retry 3 -o "$tmp" "$url" && printf '%s  %s\n' "$sha" "$tmp" | sha256sum -c - >&2; then
+            mv "$tmp" "$cached"
+        else
+            rm -f "$tmp"
+            return 1
+        fi
+    fi
+    printf '%s  %s\n' "$sha" "$cached" | sha256sum -c - >&2
+    printf '%s\n' "$cached"
+}
+
+. "$ROOT/components/e2fsprogs/version"
+e2=$(fetch "e2fsprogs-$VERSION.tar.xz" "https://www.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v$VERSION/e2fsprogs-$VERSION.tar.xz" "$TARBALL_SHA256")
+. "$ROOT/components/ntfs-3g/version"
+ntfs=$(fetch "ntfs-3g-$DIGEST.tar.gz" "https://codeload.github.com/tuxera/ntfs-3g/tar.gz/$DIGEST" "$TARBALL_SHA256")
+mkdir "$WORK/e2" "$WORK/e2-build" "$WORK/ntfs"
+tar xf "$e2" -C "$WORK/e2" --strip-components=1
+tar xf "$ntfs" -C "$WORK/ntfs" --strip-components=1
+
+cat > "$WORK/darwin-cc" <<EOF
+#!/bin/sh
+exec "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -fuse-ld=lld "\$@"
+EOF
+chmod 755 "$WORK/darwin-cc"
+export CC="$WORK/darwin-cc" AR="$CL/bin/llvm-ar" RANLIB="$CL/bin/llvm-ranlib"
+export NM="$CL/bin/llvm-nm" STRIP="$CL/bin/llvm-strip"
+export CFLAGS=-O2
+# Find no host Linux libraries via pkg-config while cross-compiling.
+export PKG_CONFIG=/bin/false
+(
+    cd "$WORK/e2-build"
+    "$WORK/e2/configure" --build="$BUILD" --host="$TARGET" --disable-nls --disable-fuse2fs --without-libarchive
+    make -j "$JOBS" libs
+    make -j "$JOBS" -C misc mke2fs
+)
+(
+    cd "$WORK/ntfs"
+    autoreconf -fi
+    ./configure --build="$BUILD" --host="$TARGET" --disable-ntfs-3g --disable-shared --enable-static --disable-crypto
+    make -j "$JOBS" -C libntfs-3g
+    make -j "$JOBS" -C ntfsprogs mkntfs
+)
+install -m 755 "$WORK/e2-build/misc/mke2fs" "$WORK/ntfs/ntfsprogs/mkntfs" "$OUT/"
+install -m 644 "$WORK/e2-build/misc/mke2fs.conf" "$OUT/mke2fs.conf"
+install -m 644 "$WORK/e2/NOTICE" "$OUT/e2fsprogs-COPYING"
+install -m 644 "$WORK/ntfs/COPYING" "$OUT/ntfs-3g-COPYING"
+install -m 644 "$WORK/ntfs/COPYING.LIB" "$OUT/ntfs-3g-COPYING.LIB"

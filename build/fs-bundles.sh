@@ -1,21 +1,21 @@
 #!/bin/sh
 # platform: host-agnostic
 # spec: tests/package-test.sh -- the six filesystem bundles DiskArbitration runs on 10.9 (shape proven on 10.9 by an earlier experiment)
-#   usage: fs-bundles.sh --version V --out DIR
+#   usage: fs-bundles.sh --version V --out DIR [--with-formatters]
 #          Writes DIR/macfuse_<fs>.fs/Contents/Info.plist for ext4, ntfs, btrfs, xfs, f2fs and apfs (0644, DIR's
 #          bundles replaced): CFBundleName macfuse_<fs>, probe by macfuse_<fs>.util, mount by mount_macfuse_<fs>,
 #          FSSubType 7.. in table order, personality and FSName as the table below (tools/fsrules.c's, which
 #          package-test.sh checks it against). A fstypename over 6 characters (the kernel's limit) exits 2.
-#          LINUXFS_TEST_EXTRA_FSTYPENAME=NAME adds one row for the test only. No format, verify or repair keys:
-#          phase 1 only mounts. The programs themselves (all one linuxfs-fs binary, picking its role from
-#          argv[0]) are build/stage.sh's; Contents/Resources is left for them (and later a volume icon).
+#          LINUXFS_TEST_EXTRA_FSTYPENAME=NAME adds one row for the test only. Emit ext4 and NTFS format metadata
+#          only when staging their formatters. No Verify/Repair. Contents/Resources is populated by build/stage.sh.
 set -eu
-usage() { echo "usage: fs-bundles.sh --version V --out DIR" >&2; exit 2; }
-V=; out=
+usage() { echo "usage: fs-bundles.sh --version V --out DIR [--with-formatters]" >&2; exit 2; }
+V=; out=; formats=no
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) [ $# -ge 2 ] || usage; V=$2; shift 2 ;;
     --out) [ $# -ge 2 ] || usage; out=$2; shift 2 ;;
+    --with-formatters) formats=yes; shift ;;
     *) usage ;;
   esac
 done
@@ -63,6 +63,17 @@ while IFS='|' read -r fs pers label types; do
     printf '\t</dict>\n\t<key>FSPersonalities</key>\n\t<dict>\n\t\t<key>%s</key>\n\t\t<dict>\n' "$pers"
     printf '\t\t\t<key>FSMountArguments</key>\n\t\t\t<string></string>\n\t\t\t<key>FSMountExecutable</key>\n\t\t\t<string>mount_macfuse_%s</string>\n' "$fs"
     printf '\t\t\t<key>FSName</key>\n\t\t\t<string>%s</string>\n\t\t\t<key>FSSubType</key>\n\t\t\t<integer>%s</integer>\n' "$label" "$sub"
+    mask=
+    if [ "$formats" = yes ]; then
+      case "$fs" in ext4) mask=$LINUX_GUID ;; ntfs) mask=Windows_NTFS ;; esac
+    fi
+    if [ -n "$mask" ]; then
+      printf '\t\t\t<key>FSFormatExecutable</key>\n\t\t\t<string>newfs_linuxfs_%s</string>\n' "$fs"
+      printf '\t\t\t<key>FSFormatArguments</key>\n\t\t\t<string></string>\n'
+      printf '\t\t\t<key>FSFormatContentMask</key>\n\t\t\t<string>%s</string>\n' "$mask"
+      printf '\t\t\t<key>FSFormatMinimumSize</key>\n\t\t\t<integer>16777216</integer>\n'
+      printf '\t\t\t<key>FSFormatMaximumSize</key>\n\t\t\t<integer>17592186044416</integer>\n'
+    fi
     printf '\t\t</dict>\n\t</dict>\n</dict>\n</plist>\n'
   } > "$d/Info.plist"
   chmod 644 "$d/Info.plist"
