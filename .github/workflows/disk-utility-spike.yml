@@ -20,6 +20,8 @@ jobs:
         with:
           path: ~/Library/Caches/mavericks-sources/linux-*.tar.gz
           key: lkl-source-${{ hashFiles('components/lkl/version') }}
+      - name: Build the Linux container with visible diagnostics
+        run: docker build --progress=plain -t linuxfs-gate0-host build/linux-host
       - name: Build and package the full product without publishing
         id: package
         run: |
@@ -28,7 +30,7 @@ jobs:
           export MAVERICKS_BUILD_ROOT="$b" LINUX_HOST_SHARE="$HOME"
           export MAVERICKS_SOURCE_CACHE="$HOME/Library/Caches/mavericks-sources"
           version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9001"
-          sh build/linux-host.sh sh build/build-lkl-darwin.sh "$b/built"
+          sh -x build/linux-host.sh sh build/build-lkl-darwin.sh "$b/built"
           sh build/linux-host.sh sh build/build-formatters.sh "$b/built"
           sh tests/formatters-test.sh
           sh tests/package-test.sh
