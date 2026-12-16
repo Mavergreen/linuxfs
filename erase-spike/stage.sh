@@ -8,7 +8,7 @@ mkdir "$stage"
 sh "$builder" --version 0 --out "$stage/base"
 for fs in ext4 ntfs; do
     case "$fs" in
-        ext4) original=ext4; mask=Linux ;;
+        ext4) original=ext4; mask=0FC63DAF-8483-4772-8E79-3D69D8477DE4 ;;
         ntfs) original=NTFS-linuxfs; mask=Windows_NTFS ;;
     esac
     name="linuxfs_erase_spike_$fs"
