@@ -12,7 +12,8 @@ app_id=dev.mavergreen.linuxfs.erase-readonly-spike
 plist="$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $app_id" "$plist" 2>/dev/null ||
     /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $app_id" "$plist"
-/usr/bin/codesign --force --sign - "$app"
+# The base guest has no developer tools / codesign_allocate. The scoped
+# TCC rule below uses the dedicated bundle identifier on this throwaway VM.
 "$aqua" /usr/bin/open -a '/Applications/Utilities/Disk Utility.app'
 sleep 4
 query() {
