@@ -1,0 +1,44 @@
+name: Mavericks formatter launch scout (no Erase)
+on:
+  push:
+    branches: [spike/erase-registration]
+    paths: ['.github/workflows/formatter-scout.yml', 'erase-spike/build-f2fs-scout.sh']
+
+jobs:
+  f2fs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Cross-build F2FS with the 10.9 SDK
+        run: |
+          set -eu
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
+          export DOCKER_CONFIG LINUX_HOST_SHARE="$HOME"
+          docker build --progress=plain -t linuxfs-gate0-host build/linux-host
+          sh build/linux-host.sh sh erase-spike/build-f2fs-scout.sh scout-bin
+      - uses: Mavergreen/mavericks-vm@d8b1ff506d73022ca50640d247bb17824ea03672
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          cache-after-prepare: 'false'
+          copyback: 'true'
+          run: |
+            set -eu
+            mkdir -p scout-out
+            /usr/bin/sw_vers > scout-out/mavericks.txt
+            ./scout-bin/mkfs.f2fs -V > scout-out/f2fs-version.txt 2>&1 || {
+              cat scout-out/f2fs-version.txt >&2
+              exit 1
+            }
+            grep -F 'mkfs.f2fs 1.16.0' scout-out/f2fs-version.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: formatter-scout
+          path: scout-out/
+          if-no-files-found: warn
