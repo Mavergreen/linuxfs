@@ -1,0 +1,33 @@
+#!/bin/sh
+# Throwaway metadata probe. Stages bundles only; never installs or formats.
+set -eu
+[ "$#" -eq 2 ] || { echo "usage: $0 FS-BUNDLES-SCRIPT NEW-STAGING-DIRECTORY" >&2; exit 2; }
+builder=$1
+stage=$2
+mkdir "$stage"
+sh "$builder" --version 0 --out "$stage/base"
+for fs in ext4 ntfs; do
+    case "$fs" in
+        ext4) original=ext4; mask=Linux ;;
+        ntfs) original=NTFS-linuxfs; mask=Windows_NTFS ;;
+    esac
+    name="linuxfs_erase_spike_$fs"
+    bundle="$stage/$name.fs"
+    mv "$stage/base/macfuse_$fs.fs" "$bundle"
+    plist="$bundle/Contents/Info.plist"
+    pb=/usr/libexec/PlistBuddy
+    "$pb" -c "Set :CFBundleIdentifier dev.mavergreen.$name" -c "Set :CFBundleName $name" "$plist"
+    "$pb" -c "Copy :FSPersonalities:$original :FSPersonalities:EraseSpike-$fs" -c "Delete :FSPersonalities:$original" "$plist"
+    p=":FSPersonalities:EraseSpike-$fs"
+    "$pb" -c "Delete :FSMediaTypes" -c "Delete $p:FSMountExecutable" -c "Delete $p:FSMountArguments" \
+        -c "Set $p:FSName Erase Spike $fs" \
+        -c "Add $p:FSFormatExecutable string newfs_erase_spike" \
+        -c "Add $p:FSFormatArguments string" \
+        -c "Add $p:FSFormatContentMask string $mask" \
+        -c "Add $p:FSFormatMinimumSize integer 16777216" "$plist"
+    mkdir "$bundle/Contents/Resources"
+    printf '%s\n' '#!/bin/sh' 'echo "Erase Spike: no formatter installed; refusing to write" >&2' 'exit 1' \
+        > "$bundle/Contents/Resources/newfs_erase_spike"
+    chmod 755 "$bundle/Contents/Resources/newfs_erase_spike"
+    plutil -lint "$plist"
+done

@@ -14,7 +14,7 @@ name: release
 #       Debian; the run's 10.9 acceptance is on-mavericks.yml, in the mavericks-vm guest.
 on:
   push:
-    branches-ignore: ['renovate/**']
+    branches-ignore: ['renovate/**', 'spike/erase-registration']
   pull_request:
     branches: [main]
   workflow_dispatch:
