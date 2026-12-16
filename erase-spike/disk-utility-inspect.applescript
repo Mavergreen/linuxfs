@@ -13,12 +13,13 @@ on run
                     set controlCount to count of directControls
                     set selectedText to my selectScratch(window 1, expectedLabel)
                     my revealErasePane(window 1)
+                    set formatReport to my inspectFormatOptions(window 1)
                     set controlReport to my describeChildren(window 1, 0)
                 end tell
             end tell
         end timeout
         if controlCount is 0 then error "window has no direct Accessibility children"
-        set reportText to "OK: " & windowName & "; " & controlCount & " direct controls" & linefeed & "Selected: " & selectedText & linefeed & controlReport
+        set reportText to "OK: " & windowName & "; " & controlCount & " direct controls" & linefeed & "Selected: " & selectedText & linefeed & formatReport & controlReport
     on error errorText number errorNumber
         set reportText to "ERROR " & errorNumber & ": " & errorText
     end try
@@ -62,6 +63,28 @@ on revealErasePane(diskWindow)
         if (value of eraseTab) is not 1 then error "Erase tab did not become selected"
     end tell
 end revealErasePane
+
+on inspectFormatOptions(diskWindow)
+    set reportText to ""
+    tell application "System Events"
+        set paneGroup to group 1 of tab group 1 of splitter group 1 of diskWindow
+        set formatPopup to pop up button 1 of paneGroup
+        set labelField to text field 1 of paneGroup
+        if (name of labelField) is not "Name:" then error "unexpected Erase label field"
+        repeat with filesystem in {"Linux ext4 (linuxfs)", "Windows NTFS (linuxfs)"}
+            set formatName to filesystem as text
+            click formatPopup
+            set formatItems to (get menu items of menu 1 of formatPopup whose name is formatName)
+            if (count formatItems) is not 1 then error "missing unique format choice: " & formatName
+            click item 1 of formatItems
+            if (value of formatPopup) is not formatName then error "format choice did not stick: " & formatName
+            set value of labelField to "SPIKETEST"
+            if (value of labelField) is not "SPIKETEST" then error "Erase label did not stick"
+            set reportText to reportText & "Verified choice: " & formatName & " / SPIKETEST" & linefeed
+        end repeat
+    end tell
+    return reportText
+end inspectFormatOptions
 
 on describeChildren(parentElement, depth)
     set reportText to ""
