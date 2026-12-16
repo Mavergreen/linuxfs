@@ -333,6 +333,9 @@ for l in "lockdir=$LINUXFS_PKG_TEST_LOCKDIR" "lock_owner=$(id -u)" 'wait_s=${LIN
 done
 ! grep -q '/var/db/dev.mavergreen.linuxfs.locks' "$h" || { echo "FAIL: the test's pre-uninstall still names the real lock directory" >&2; exit 1; }
 printf '#!/bin/sh\necho "launchctl $*" >> "%s/launchctl.calls"\n' "$T" > "$T/bin/launchctl"; chmod 755 "$T/bin/launchctl"
+# The fixture supplies a console user independently of the test host's stat.
+printf '#!/bin/sh\n[ "$*" = "-f %%Su /dev/console" ] || exit 1\necho alice\n' > "$T/bin/stat"
+chmod 755 "$T/bin/stat"
 if PATH="$T/bin:$PATH" MAVERGREEN_ROOT=/ sh "$h" > "$T/u.out" 2>&1; then fail "pre-uninstall allows uninstall while lklfuse runs"
 else grep -q /Volumes/data "$T/u.out" || fail "pre-uninstall's refusal does not name the volume: $(cat "$T/u.out")"; fi
 printf '#!/bin/sh\nprintf "%%s\\n" "  PID COMMAND" "  412 /Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d/lklfuse -f -o type=ext4 /dev/fd/3 /Volumes/dd"\n' > "$T/bin/ps"
@@ -371,7 +374,7 @@ grep -qxF "dscl . -delete /Groups/_linuxfs" "$T/acct.calls" || fail "pre-uninsta
 rm -f "$T/created-group"
 : > "$T/launchctl.calls"
 PATH="$T/bin:$PATH" MAVERGREEN_ROOT=/ sh "$h" > /dev/null 2>&1
-grep -q "launchctl bsexec 77 .*launchctl unload .*/Library/LaunchAgents/dev.mavergreen.linuxfs.agent.plist" "$T/launchctl.calls" ||
+grep -qxF 'launchctl bsexec 77 sudo -u alice launchctl unload -S Aqua /Library/LaunchAgents/dev.mavergreen.linuxfs.agent.plist' "$T/launchctl.calls" ||
   fail "pre-uninstall does not unload the agent in the console session"
 
 # spec: packaging/pre-uninstall -- pre-uninstall unloads the mount daemon first, waits (polling each second,
