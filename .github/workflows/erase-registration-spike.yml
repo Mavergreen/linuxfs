@@ -1,4 +1,4 @@
-name: Erase registration spike (throwaway)
+name: Erase invocation spike (throwaway VM images)
 on:
   push:
     branches: [spike/erase-registration]
@@ -13,16 +13,39 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
+      - name: Create one-time guest credential on the Linux runner
+        id: credential
+        run: |
+          set -eu
+          nonce=$(openssl rand -hex 32)
+          echo "::add-mask::$nonce"
+          printf 'nonce=%s\n' "$nonce" >> "$GITHUB_OUTPUT"
       - uses: Mavergreen/mavericks-vm@v1
+        env:
+          LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
+          LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
-          aqua-session: 'true'
+          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE'
+          cache-after-prepare: 'false'
+          prepare: |
+            sudo -n -E /usr/bin/python -E - <<'PY'
+            import os, re, sys
+            run = os.environ['LINUXFS_ERASE_SPIKE_RUN']
+            nonce = os.environ['LINUXFS_ERASE_SPIKE_NONCE']
+            if not re.match(r'^[0-9]+-[0-9]+\Z', run) or not re.match(r'^[0-9a-f]{64}\Z', nonce):
+                sys.exit('invalid CI guest credential')
+            fd = os.open('/var/run/linuxfs-erase-spike-' + run,
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0600)
+            with os.fdopen(fd, 'w') as stream:
+                stream.write(nonce)
+            PY
           copyback: 'true'
           debug-on-error: true
-          run: sh erase-spike/guest.sh
+          run: sh erase-spike/invoke.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: erase-registration
+          name: erase-invocation
           path: erase-spike-out/
           if-no-files-found: error
