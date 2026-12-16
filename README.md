@@ -29,9 +29,9 @@ linuxfs help
 - xfs
 - f2fs
 
-### Erase as ext4 or NTFS
+### Erase as ext4, NTFS or F2FS
 
-In Disk Utility’s Erase format list, choose **Linux ext4 (linuxfs)** or **Windows NTFS (linuxfs)**.
+In Disk Utility’s Erase format list, choose **Linux ext4 (linuxfs)**, **Windows NTFS (linuxfs)** or **Linux F2FS (linuxfs)**.
 Use a short uppercase ASCII volume name such as `ARCHIVE`. Erase destroys the target’s existing data.
 Formatting as NTFS does not change which driver mounts NTFS volumes.
 
