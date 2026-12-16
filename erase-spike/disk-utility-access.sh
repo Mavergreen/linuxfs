@@ -28,7 +28,7 @@ query() {
 query || { printf '%s\n' 'read-only scout app did not return' >&2; exit 1; }
 /bin/mv "$result" "$out/ui-before.txt"
 if ! grep -q '^OK:' "$out/ui-before.txt"; then
-    grep -E 'ERROR -1719:.*assistive access' "$out/ui-before.txt"
+    grep -Fx 'ERROR -25211: EraseReadOnly is not allowed assistive access.' "$out/ui-before.txt"
     db='/Library/Application Support/com.apple.TCC/TCC.db'
     sudo -n /bin/test -f "$db"
     sudo -n /usr/bin/sqlite3 "$db" \
