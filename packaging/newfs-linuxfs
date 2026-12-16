@@ -1,0 +1,21 @@
+#!/bin/sh
+# DiskManagement passes -v, the volume label, and a raw BSD device path.
+set -eu
+LC_ALL=C
+export LC_ALL
+bad() { echo 'linuxfs formatter: expected -v LABEL /dev/rdiskN[sN...]' >&2; exit 2; }
+[ "$#" -eq 3 ] && [ "$1" = -v ] || bad
+label=$2 device=$3
+case "$label" in ''|*[![:print:]]*|*/*|*:*) bad ;; esac
+[ "${#label}" -le 11 ] || bad
+case "$device" in *[!a-z0-9/]*) bad ;; esac
+printf '%s\n' "$device" | /usr/bin/grep -Eq '^/dev/rdisk[0-9]+(s[0-9]+)*$' || bad
+here=$(CDPATH= cd -- "${0%/*}" && pwd -P)
+case "${0##*/}" in
+    newfs_linuxfs_ext4)
+        exec /usr/bin/env -i LC_ALL=C MKE2FS_CONFIG="$here/mke2fs.conf" \
+            "$here/mke2fs" -t ext4 -L "$label" "$device" ;;
+    newfs_linuxfs_ntfs)
+        exec /usr/bin/env -i LC_ALL=C "$here/mkntfs" -Q -L "$label" "/dev/${device#/dev/r}" ;;
+    *) bad ;;
+esac

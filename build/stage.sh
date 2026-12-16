@@ -29,6 +29,15 @@ done
 [ -n "$built" ] && [ -n "$out" ] || usage
 [ ! -f "$built/linuxfs-fs" ] || [ -n "$ver" ] || usage
 [ -f "$built/lklfuse" ] || { echo "stage.sh: no lklfuse in $built" >&2; exit 1; }
+formatter_inputs='mke2fs mkntfs mke2fs.conf e2fsprogs-COPYING ntfs-3g-COPYING ntfs-3g-COPYING.LIB'
+formats=
+for p in $formatter_inputs; do [ ! -f "$built/$p" ] || formats=--with-formatters; done
+if [ -n "$formats" ]; then
+  [ -f "$built/linuxfs-fs" ] || { echo 'stage.sh: formatters need linuxfs-fs bundles' >&2; exit 1; }
+  for p in $formatter_inputs; do
+    [ -f "$built/$p" ] || { echo "stage.sh: incomplete formatter build (missing $p)" >&2; exit 1; }
+  done
+fi
 rm -rf "$out"
 t="$out$LINUXFS_PREFIX"
 mkdir -p "$t/libexec/mavergreen" "$t/bin"
@@ -57,11 +66,24 @@ fi
 # spec: tests/package-test.sh -- DiskArbitration's bundles: one linuxfs-fs binary, copied to each role name (it picks its role
 #       from argv[0], tools/fsrules.c). Root runs them, so they are in /System/Library/Filesystems, root:wheel (the packager's).
 if [ -f "$built/linuxfs-fs" ]; then
-  sh "$REPO_ROOT/build/fs-bundles.sh" --version "$ver" --out "$out/System/Library/Filesystems"
+  sh "$REPO_ROOT/build/fs-bundles.sh" --version "$ver" --out "$out/System/Library/Filesystems" ${formats:+"$formats"}
   for fs in ext4 ntfs btrfs xfs f2fs apfs; do
     r="$out/System/Library/Filesystems/macfuse_$fs.fs/Contents/Resources"
     mkdir -p "$r"
     for n in "macfuse_$fs.util" "mount_macfuse_$fs" "fsck_macfuse_$fs"; do put "$built/linuxfs-fs" "$r/$n" 755; done
+    if [ -n "$formats" ]; then
+      case "$fs" in
+        ext4)
+          put "$REPO_ROOT/packaging/newfs-linuxfs" "$r/newfs_linuxfs_ext4" 755
+          put "$built/mke2fs" "$r/mke2fs" 755
+          put "$built/mke2fs.conf" "$r/mke2fs.conf" 644
+          put "$built/e2fsprogs-COPYING" "$r/e2fsprogs-COPYING" 644 ;;
+        ntfs)
+          put "$REPO_ROOT/packaging/newfs-linuxfs" "$r/newfs_linuxfs_ntfs" 755
+          put "$built/mkntfs" "$r/mkntfs" 755
+          for n in ntfs-3g-COPYING ntfs-3g-COPYING.LIB; do put "$built/$n" "$r/$n" 644; done ;;
+      esac
+    fi
   done
 fi
 # spec: tools/fs.c mount_as_root -- the before-login root path execs these (names and directory as it spells them), as _linuxfs

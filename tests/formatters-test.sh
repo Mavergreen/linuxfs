@@ -1,0 +1,90 @@
+#!/bin/sh
+# Verify product staging and the Mavericks formatter argv contract without touching any disk.
+set -eu
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+umask 022
+mkdir "$T/built"
+for f in lklfuse linuxfs-fs; do touch "$T/built/$f"; done
+cat > "$T/built/mke2fs" <<'EOF'
+#!/bin/sh
+[ "$MKE2FS_CONFIG" = "$(dirname "$0")/mke2fs.conf" ] || exit 80
+printf '%s\n' "$@"
+exit 29
+EOF
+cat > "$T/built/mkntfs" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@"
+exit 30
+EOF
+printf '[defaults]\n' > "$T/built/mke2fs.conf"
+printf 'fixture notice\n' > "$T/built/e2fsprogs-COPYING"
+printf 'fixture notice\n' > "$T/built/ntfs-3g-COPYING"
+printf 'fixture notice\n' > "$T/built/ntfs-3g-COPYING.LIB"
+sh "$ROOT/build/fs-bundles.sh" --version 1 --out "$T/mount-only"
+sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/stage" --version 1
+base="$T/stage/System/Library/Filesystems"
+python_cmd=$(command -v python3 || command -v python)
+"$python_cmd" - "$base" "$T/mount-only" <<'PY'
+import os, plistlib, sys
+expected = {'ext4': ('ext4', '0FC63DAF-8483-4772-8E79-3D69D8477DE4'),
+            'ntfs': ('NTFS-linuxfs', 'Windows_NTFS')}
+
+def load(path):
+    if hasattr(plistlib, 'load'):
+        with open(path, 'rb') as stream:
+            return plistlib.load(stream)
+    return plistlib.readPlist(path)
+
+for fs in ('ext4', 'ntfs', 'btrfs', 'xfs', 'f2fs', 'apfs'):
+    bundle = 'macfuse_' + fs + '.fs/Contents'
+    current, original = [load(os.path.join(root, bundle, 'Info.plist')) for root in sys.argv[1:]]
+    if fs in expected:
+        personality, mask = expected[fs]
+        keys = current['FSPersonalities'][personality]
+        formatter = 'newfs_linuxfs_' + fs
+        assert keys.get('FSFormatExecutable') == formatter, 'missing ' + formatter
+        resources = os.path.join(sys.argv[1], bundle, 'Resources')
+        for name in (formatter, {'ext4': 'mke2fs', 'ntfs': 'mkntfs'}[fs]):
+            assert os.access(os.path.join(resources, name), os.X_OK), name
+        assert keys.pop('FSFormatExecutable') == formatter
+        assert keys.pop('FSFormatArguments') == ''
+        assert keys.pop('FSFormatContentMask') == mask
+        assert keys.pop('FSFormatMinimumSize') == 16777216
+        assert keys.pop('FSFormatMaximumSize') > 68719476736
+    assert current == original, 'mount or unrelated metadata changed: ' + fs
+PY
+ext="$base/macfuse_ext4.fs/Contents/Resources/newfs_linuxfs_ext4"
+ntfs="$base/macfuse_ntfs.fs/Contents/Resources/newfs_linuxfs_ntfs"
+rc=0
+"$ext" -v 'SPIKE LABEL' /dev/rdisk42s1 > "$T/actual" || rc=$?
+[ "$rc" = 29 ]
+printf '%s\n' -t ext4 -L 'SPIKE LABEL' /dev/rdisk42s1 > "$T/expected"
+cmp "$T/expected" "$T/actual"
+rc=0
+"$ntfs" -v SPIKETEST /dev/rdisk42s1 > "$T/actual" || rc=$?
+[ "$rc" = 30 ]
+printf '%s\n' -Q -L SPIKETEST /dev/disk42s1 > "$T/expected"
+cmp "$T/expected" "$T/actual"
+for wrapper in "$ext" "$ntfs"; do
+    for label in '' ABCDEFGHIJKL "$(printf 'BAD\nLABEL')"; do
+        rc=0
+        "$wrapper" -v "$label" /dev/rdisk42s1 > "$T/actual" 2>/dev/null || rc=$?
+        [ "$rc" = 2 ] && [ ! -s "$T/actual" ]
+    done
+    for device in /tmp/file.img /dev/rdisk42sx /dev/disk42s1 /dev/../dev/rdisk42; do
+        rc=0
+        "$wrapper" -v SPIKETEST "$device" > "$T/actual" 2>/dev/null || rc=$?
+        [ "$rc" = 2 ] && [ ! -s "$T/actual" ]
+    done
+    rc=0
+    "$wrapper" -F SPIKETEST /dev/rdisk42s1 > "$T/actual" 2>/dev/null || rc=$?
+    [ "$rc" = 2 ] && [ ! -s "$T/actual" ]
+done
+rm "$T/built/mkntfs"
+if sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/incomplete" --version 1 2>/dev/null; then
+    echo 'partial formatter build staged silently' >&2
+    exit 1
+fi
+printf '%s\n' 'formatter staging and argv contract passed'
