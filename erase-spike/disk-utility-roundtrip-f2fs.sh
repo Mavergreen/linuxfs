@@ -1,0 +1,41 @@
+#!/bin/sh
+# Round-trip a copy of the exported F2FS slice with the installed linuxfs.
+set -eu
+out="$PWD/erase-spike-out"
+img="$out/f2fs-roundtrip.img"
+[ -f "$out/f2fs.img.gz" ] && [ ! -e "$img" ] && [ ! -L "$img" ]
+/usr/bin/gzip -dc "$out/f2fs.img.gz" > "$img"
+point=$(mktemp -d /var/tmp/linuxfs-f2fs-roundtrip.XXXXXX)
+point=$(cd "$point" && pwd -P)
+underlying=$(/usr/bin/stat -f %d "$point")
+SETTLE_NOTES="$out/settle.txt"
+. tests/lib/settle.sh
+L=/usr/local/mavergreen/linuxfs/bin/linuxfs
+require_unmounted() {
+    for attempt in $(/usr/bin/jot 15); do
+        if [ "$(/usr/bin/stat -f %d "$point")" = "$underlying" ]; then return 0; fi
+        sleep 1
+    done
+    printf '%s\n' 'linuxfs unmount did not restore the underlying mountpoint' >&2
+    return 1
+}
+"$L" mount "$img" "$point"
+(
+    cd "$point"
+    [ "$(/usr/bin/stat -f %d .)" != "$underlying" ]
+    printf '%s\n' LINUXFS-ERASE > erase-check
+)
+settle "$point"
+"$L" unmount "$point"
+require_unmounted
+"$L" mount "$img" "$point"
+(
+    cd "$point"
+    [ "$(/usr/bin/stat -f %d .)" != "$underlying" ]
+    [ "$(cat erase-check)" = LINUXFS-ERASE ]
+)
+settle "$point"
+"$L" unmount "$point"
+require_unmounted
+/usr/bin/gzip "$img"
+printf '%s\n' 'F2FS linuxfs write/unmount/remount/read passed'

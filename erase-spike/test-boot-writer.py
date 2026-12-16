@@ -7,7 +7,7 @@ probe = __import__('image-device')
 scratch = __import__('check-boot-scratch')
 
 
-def exercise(authorize):
+def exercise(authorize, marker_offset=4096):
     calls = []
 
     def recorder(name):
@@ -23,7 +23,7 @@ def exercise(authorize):
         else:
             sys.exit('%s was not rejected' % label)
 
-    identity = scratch.observe_identity(scratch.marker())
+    identity = scratch.observe_identity(scratch.marker(), marker_offset=marker_offset)
     old_run = os.environ['LINUXFS_ERASE_SPIKE_RUN']
     os.environ['LINUXFS_ERASE_SPIKE_RUN'] = old_run + '0'
     try:
@@ -41,8 +41,13 @@ def exercise(authorize):
     rejected('boot disk', (boot, scratch.registry_id(boot)))
     rejected('stale IOMedia identity', (identity[0], '0x0'))
 
-    image, receipt = scratch.attach_alternate(scratch.marker())
+    marker = scratch.marker()
+    image, receipt = scratch.attach_alternate(marker, marker_offset=marker_offset)
     alternate = probe.verified_device(image, receipt)[len('/dev/'):]
+    with open('/dev/r' + alternate, 'rb') as raw:
+        raw.seek(marker_offset)
+        if raw.read(512)[:len(marker)] != marker:
+            sys.exit('wrong-transport fixture lacks the valid marker at the tested offset')
     rejected('marked image on wrong transport', (alternate, scratch.registry_id(alternate)))
     image, receipt = scratch.attach_alternate('not-the-scratch-marker')
     replacement = probe.verified_device(image, receipt)[len('/dev/'):]

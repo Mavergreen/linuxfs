@@ -1,0 +1,39 @@
+#!/usr/bin/python
+"""Run the recorder controls and one guarded real F2FS CLI Erase."""
+import re
+import subprocess
+import sys
+
+binding = __import__('disk-utility-identity')
+writer = __import__('boot-writer')
+controls = __import__('test-boot-writer')
+
+
+def run(receipt_path):
+    def checked_writer(expected, callback):
+        return writer.authorize(expected, callback, marker_offset=32768)
+
+    before = binding.identity()
+    match = re.match(r'^scratch=(disk[0-9]+) registry=(0x[0-9a-f]+) ', before)
+    if not match:
+        sys.exit('invalid scratch identity')
+    expected = match.groups()
+    controls.exercise(checked_writer, marker_offset=32768)
+    if binding.identity() != before:
+        sys.exit('fixed scratch changed during recorder controls')
+    with open(receipt_path, 'w') as receipt:
+        receipt.write(before + '\n')
+
+    def erase(name):
+        if binding.identity() != before:
+            sys.exit('fixed scratch changed immediately before CLI Erase')
+        return subprocess.call(['/usr/sbin/diskutil', 'eraseDisk', 'F2FS', 'SPIKETEST', 'GPT', '/dev/' + name],
+                               stdin=open('/dev/null'), close_fds=True)
+
+    return checked_writer(expected, erase)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 2:
+        sys.exit('usage: disk-utility-cli-f2fs.py SCRATCH-RECEIPT')
+    sys.exit(run(sys.argv[1]))

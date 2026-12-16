@@ -13,15 +13,17 @@ scratch_identity "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-app-identity.txt"
 /usr/bin/cmp "$out/ui-scratch.txt" "$out/ui-app-identity.txt"
 printf '%s' "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-run.txt"
 mode=${LINUXFS_GUI_ERASE_MODE:?missing test format}
-case "$mode" in ext4|ntfs) ;; *) exit 2 ;; esac
+case "$mode" in ext4|ntfs|f2fs) ;; *) exit 2 ;; esac
 printf '%s' "$mode" > "$out/ui-mode.txt"
 # Read the installed formatter tools. Do not replace any package payload.
 fsroot=/System/Library/Filesystems
 "$fsroot/macfuse_ext4.fs/Contents/Resources/mke2fs" -V > "$out/ui-formatter-versions.txt" 2>&1
 "$fsroot/macfuse_ntfs.fs/Contents/Resources/mkntfs" -V >> "$out/ui-formatter-versions.txt" 2>&1
+"$fsroot/macfuse_f2fs.fs/Contents/Resources/mkfs.f2fs" -V >> "$out/ui-formatter-versions.txt" 2>&1
 /usr/sbin/diskutil listFilesystems > "$out/ui-filesystems-registered.txt"
 grep -F 'Linux ext4 (linuxfs)' "$out/ui-filesystems-registered.txt"
 grep -F 'Windows NTFS (linuxfs)' "$out/ui-filesystems-registered.txt"
+grep -F 'Linux F2FS (linuxfs)' "$out/ui-filesystems-registered.txt"
 app="$out/EraseReadOnly.app"
 result="$out/ui-app-result.txt"
 app_id=dev.mavergreen.linuxfs.erase-readonly-spike

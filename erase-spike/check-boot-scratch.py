@@ -55,8 +55,8 @@ def registry_id(name):
     return matches[0].group(1)
 
 
-def observe_identity(marker):
-    name, _ = identify(marker)
+def observe_identity(marker, marker_offset=4096):
+    name, _ = identify(marker, marker_offset=marker_offset)
     return name, registry_id(name)
 
 
@@ -66,12 +66,12 @@ def exclusive(name):
     print('exclusive raw open succeeded (no writes)')
 
 
-def attach_alternate(contents):
+def attach_alternate(contents, marker_offset=4096):
     directory = tempfile.mkdtemp(prefix='linuxfs-boot-scratch-alt-', dir='/var/tmp')
     image, receipt = [os.path.join(directory, name) for name in ('alternate.raw', 'attach.plist')]
     with open(image, 'wb') as stream:
         stream.truncate(SIZE)
-        stream.seek(4096)
+        stream.seek(marker_offset)
         stream.write(contents)
     with open(receipt, 'w') as stream:
         subprocess.check_call(['/usr/bin/hdiutil', 'attach', '-nomount', '-imagekey',

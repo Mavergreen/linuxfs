@@ -8,7 +8,7 @@ if /usr/sbin/pkgutil --pkg-info "$id"; then
     echo 'guest already has a linuxfs receipt; refusing to test an upgrade' >&2
     exit 1
 fi
-for p in /usr/local/mavergreen/linuxfs /System/Library/Filesystems/macfuse_ext4.fs /System/Library/Filesystems/macfuse_ntfs.fs; do
+for p in /usr/local/mavergreen/linuxfs /System/Library/Filesystems/macfuse_ext4.fs /System/Library/Filesystems/macfuse_ntfs.fs /System/Library/Filesystems/macfuse_f2fs.fs; do
     [ ! -e "$p" ] && [ ! -L "$p" ] || { echo "unexpected pre-existing linuxfs path: $p" >&2; exit 1; }
 done
 (
@@ -19,4 +19,4 @@ done
 receipt=$(/usr/sbin/pkgutil --pkg-info "$id")
 printf '%s\n' "$receipt"
 [ "$(printf '%s\n' "$receipt" | /usr/bin/awk '/^version: / {print $2}')" = "$version" ]
-/usr/sbin/pkgutil --files "$id" | /usr/bin/grep -E '/(mke2fs|mkntfs|newfs_linuxfs_(ext4|ntfs))$'
+/usr/sbin/pkgutil --files "$id" | /usr/bin/grep -E '/(mke2fs|mkntfs|mkfs\.f2fs|newfs_linuxfs_(ext4|ntfs|f2fs))$'

@@ -7,9 +7,9 @@ probe = __import__('image-device')
 scratch = __import__('check-boot-scratch')
 
 
-def authorize(expected, writer):
+def authorize(expected, writer, marker_offset=4096):
     probe.require_guest()
-    if scratch.observe_identity(scratch.marker()) != expected:
+    if scratch.observe_identity(scratch.marker(), marker_offset=marker_offset) != expected:
         sys.exit('scratch marker, BSD name or IOMedia identity changed')
     # Do not hold a device FD over diskutil's exclusive open. The pinned QEMU
     # boot configuration presents the marked image on a fixed SATA port with

@@ -1,4 +1,4 @@
-name: Clean package install and Disk Utility Erase (spike)
+name: Clean package install and F2FS Erase (spike)
 on:
   push:
     branches: [spike/erase-registration]
@@ -33,7 +33,7 @@ jobs:
           b="$RUNNER_TEMP/mm-build"
           export MAVERICKS_BUILD_ROOT="$b" LINUX_HOST_SHARE="$HOME"
           export MAVERICKS_SOURCE_CACHE="$HOME/Library/Caches/mavericks-sources"
-          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9001"
+          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9002"
           sh -x build/linux-host.sh sh build/build-lkl-darwin.sh "$b/built"
           sh build/linux-host.sh sh build/build-formatters.sh "$b/built"
           sh tests/formatters-test.sh
@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [ext4, ntfs]
+        transport: [gui, cli]
     permissions:
       contents: read
       packages: write
@@ -102,11 +102,12 @@ jobs:
         env:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
-          LINUXFS_GUI_ERASE_MODE: '${{ matrix.mode }}'
+          LINUXFS_GUI_ERASE_MODE: 'f2fs'
+          LINUXFS_ERASE_TRANSPORT: '${{ matrix.transport }}'
           LINUXFS_GUI_PACKAGE_VERSION: '${{ needs.package.outputs.version }}'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
-          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_GUI_ERASE_MODE LINUXFS_GUI_PACKAGE_VERSION'
+          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_GUI_ERASE_MODE LINUXFS_GUI_PACKAGE_VERSION LINUXFS_ERASE_TRANSPORT'
           cache-after-prepare: 'false'
           prepare: |
             sudo -n -E /usr/bin/python -B -E - <<'PY'
@@ -129,24 +130,32 @@ jobs:
             mkdir -p erase-spike-out
             sh deps/install.sh >erase-spike-out/prerequisites.txt 2>&1 || { cat erase-spike-out/prerequisites.txt; exit 1; }
             sh erase-spike/disk-utility-install.sh >erase-spike-out/clean-install.txt 2>&1 || { cat erase-spike-out/clean-install.txt; exit 1; }
-            sh erase-spike/disk-utility-access.sh
-      - name: Verify exported filesystem independently on Linux
-        env:
-          FS: '${{ matrix.mode }}'
+            case "$LINUXFS_ERASE_TRANSPORT" in
+              gui) sh erase-spike/disk-utility-access.sh ;;
+              cli)
+                sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-cli-f2fs.py erase-spike-out/ui-scratch.txt > erase-spike-out/cli-erase.txt 2>&1 || { cat erase-spike-out/cli-erase.txt; exit 1; }
+                sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-export.py f2fs erase-spike-out/ui-scratch.txt > erase-spike-out/ui-export.txt 2>&1 || { cat erase-spike-out/ui-export.txt; exit 1; }
+                /usr/bin/gzip erase-spike-out/f2fs.img ;;
+              *) exit 2 ;;
+            esac
+            sh erase-spike/disk-utility-roundtrip-f2fs.sh > erase-spike-out/roundtrip.txt 2>&1 || { cat erase-spike-out/roundtrip.txt; exit 1; }
+      - name: Verify both exported F2FS images independently on Linux
         run: |
           set -eu
-          gzip -dc "erase-spike-out/$FS.img.gz" > "erase-spike-out/$FS.linux-check.img"
           export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
           docker build --progress=plain -t linuxfs-gate0-host build/linux-host
-          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/verify-format-linux.sh "$FS" "erase-spike-out/$FS.linux-check.img" raw >erase-spike-out/ui-linux-check.txt 2>&1 || {
-            cat erase-spike-out/ui-linux-check.txt >&2
-            exit 1
-          }
-          cat erase-spike-out/ui-linux-check.txt
+          for variant in f2fs f2fs-roundtrip; do
+            gzip -dc "erase-spike-out/$variant.img.gz" > "erase-spike-out/$variant.linux-check.img"
+            LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/disk-utility-check-f2fs.sh "erase-spike-out/$variant.linux-check.img" >"erase-spike-out/$variant-check.txt" 2>&1 || {
+              cat "erase-spike-out/$variant-check.txt" >&2
+              exit 1
+            }
+            cat "erase-spike-out/$variant-check.txt"
+          done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: disk-utility-${{ matrix.mode }}
+          name: f2fs-erase-${{ matrix.transport }}
           path: |
             erase-spike-out/*.txt
             erase-spike-out/*.png
