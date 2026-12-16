@@ -135,8 +135,15 @@ on inspectFormatOptions(diskWindow, formatName)
         if (count formatItems) is not 1 then error "missing unique format choice: " & formatName
         click item 1 of formatItems
         if (value of formatPopup) is not formatName then error "format choice did not stick: " & formatName
-        set value of labelField to "SPIKETEST"
-        if (value of labelField) is not "SPIKETEST" then error "Erase label did not stick"
+        -- AXValue alone read back correctly in 49888501345, but the guest
+        -- mounted both results as Untitled. Commit an actual field edit.
+        click labelField
+        if (frontmost of process "Disk Utility") is not true or (focused of labelField) is not true then error "Erase label field did not take focus"
+        keystroke "a" using command down
+        keystroke "SPIKETEST"
+        if not my exactText(value of labelField, "SPIKETEST") then error "typed Erase label did not stick"
+        key code 48 -- Tab commits the edit without invoking a button.
+        if (focused of labelField) is true or not my exactText(value of labelField, "SPIKETEST") then error "Erase label did not commit on focus loss"
         set reportText to "Verified choice: " & formatName & " / SPIKETEST" & linefeed
     end tell
     return reportText
