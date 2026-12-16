@@ -24,7 +24,8 @@ V="$UP-mavericks.1"
 P=".$LINUXFS_PREFIX"
 
 mkdir -p "$T/built"
-for f in lklfuse linuxfs-probe linuxfs-open linuxfs-fs linuxfs-helper linuxfs-agent linuxfs-volicon linuxfs-mountd; do printf '#!/bin/sh\n' > "$T/built/$f"; chmod 775 "$T/built/$f"; done
+for f in lklfuse linuxfs-probe linuxfs-open linuxfs-fs linuxfs-helper linuxfs-agent linuxfs-volicon linuxfs-mountd mke2fs mkntfs; do printf '#!/bin/sh\n' > "$T/built/$f"; chmod 775 "$T/built/$f"; done
+for f in mke2fs.conf e2fsprogs-COPYING ntfs-3g-COPYING ntfs-3g-COPYING.LIB; do printf 'formatter fixture\n' > "$T/built/$f"; done
 sh "$REPO_ROOT/build/stage.sh" --built "$T/built" --out "$T/stage" --version "$V" > "$T/log" 2>&1 ||
   { cat "$T/log" >&2; echo "FAIL: stage.sh refused the fixtures" >&2; exit 1; }
 sh "$REPO_ROOT/build/package.sh" --stage "$T/stage" --version "$V" --out "$T/dist" > "$T/log" 2>&1 ||
@@ -128,6 +129,13 @@ while IFS='	' read -r fs ptype bundle ftn pers fsname sub; do
     grep -qxF "$b/Resources/$prog	100755	0/0" "$T/list" || fail "the payload lacks $b/Resources/$prog (0755)"
   done
 done < "$T/names"
+for format in ext4:mke2fs ntfs:mkntfs; do
+  fs=${format%%:*}; formatter=${format#*:}
+  b=$S/macfuse_$fs.fs/Contents/Resources
+  for prog in "newfs_linuxfs_$fs" "$formatter"; do
+    grep -qxF "$b/$prog	100755	0/0" "$T/list" || fail "the payload lacks $b/$prog (0755)"
+  done
+done
 [ "$(grep -o "^$S/[^/]*\.fs/" "$T/list" | sort -u | tr '\n' ' ')" = "$(printf '%s\n' "$names" | cut -f3 | sort | sed "s|^|$S/|; s|\$|.fs/|" | tr '\n' ' ')" ] ||
   fail "the payload's bundles are not exactly the six macfuse_<fs>.fs"
 # spec: build/package.sh -- the fs-bundles test hook must not leak into a shipping build
@@ -168,7 +176,13 @@ p = d["FSPersonalities"][pers]
 need(p["FSMountExecutable"] == "mount_" + bundle, "FSMountExecutable")
 need(p["FSName"] == fsname, "FSName is %r, want %s" % (p["FSName"], fsname))
 need(p["FSSubType"] == int(sub), "FSSubType is %r, want %s" % (p["FSSubType"], sub))
-for k in p: need(not k.startswith(("FSFormat", "FSVerification", "FSRepair")), "unexpected key " + k)
+for k in p: need(not k.startswith(("FSVerification", "FSRepair")), "unexpected key " + k)
+masks = {"ext4": "0FC63DAF-8483-4772-8E79-3D69D8477DE4", "ntfs": "Windows_NTFS"}
+if fs in masks:
+    need(p["FSFormatExecutable"] == "newfs_linuxfs_" + fs, "FSFormatExecutable")
+    need(p["FSFormatArguments"] == "" and p["FSFormatContentMask"] == masks[fs], "format arguments or mask")
+else:
+    need(not any(k.startswith("FSFormat") for k in p), "unexpected format support on " + fs)
 mt = d["FSMediaTypes"]
 want = {"ntfs": ["EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", "Windows_NTFS", "Partitionless"],
         "apfs": ["7C3457EF-0000-11AA-AA11-00306543ECAC", "Partitionless"]}.get(fs,

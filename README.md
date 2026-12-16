@@ -29,6 +29,12 @@ linuxfs help
 - xfs
 - f2fs
 
+### Erase as ext4 or NTFS
+
+In Disk Utility’s Erase format list, choose **Linux ext4 (linuxfs)** or **Windows NTFS (linuxfs)**.
+Use a short uppercase ASCII volume name such as `ARCHIVE`. Erase destroys the target’s existing data.
+Formatting as NTFS does not change which driver mounts NTFS volumes.
+
 ### Encrypted APFS
 
 Connecting one shows the Mac's own password dialog.
