@@ -18,6 +18,12 @@ cat > "$T/built/mkntfs" <<'EOF'
 printf '%s\n' "$@"
 exit 30
 EOF
+cat > "$T/built/mkfs.f2fs" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@"
+exit 31
+EOF
+printf 'fixture notice\n' > "$T/built/f2fs-tools-COPYING"
 printf '[defaults]\n' > "$T/built/mke2fs.conf"
 printf 'fixture notice\n' > "$T/built/e2fsprogs-COPYING"
 printf 'fixture notice\n' > "$T/built/ntfs-3g-COPYING"
@@ -29,7 +35,8 @@ python_cmd=$(command -v python3 || command -v python)
 "$python_cmd" - "$base" "$T/mount-only" <<'PY'
 import os, plistlib, sys
 expected = {'ext4': ('ext4', '0FC63DAF-8483-4772-8E79-3D69D8477DE4'),
-            'ntfs': ('NTFS-linuxfs', 'Windows_NTFS')}
+            'ntfs': ('NTFS-linuxfs', 'Windows_NTFS'),
+            'f2fs': ('F2FS', '0FC63DAF-8483-4772-8E79-3D69D8477DE4')}
 
 def load(path):
     if hasattr(plistlib, 'load'):
@@ -46,13 +53,13 @@ for fs in ('ext4', 'ntfs', 'btrfs', 'xfs', 'f2fs', 'apfs'):
         formatter = 'newfs_linuxfs_' + fs
         assert keys.get('FSFormatExecutable') == formatter, 'missing ' + formatter
         resources = os.path.join(sys.argv[1], bundle, 'Resources')
-        for name in (formatter, {'ext4': 'mke2fs', 'ntfs': 'mkntfs'}[fs]):
+        for name in (formatter, {'ext4': 'mke2fs', 'ntfs': 'mkntfs', 'f2fs': 'mkfs.f2fs'}[fs]):
             assert os.access(os.path.join(resources, name), os.X_OK), name
         assert keys.pop('FSFormatExecutable') == formatter
         assert keys.pop('FSFormatArguments') == ''
         assert keys.pop('FSFormatContentMask') == mask
-        assert keys.pop('FSFormatMinimumSize') == 16777216
-        assert keys.pop('FSFormatMaximumSize') > 68719476736
+        assert keys.pop('FSFormatMinimumSize') == (134217728 if fs == 'f2fs' else 16777216)
+        assert keys.pop('FSFormatMaximumSize') == (68719476736 if fs == 'f2fs' else 17592186044416)
     assert current == original, 'mount or unrelated metadata changed: ' + fs
 PY
 ext="$base/macfuse_ext4.fs/Contents/Resources/newfs_linuxfs_ext4"
@@ -67,7 +74,13 @@ rc=0
 [ "$rc" = 30 ]
 printf '%s\n' -Q -L SPIKETEST /dev/disk42s1 > "$T/expected"
 cmp "$T/expected" "$T/actual"
-for wrapper in "$ext" "$ntfs"; do
+f2fs="$base/macfuse_f2fs.fs/Contents/Resources/newfs_linuxfs_f2fs"
+rc=0
+"$f2fs" -v SPIKETEST /dev/rdisk42s1 > "$T/actual" || rc=$?
+[ "$rc" = 31 ]
+printf '%s\n' -t 0 -l SPIKETEST /dev/rdisk42s1 > "$T/expected"
+cmp "$T/expected" "$T/actual"
+for wrapper in "$ext" "$ntfs" "$f2fs"; do
     for label in '' ABCDEFGHIJKL "$(printf 'BAD\nLABEL')"; do
         rc=0
         "$wrapper" -v "$label" /dev/rdisk42s1 > "$T/actual" 2>/dev/null || rc=$?
@@ -85,7 +98,7 @@ for wrapper in "$ext" "$ntfs"; do
     [ "$rc" = 2 ] || { echo 'invalid -F flag did not exit 2' >&2; exit 1; }
     [ ! -s "$T/actual" ] || { echo 'invalid -F flag reached formatter' >&2; exit 1; }
 done
-rm "$T/built/mkntfs"
+rm "$T/built/f2fs-tools-COPYING"
 if sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/incomplete" --version 1 2>/dev/null; then
     echo 'partial formatter build staged silently' >&2
     exit 1

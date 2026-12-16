@@ -13,6 +13,7 @@ Everything baked into Linux Filesystems for Mavericks, where it is pinned and wh
 | Mavergreen macFUSE (run time, `--requires macfuse>=5.5.0-mavericks.4`) | not baked in; the floor is `MACFUSE_MIN` in `build/package.sh` (it carries the single-threaded-loop fix; lklfuse ending on SIGTERM on 10.9 is LKL's setjmp mask, patch 0011, so `.2` and `.3` with it are untested; the before-login mount itself needs `.2`, tools/fs.c's gate; lklfuse finds names exactly, with no directory scan, only on `.5` or later, which it detects from the installed version and otherwise scans, patch 0012), kept at or below the pin so a linuxfs update never waits on macfuse's updater | the pkg's preinstall refuses a volume without it, or with an older one | none |
 | e2fsprogs (`mke2fs` and its built-in libraries, ext4 Erase) | `components/e2fsprogs/version`: the release tarball version and SHA-256 | manual pin | a repackage |
 | NTFS-3G (`mkntfs` and its static `libntfs-3g`, NTFS Erase only) | `components/ntfs-3g/version`: the version, source commit and SHA-256 | manual pin | a repackage |
+| f2fs-tools (`mkfs.f2fs`, F2FS Erase only) | `components/f2fs-tools/version`: the source archive version and SHA-256 | manual pin | a repackage |
 | The Linux build container (kbuild, mkfs and fsck tools, FUSE; `build/linux-host.sh` locally, `release.yml` and `on-mavericks.yml` in CI) | `build/linux-host/Dockerfile`: `debian:trixie-slim` by digest | Renovate's dockerfile manager | none by itself: the next release builds in it |
 | MacOSX10.9 SDK, stevedore, the compat guard, packaging, signing and release scripts | `Mavergreen/shipyard@v1` | the github-actions manager tracks the tag | none by itself |
 
@@ -34,6 +35,7 @@ files only. A change there is a repackage cut deliberately (`workflow_dispatch` 
 - clang22: components/clang22/version
 - e2fsprogs: components/e2fsprogs/version
 - ntfs-3g: components/ntfs-3g/version
+- f2fs-tools: components/f2fs-tools/version
 
 ## Versioning
 
