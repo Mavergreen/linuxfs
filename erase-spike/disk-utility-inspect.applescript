@@ -10,17 +10,40 @@ on run
                     set windowName to name of window 1
                     set directControls to get UI elements of window 1
                     set controlCount to count of directControls
+                    set selectedText to my selectScratch(window 1)
                     set controlReport to my describeChildren(window 1, 0)
                 end tell
             end tell
         end timeout
         if controlCount is 0 then error "window has no direct Accessibility children"
-        set reportText to "OK: " & windowName & "; " & controlCount & " direct controls" & linefeed & controlReport
+        set reportText to "OK: " & windowName & "; " & controlCount & " direct controls" & linefeed & "Selected: " & selectedText & linefeed & controlReport
     on error errorText number errorNumber
         set reportText to "ERROR " & errorNumber & ": " & errorText
     end try
     do shell script "/usr/bin/printf '%s\\n' " & quoted form of reportText & " > " & quoted form of (resultPath & ".tmp") & " && /bin/mv " & quoted form of (resultPath & ".tmp") & " " & quoted form of resultPath
 end run
+
+-- For this probe, select the measured scratch row only. Do not invoke a button.
+on selectScratch(diskWindow)
+    set diskLabel to "268.4 MB QEMU HARDDISK Media"
+    tell application "System Events"
+        set diskOutline to outline 1 of scroll area 1 of splitter group 1 of diskWindow
+        set matchingIndexes to {}
+        repeat with i from 1 to (count rows of diskOutline)
+            if exists static text 1 of row i of diskOutline then
+                if (value of static text 1 of row i of diskOutline as text) is diskLabel then set end of matchingIndexes to i as integer
+            end if
+        end repeat
+        if (count matchingIndexes) is not 1 then error "scratch row is absent or ambiguous"
+        set scratchIndex to item 1 of matchingIndexes
+        set selected of row scratchIndex of diskOutline to true
+        set selectedRows to (get rows of diskOutline whose selected is true)
+        if (count selectedRows) is not 1 then error "expected only one selected row"
+        set selectedLabel to value of static text 1 of item 1 of selectedRows as text
+        if selectedLabel is not diskLabel then error "selected row is not the scratch row"
+        return selectedLabel
+    end tell
+end selectScratch
 
 on describeChildren(parentElement, depth)
     set reportText to ""
