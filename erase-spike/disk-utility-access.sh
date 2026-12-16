@@ -25,7 +25,7 @@ scratch_identity > "$out/ui-scratch.txt"
 printf '268.4 MB QEMU HARDDISK LFS%s Media' "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-expected-row.txt"
 # Register product metadata with a refusing stand-in. The app does not invoke Erase.
 stage=$(mktemp -d /var/tmp/linuxfs-ui-stage.XXXXXX)
-sh build/fs-bundles.sh --version 0 --out "$stage"
+sh build/fs-bundles.sh --version 0 --out "$stage" --with-formatters
 for fs in ext4 ntfs; do
     src="$stage/macfuse_$fs.fs"
     dst="/System/Library/Filesystems/macfuse_$fs.fs"
@@ -37,6 +37,8 @@ for fs in ext4 ntfs; do
     sudo -n /usr/sbin/chown -R root:wheel "$dst"
 done
 /usr/sbin/diskutil listFilesystems > "$out/ui-filesystems-registered.txt"
+grep -F 'Linux ext4 (linuxfs)' "$out/ui-filesystems-registered.txt"
+grep -F 'Windows NTFS (linuxfs)' "$out/ui-filesystems-registered.txt"
 app="$out/EraseReadOnly.app"
 result="$out/ui-app-result.txt"
 app_id=dev.mavergreen.linuxfs.erase-readonly-spike
@@ -75,6 +77,6 @@ else
 fi
 "$aqua" /usr/sbin/screencapture -x "$out/disk-utility.png" || :
 /bin/cat "$out/ui-after.txt"
-grep -q '^OK:' "$out/ui-after.txt"
 scratch_identity > "$out/ui-scratch-after.txt"
 /usr/bin/cmp "$out/ui-scratch.txt" "$out/ui-scratch-after.txt"
+grep -q '^OK:' "$out/ui-after.txt"
