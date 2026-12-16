@@ -13,6 +13,8 @@ on run
                     set controlCount to count of directControls
                     set selectedText to my selectScratch(window 1, expectedLabel)
                     my revealErasePane(window 1)
+                    my dismissUnreadableDiskAlert()
+                    set frontmost to true
                     set formatReport to my inspectFormatOptions(window 1)
                     set controlReport to my describeChildren(window 1, 0)
                 end tell
@@ -64,6 +66,36 @@ on revealErasePane(diskWindow)
     end tell
 end revealErasePane
 
+-- The unformatted scratch disk may put a notification window over Disk Utility.
+-- Dismiss only the measured three-button alert, using Ignore, never Initialize or Eject.
+on dismissUnreadableDiskAlert()
+    tell application "System Events"
+        set ignoreButtons to {}
+        repeat with ownerName in {"UserNotificationCenter", "DiskArbitrationAgent"}
+            if exists process (ownerName as text) then
+                repeat with alertWindow in (get windows of process (ownerName as text))
+                    if my hasUnreadableText(alertWindow, 0) then
+                        if (exists button "Initialize…" of alertWindow) and (exists button "Eject" of alertWindow) and (exists button "Ignore" of alertWindow) then set end of ignoreButtons to button "Ignore" of alertWindow
+                    end if
+                end repeat
+            end if
+        end repeat
+        if (count ignoreButtons) > 1 then error "ambiguous unreadable-disk alerts"
+        if (count ignoreButtons) is 1 then perform action "AXPress" of item 1 of ignoreButtons
+    end tell
+end dismissUnreadableDiskAlert
+
+on hasUnreadableText(containerElement, depth)
+    if depth > 4 then return false
+    tell application "System Events"
+        repeat with childElement in (get UI elements of containerElement)
+            if (role of childElement is "AXStaticText") and ((value of childElement as text) is "The disk you inserted was not readable by this computer.") then return true
+            if my hasUnreadableText(childElement, depth + 1) then return true
+        end repeat
+    end tell
+    return false
+end hasUnreadableText
+
 on inspectFormatOptions(diskWindow)
     set reportText to ""
     tell application "System Events"
@@ -73,7 +105,11 @@ on inspectFormatOptions(diskWindow)
         if (name of labelField) is not "Name:" then error "unexpected Erase label field"
         repeat with filesystem in {"Linux ext4 (linuxfs)", "Windows NTFS (linuxfs)"}
             set formatName to filesystem as text
-            click formatPopup
+            perform action "AXPress" of formatPopup
+            repeat 10 times
+                if exists menu 1 of formatPopup then exit repeat
+                delay 0.2
+            end repeat
             set formatItems to (get menu items of menu 1 of formatPopup whose name is formatName)
             if (count formatItems) is not 1 then error "missing unique format choice: " & formatName
             click item 1 of formatItems
