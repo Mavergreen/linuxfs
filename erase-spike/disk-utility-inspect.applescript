@@ -37,7 +37,12 @@ on selectScratch(diskWindow)
         if (count matchingIndexes) is not 1 then error "scratch row is absent or ambiguous"
         set scratchIndex to item 1 of matchingIndexes
         set selected of row scratchIndex of diskOutline to true
-        set selectedRows to (get rows of diskOutline whose selected is true)
+        -- Selecting a disk changes the title, so resolve the window again.
+        tell process "Disk Utility"
+            if (count windows) is not 1 then error "expected one Disk Utility window after selection"
+            set currentOutline to outline 1 of scroll area 1 of splitter group 1 of window 1
+        end tell
+        set selectedRows to (get rows of currentOutline whose selected is true)
         if (count selectedRows) is not 1 then error "expected only one selected row"
         set selectedLabel to value of static text 1 of item 1 of selectedRows as text
         if selectedLabel is not diskLabel then error "selected row is not the scratch row"
