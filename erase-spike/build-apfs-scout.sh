@@ -21,7 +21,8 @@ cat > "$work/darwin-cc" <<EOF
 exec "$cl/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$sdk" -fuse-ld=lld "\$@"
 EOF
 chmod +x "$work/darwin-cc"
-make -j4 -C mkapfs CC="$work/darwin-cc" AR="$cl/bin/llvm-ar" GIT_COMMIT="$pin"
+short_pin=$(printf '%s' "$pin" | cut -c 1-8)
+make -j4 -C mkapfs CC="$work/darwin-cc" AR="$cl/bin/llvm-ar" GIT_COMMIT="$short_pin"
 install -m 755 mkapfs/mkapfs "$out/"
 "$cl/bin/llvm-otool" -L "$out/mkapfs"
 "$cl/bin/llvm-otool" -l "$out/mkapfs" | grep -A4 LC_VERSION_MIN_MACOSX
