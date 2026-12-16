@@ -2,7 +2,7 @@ name: Clean package install and Disk Utility Erase (spike)
 on:
   push:
     branches: [spike/erase-registration]
-    paths: ['.github/workflows/disk-utility-spike.yml', 'erase-spike/disk-utility-*']
+    paths: ['.github/workflows/disk-utility-spike.yml', 'erase-spike/disk-utility-*', 'tests/package-test.sh']
 
 jobs:
   package:
