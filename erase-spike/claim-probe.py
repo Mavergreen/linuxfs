@@ -33,6 +33,8 @@ def run(image, receipt):
     disk_create = bind(da, 'DADiskCreateFromBSDName', p, p, p, c.c_char_p)
     claim = bind(da, 'DADiskClaim', None, p, uint, release, p, answer, p)
     dissenter = bind(da, 'DADissenterCreate', p, p, uint, p)
+    status = bind(da, 'DADissenterGetStatus', uint, p)
+    is_claimed = bind(da, 'DADiskIsClaimed', c.c_ubyte, p)
     unclaim = bind(da, 'DADiskUnclaim', None, p)
     pump = bind(cf, 'CFRunLoopRunInMode', c.c_int32, p, c.c_double, c.c_ubyte)
     mode = p.in_dll(cf, 'kCFRunLoopDefaultMode')
@@ -47,7 +49,7 @@ def run(image, receipt):
 
     @answer
     def complete(disk, error, context):
-        result.append(not error)
+        result.append(status(error) if error else 0)
 
     @release
     def refuse(disk, context):
@@ -55,12 +57,15 @@ def run(image, receipt):
         sys.stdout.flush()
         return dissenter(None, 0xf8da0002, None)  # kDAReturnBusy
 
+    print('Disk Arbitration is claimed before request: %s' % bool(is_claimed(disk)))
     claim(disk, 0, refuse, None, complete, None)
     end = time.time() + 10
     while not result and time.time() < end:
         pump(mode, 0.1, 0)
-    if result != [True]:
-        sys.exit('Disk Arbitration claim failed or timed out')
+    if not result:
+        sys.exit('Disk Arbitration claim callback timed out')
+    if result[0]:
+        sys.exit('Disk Arbitration claim denied: %#010x' % result[0])
     print('Disk Arbitration claim acquired')
     sys.stdout.flush()
     try:

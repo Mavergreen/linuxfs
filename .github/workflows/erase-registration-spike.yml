@@ -1,4 +1,4 @@
-name: Disk Arbitration guard diagnostic (no Erase)
+name: Boot-attached scratch guard diagnostic (no Erase)
 on:
   push:
     branches: [spike/erase-registration]
@@ -13,6 +13,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
+      - uses: actions/checkout@v7
+        with:
+          repository: Mavergreen/mavericks-vm
+          ref: d8b1ff506d73022ca50640d247bb17824ea03672
+          path: .github/mvm-spike
+          persist-credentials: false
       - name: Create one-time guest credential on the Linux runner
         id: credential
         run: |
@@ -20,7 +26,11 @@ jobs:
           nonce=$(openssl rand -hex 32)
           echo "::add-mask::$nonce"
           printf 'nonce=%s\n' "$nonce" >> "$GITHUB_OUTPUT"
-      - uses: Mavergreen/mavericks-vm@v1
+      - name: Attach a fresh scratch image to the VM boot configuration
+        env:
+          LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
+        run: python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
+      - uses: ./.github/mvm-spike
         env:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
@@ -46,17 +56,12 @@ jobs:
             set -eu
             mkdir -p erase-spike-out
             rc=0
-            sudo -n -E /usr/bin/python -B -E erase-spike/check-claim.py baseline >erase-spike-out/baseline.txt 2>&1 || rc=$?
-            cat erase-spike-out/baseline.txt
-            test "$rc" = 1
-            grep -Fx 'guard failed: diskutil eject succeeded' erase-spike-out/baseline.txt
-            rc=0
-            sudo -n -E /usr/bin/python -B -E erase-spike/check-claim.py claim >erase-spike-out/claim.txt 2>&1 || rc=$?
-            cat erase-spike-out/claim.txt
+            sudo -n -E /usr/bin/python -B -E erase-spike/check-boot-scratch.py >erase-spike-out/boot-scratch.txt 2>&1 || rc=$?
+            cat erase-spike-out/boot-scratch.txt
             exit "$rc"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: claim-diagnostic
+          name: boot-scratch-diagnostic
           path: erase-spike-out/
           if-no-files-found: error
