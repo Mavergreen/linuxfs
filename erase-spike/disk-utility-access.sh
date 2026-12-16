@@ -12,15 +12,16 @@ import sys
 sys.path.insert(0, 'erase-spike')
 scratch = __import__('check-boot-scratch')
 scratch.probe.require_guest()
-name, info = scratch.identify(scratch.marker())
+name, info = scratch.identify(scratch.marker(), marker_offset=32768)
 expected_media = 'QEMU HARDDISK LFS' + os.environ['LINUXFS_ERASE_SPIKE_RUN'] + ' Media'
 if info['MediaName'] != expected_media:
     sys.exit('unique model not recognized: %r (expected %r)' % (info['MediaName'], expected_media))
-print('scratch=%s registry=%s bytes=%s media=%s boot=%s' % (
-    name, scratch.registry_id(name), info['TotalSize'], info['MediaName'], scratch.boot_disk()))
+print('scratch=%s registry=%s bytes=%s media=%s boot=%s content=%s' % (
+    name, scratch.registry_id(name), info['TotalSize'], info['MediaName'], scratch.boot_disk(), info.get('Content')))
 PY
 }
 scratch_identity > "$out/ui-scratch.txt"
+/usr/sbin/diskutil listFilesystems > "$out/ui-filesystems-before.txt"
 printf '268.4 MB QEMU HARDDISK LFS%s Media' "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-expected-row.txt"
 # Register product metadata with a refusing stand-in. The app does not invoke Erase.
 stage=$(mktemp -d /var/tmp/linuxfs-ui-stage.XXXXXX)
@@ -35,6 +36,7 @@ for fs in ext4 ntfs; do
     sudo -n /usr/bin/ditto "$src" "$dst"
     sudo -n /usr/sbin/chown -R root:wheel "$dst"
 done
+/usr/sbin/diskutil listFilesystems > "$out/ui-filesystems-registered.txt"
 app="$out/EraseReadOnly.app"
 result="$out/ui-app-result.txt"
 app_id=dev.mavergreen.linuxfs.erase-readonly-spike

@@ -18,7 +18,7 @@ def marker():
     return 'linuxfs-scratch:' + os.environ['LINUXFS_ERASE_SPIKE_NONCE']
 
 
-def identify(marker):
+def identify(marker, marker_offset=4096):
     boot = boot_disk()
     names = probe.plist(['/usr/sbin/diskutil', 'list', '-plist'])['WholeDisks']
     candidates = []
@@ -34,7 +34,7 @@ def identify(marker):
         raw = '/dev/r' + name
         fd = os.open(raw, os.O_RDONLY | os.O_NOFOLLOW)
         try:
-            os.lseek(fd, 4096, os.SEEK_SET)
+            os.lseek(fd, marker_offset, os.SEEK_SET)
             sector = os.read(fd, 512)
         finally:
             os.close(fd)
