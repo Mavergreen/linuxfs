@@ -25,8 +25,12 @@ sudo -n -E /usr/bin/python -B -E erase-spike/test-product-erase.py "$fs"
 
 L=/usr/local/mavergreen/linuxfs/bin/linuxfs
 img="$PWD/$out/$fs.img"
+gzip -c "$img" > "$out/$fs.raw.img.gz"
 point=$(mktemp -d /var/tmp/linuxfs-formatted.XXXXXX)
+point=$(cd "$point" && pwd -P)
 underlying=$(/usr/bin/stat -f %d "$point")
+SETTLE_NOTES="$PWD/$out/settle.txt"
+. tests/lib/settle.sh
 "$L" mount "$img" "$point"
 (
     # Pin the mounted directory itself, not a pathname that could fall through
@@ -35,6 +39,7 @@ underlying=$(/usr/bin/stat -f %d "$point")
     [ "$(/usr/bin/stat -f %d .)" != "$underlying" ]
     printf '%s\n' LINUXFS-ERASE > erase-check
 )
+settle "$point"
 "$L" unmount "$point"
 "$L" mount "$img" "$point"
 (
@@ -42,6 +47,7 @@ underlying=$(/usr/bin/stat -f %d "$point")
     [ "$(/usr/bin/stat -f %d .)" != "$underlying" ]
     [ "$(cat erase-check)" = LINUXFS-ERASE ]
 )
+settle "$point"
 "$L" unmount "$point"
 gzip "$img"
 printf '%s\n' 'linuxfs remount and write/read passed'

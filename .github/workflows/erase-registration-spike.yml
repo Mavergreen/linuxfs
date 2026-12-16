@@ -90,16 +90,25 @@ jobs:
             checked install.txt sh deps/install.sh
             checked product-erase.txt sh erase-spike/test-product.sh
       - name: Linux verifies type, label, filesystem health and test file
+        if: always()
         env:
           FS: '${{ matrix.fs }}'
         run: |
           set -eu
-          gzip -dk "erase-spike-out/$FS.img.gz"
-          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/verify-format-linux.sh "$FS" "erase-spike-out/$FS.img" >erase-spike-out/linux-check.txt 2>&1 || {
-            cat erase-spike-out/linux-check.txt >&2
-            exit 1
+          test -f "erase-spike-out/$FS.raw.img.gz"
+          verify() {
+            variant=$1 mode=$2
+            # The regular image may still be in the copied-back workspace after a guest failure.
+            gzip -dc "erase-spike-out/$variant.img.gz" > "erase-spike-out/$variant.linux-check.img"
+            LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/verify-format-linux.sh "$FS" "erase-spike-out/$variant.linux-check.img" "$mode" >"erase-spike-out/linux-$mode.txt" 2>&1 || {
+              cat "erase-spike-out/linux-$mode.txt" >&2
+              return 1
+            }
+            cat "erase-spike-out/linux-$mode.txt"
           }
-          cat erase-spike-out/linux-check.txt
+          verify "$FS.raw" raw
+          test -f "erase-spike-out/$FS.img.gz"
+          verify "$FS" roundtrip
       - uses: actions/upload-artifact@v7
         if: always()
         with:
