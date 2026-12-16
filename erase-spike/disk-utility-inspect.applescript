@@ -137,7 +137,16 @@ on inspectFormatOptions(diskWindow, formatName)
         if (value of formatPopup) is not formatName then error "format choice did not stick: " & formatName
         -- AXValue alone read back correctly in 49888501345, but the guest
         -- mounted both results as Untitled. Commit an actual field edit.
-        click labelField
+        if (frontmost of process "Disk Utility") is not true then error "Disk Utility lost frontmost status"
+        try
+            set value of attribute "AXFocused" of labelField to true
+        end try
+        repeat 12 times
+            if (focused of labelField) is true then exit repeat
+            if (frontmost of process "Disk Utility") is not true then error "Disk Utility lost frontmost status during Tab navigation"
+            key code 48 -- Focus navigation only; never Return or Space.
+            delay 0.15
+        end repeat
         if (frontmost of process "Disk Utility") is not true or (focused of labelField) is not true then error "Erase label field did not take focus"
         keystroke "a" using command down
         keystroke "SPIKETEST"
