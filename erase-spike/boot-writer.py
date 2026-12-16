@@ -20,7 +20,7 @@ def authorize(expected, writer):
 
 def main(fs):
     probe.require_guest()
-    if fs not in ('ext4', 'ntfs'):
+    if fs not in ('ext4', 'ntfs', 'f2fs'):
         sys.exit('unexpected Erase format')
     expected = scratch.observe_identity(scratch.marker())
     device = '/dev/' + expected[0]
@@ -46,5 +46,5 @@ def main(fs):
 
 if __name__ == '__main__':
     if len(sys.argv) != 2:
-        sys.exit('usage: boot-writer.py ext4|ntfs')
+        sys.exit('usage: boot-writer.py ext4|ntfs|f2fs')
     sys.exit(main(sys.argv[1]))

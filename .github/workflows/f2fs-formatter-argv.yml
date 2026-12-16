@@ -1,0 +1,69 @@
+name: F2FS Erase argument probe (refusing formatter)
+on:
+  push:
+    branches: [spike/erase-registration]
+    paths: ['.github/workflows/f2fs-formatter-argv.yml']
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v7
+        with:
+          repository: Mavergreen/mavericks-vm
+          ref: d8b1ff506d73022ca50640d247bb17824ea03672
+          path: .github/mvm-spike
+          persist-credentials: false
+      - name: Create one-time guest credential
+        id: credential
+        run: |
+          set -eu
+          nonce=$(openssl rand -hex 32)
+          echo "::add-mask::$nonce"
+          printf 'nonce=%s\n' "$nonce" >> "$GITHUB_OUTPUT"
+      - name: Attach a fresh fixed scratch disk, as in the reviewed CLI probe
+        env:
+          LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
+        run: python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
+      - uses: ./.github/mvm-spike
+        env:
+          LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
+          LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE'
+          cache-after-prepare: 'false'
+          prepare: |
+            sudo -n -E /usr/bin/python -B -E - <<'PY'
+            import os, re, sys
+            run = os.environ['LINUXFS_ERASE_SPIKE_RUN']
+            nonce = os.environ['LINUXFS_ERASE_SPIKE_NONCE']
+            if not re.match(r'^[0-9]+-[0-9]+\Z', run) or not re.match(r'^[0-9a-f]{64}\Z', nonce):
+                sys.exit('invalid CI guest credential')
+            fd = os.open('/var/db/linuxfs-erase-spike-' + run,
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0600)
+            with os.fdopen(fd, 'w') as stream:
+                stream.write(nonce)
+            PY
+          copyback: 'true'
+          debug-on-error: true
+          run: |
+            set -eu
+            mkdir -p erase-spike-out
+            sudo -n -E /usr/bin/python -B -E erase-spike/test-boot-writer.py > erase-spike-out/writer-guard.txt 2>&1 || {
+              cat erase-spike-out/writer-guard.txt >&2
+              exit 1
+            }
+            sh erase-spike/invoke.sh f2fs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: f2fs-formatter-argv
+          path: erase-spike-out/
+          if-no-files-found: warn

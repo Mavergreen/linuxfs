@@ -1,15 +1,18 @@
 #!/bin/sh
 # Throwaway metadata probe. Stages bundles only; never installs or formats.
 set -eu
-[ "$#" -eq 2 ] || { echo "usage: $0 FS-BUNDLES-SCRIPT NEW-STAGING-DIRECTORY" >&2; exit 2; }
+[ "$#" -ge 2 ] && [ "$#" -le 3 ] || { echo "usage: $0 FS-BUNDLES-SCRIPT NEW-STAGING-DIRECTORY [FORMAT]" >&2; exit 2; }
 builder=$1
 stage=$2
+formats=${3:-'ext4 ntfs'}
 mkdir "$stage"
 sh "$builder" --version 0 --out "$stage/base"
-for fs in ext4 ntfs; do
+for fs in $formats; do
     case "$fs" in
         ext4) original=ext4; mask=0FC63DAF-8483-4772-8E79-3D69D8477DE4 ;;
         ntfs) original=NTFS-linuxfs; mask=Windows_NTFS ;;
+        f2fs) original=F2FS; mask=0FC63DAF-8483-4772-8E79-3D69D8477DE4 ;;
+        *) exit 2 ;;
     esac
     name="linuxfs_erase_spike_$fs"
     bundle="$stage/$name.fs"
