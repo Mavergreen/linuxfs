@@ -37,9 +37,12 @@ fetch() {
 e2=$(fetch "e2fsprogs-$VERSION.tar.xz" "https://www.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v$VERSION/e2fsprogs-$VERSION.tar.xz" "$TARBALL_SHA256")
 . "$ROOT/components/ntfs-3g/version"
 ntfs=$(fetch "ntfs-3g-$DIGEST.tar.gz" "https://codeload.github.com/tuxera/ntfs-3g/tar.gz/$DIGEST" "$TARBALL_SHA256")
-mkdir "$WORK/e2" "$WORK/e2-build" "$WORK/ntfs"
+. "$ROOT/components/f2fs-tools/version"
+f2=$(fetch "f2fs-tools-$VERSION.tar.xz" "https://deb.debian.org/debian/pool/main/f/f2fs-tools/f2fs-tools_$VERSION.orig.tar.xz" "$TARBALL_SHA256")
+mkdir "$WORK/e2" "$WORK/e2-build" "$WORK/ntfs" "$WORK/f2fs"
 tar xf "$e2" -C "$WORK/e2" --strip-components=1
 tar xf "$ntfs" -C "$WORK/ntfs" --strip-components=1
+tar xf "$f2" -C "$WORK/f2fs" --strip-components=1
 
 cat > "$WORK/darwin-cc" <<EOF
 #!/bin/sh
@@ -64,7 +67,17 @@ export PKG_CONFIG=/bin/false
     make -j "$JOBS" -C libntfs-3g
     make -j "$JOBS" -C ntfsprogs mkntfs
 )
-install -m 755 "$WORK/e2-build/misc/mke2fs" "$WORK/ntfs/ntfsprogs/mkntfs" "$OUT/"
+(
+    cd "$WORK/f2fs"
+    patch -p1 < "$ROOT/patches/formatters/f2fs-darwin.patch"
+    autoreconf -fi
+    ./configure --build="$BUILD" --host="$TARGET" --disable-shared --enable-static \
+        --without-blkid --without-lzo2 --without-lz4 --without-selinux
+    make -j "$JOBS" -C lib
+    make -j "$JOBS" -C mkfs mkfs.f2fs
+)
+install -m 755 "$WORK/e2-build/misc/mke2fs" "$WORK/ntfs/ntfsprogs/mkntfs" "$WORK/f2fs/mkfs/mkfs.f2fs" "$OUT/"
+install -m 644 "$WORK/f2fs/COPYING" "$OUT/f2fs-tools-COPYING"
 install -m 644 "$WORK/e2-build/misc/mke2fs.conf" "$OUT/mke2fs.conf"
 install -m 644 "$WORK/e2/NOTICE" "$OUT/e2fsprogs-COPYING"
 install -m 644 "$WORK/ntfs/COPYING" "$OUT/ntfs-3g-COPYING"

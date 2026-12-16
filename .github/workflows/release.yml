@@ -144,7 +144,7 @@ jobs:
       - name: LKL's kernel, host library and lklfuse, and linuxfs's own tools, for x86_64 10.9 (in the build container)
         run: sh build/linux-host.sh sh build/build-lkl-darwin.sh "$MAVERICKS_BUILD_ROOT/built"
 
-      - name: Build the Mavericks ext4 and NTFS formatters
+      - name: Build the Mavericks ext4, NTFS and F2FS formatters
         run: sh build/linux-host.sh sh build/build-formatters.sh "$MAVERICKS_BUILD_ROOT/built"
 
       - name: clang22's Mach-O readers, for the steps that read Mach-O
@@ -165,7 +165,7 @@ jobs:
           b="$MAVERICKS_BUILD_ROOT/built"
           sh "$SHIPYARD_SCRIPTS/assert_binary_compatible.sh" \
             "$b/lklfuse" "$b/linuxfs-probe" "$b/linuxfs-open" "$b/linuxfs-fs" "$b/linuxfs-helper" "$b/linuxfs-agent" "$b/linuxfs-mountd" \
-            "$b/linuxfs-volicon" "$b/mke2fs" "$b/mkntfs"
+            "$b/linuxfs-volicon" "$b/mke2fs" "$b/mkntfs" "$b/mkfs.f2fs"
 
       - name: Verify formatter bundle metadata and argv
         run: sh tests/formatters-test.sh

@@ -1,0 +1,153 @@
+--- a/configure.ac
++++ b/configure.ac
+@@ -119,11 +119,13 @@
+ 		fi
+ 	], -lselinux)])
+ 
+-AC_CHECK_LIB([uuid], [uuid_clear],
+-	[AC_SUBST([libuuid_LIBS], ["-luuid"])
+-		AC_DEFINE([HAVE_LIBUUID], [1],
+-		[Define if you have libuuid])
+-	], [], [])
++AS_CASE([$host_os], [darwin*],
++	[AC_CHECK_FUNC([uuid_generate],
++		[AC_DEFINE([HAVE_LIBUUID], [1], [Define if you have libuuid])],
++		[AC_MSG_ERROR([Darwin libSystem must provide uuid_generate])])],
++	[AC_CHECK_LIB([uuid], [uuid_clear],
++		[AC_SUBST([libuuid_LIBS], ["-luuid"])
++		 AC_DEFINE([HAVE_LIBUUID], [1], [Define if you have libuuid])], [], [])])
+ 
+ AC_CHECK_LIB([winpthread], [clock_gettime],
+ 	[AC_SUBST([libwinpthread_LIBS], ["-lwinpthread"])
+--- a/lib/libf2fs.c
++++ b/lib/libf2fs.c
+@@ -792,6 +792,31 @@
+ 	st_buf = malloc(sizeof(struct stat));
+ 	ASSERT(st_buf);
+ 
++#ifdef __APPLE__
++	if (stat(path, st_buf) == 0 &&
++	    (S_ISBLK(st_buf->st_mode) || S_ISCHR(st_buf->st_mode))) {
++		struct statfs *mounts;
++		int count = getmntinfo(&mounts, MNT_NOWAIT);
++		int i;
++
++		if (count <= 0) {
++			free(st_buf);
++			return -1;
++		}
++		for (i = 0; i < count; i++) {
++			const char *mounted = mounts[i].f_mntfromname;
++
++			if (!strcmp(path, mounted) ||
++			    (!strncmp(path, "/dev/rdisk", 10) &&
++			     !strncmp(mounted, "/dev/disk", 9) &&
++			     !strcmp(path + 6, mounted + 5))) {
++				MSG(0, "Info: Mounted device!\n");
++				free(st_buf);
++				return -1;
++			}
++		}
++	}
++#else
+ 	if (stat(path, st_buf) == 0 && S_ISBLK(st_buf->st_mode)) {
+ 		int fd = open(path, O_RDONLY | O_EXCL);
+ 
+@@ -803,6 +828,7 @@
+ 			return -1;
+ 		}
+ 	}
++#endif
+ 	free(st_buf);
+ 	return ret;
+ #endif
+@@ -861,11 +887,9 @@
+ #define BLKSSZGET	_IO(0x12,104)
+ #endif
+ 
+-#if defined(__APPLE__)
++#ifdef __APPLE__
+ #include <sys/disk.h>
+-#define BLKGETSIZE	DKIOCGETBLOCKCOUNT
+-#define BLKSSZGET	DKIOCGETBLOCKCOUNT
+-#endif /* APPLE_DARWIN */
++#endif
+ 
+ #ifndef _WIN32
+ static int open_check_fs(char *path, int flag)
+@@ -887,10 +911,12 @@
+ int get_device_info(int i)
+ {
+ 	int32_t fd = 0;
++#ifndef __APPLE__
+ 	uint32_t sector_size;
+ #ifndef BLKGETSIZE64
+ 	uint32_t total_sectors;
+ #endif
++#endif
+ 	struct stat *stat_buf;
+ #ifdef HDIO_GETGIO
+ 	struct hd_geometry geom;
+@@ -923,6 +949,15 @@
+ 			return -1;
+ 		}
+ 
++#ifdef __APPLE__
++		if (S_ISCHR(stat_buf->st_mode) || S_ISBLK(stat_buf->st_mode)) {
++			int flags = O_EXLOCK | O_NONBLOCK | O_NOFOLLOW;
++
++			fd = open(dev->path, O_RDWR | flags);
++			if (fd < 0)
++				fd = open_check_fs(dev->path, flags);
++		} else
++#endif
+ 		if (S_ISBLK(stat_buf->st_mode) &&
+ 				!c.force && c.func != DUMP && !c.dry_run) {
+ 			fd = open(dev->path, O_RDWR | O_EXCL);
+@@ -941,6 +976,12 @@
+ 	}
+ 
+ 	dev->fd = fd;
++#ifdef __APPLE__
++	if (!c.sparse_mode && fstat(fd, stat_buf) < 0) {
++		free(stat_buf);
++		return -1;
++	}
++#endif
+ 
+ 	if (c.sparse_mode) {
+ 		if (f2fs_init_sparse_file()) {
+@@ -963,6 +1004,25 @@
+ 		dev->total_sectors = c.device_size / dev->sector_size;
+ 	} else if (S_ISREG(stat_buf->st_mode)) {
+ 		dev->total_sectors = stat_buf->st_size / dev->sector_size;
++#ifdef __APPLE__
++	} else if (S_ISBLK(stat_buf->st_mode) || S_ISCHR(stat_buf->st_mode)) {
++		uint32_t block_size;
++		uint64_t block_count;
++
++		if (ioctl(fd, DKIOCGETBLOCKSIZE, &block_size) < 0 ||
++		    ioctl(fd, DKIOCGETBLOCKCOUNT, &block_count) < 0 ||
++		    block_size < 512 || block_size > F2FS_BLKSIZE ||
++		    (block_size & (block_size - 1)) || !block_count ||
++		    block_count > UINT64_MAX / block_size) {
++			MSG(0, "\tError: Invalid Darwin disk geometry!\n");
++			free(stat_buf);
++			return -1;
++		}
++		dev->sector_size = block_size;
++		dev->total_sectors = block_count;
++		if (i == 0)
++			c.start_sector = 0;
++#else
+ 	} else if (S_ISBLK(stat_buf->st_mode)) {
+ #ifdef BLKSSZGET
+ 		if (ioctl(fd, BLKSSZGET, &sector_size) < 0)
+@@ -1013,6 +1073,7 @@
+ 					dev->path, reply_buffer+16);
+ 		}
+ #endif
++#endif /* !__APPLE__ */
+ 	} else {
+ 		MSG(0, "\tError: Volume type is not supported!!!\n");
+ 		free(stat_buf);

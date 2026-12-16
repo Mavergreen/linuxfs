@@ -6,7 +6,7 @@
 #          bundles replaced): CFBundleName macfuse_<fs>, probe by macfuse_<fs>.util, mount by mount_macfuse_<fs>,
 #          FSSubType 7.. in table order, personality and FSName as the table below (tools/fsrules.c's, which
 #          package-test.sh checks it against). A fstypename over 6 characters (the kernel's limit) exits 2.
-#          LINUXFS_TEST_EXTRA_FSTYPENAME=NAME adds one row for the test only. Emit ext4 and NTFS format metadata
+#          LINUXFS_TEST_EXTRA_FSTYPENAME=NAME adds one row for the test only. Emit ext4, NTFS and F2FS format metadata
 #          only when staging their formatters. No Verify/Repair. Contents/Resources is populated by build/stage.sh.
 set -eu
 usage() { echo "usage: fs-bundles.sh --version V --out DIR [--with-formatters]" >&2; exit 2; }
@@ -64,15 +64,21 @@ while IFS='|' read -r fs pers label types; do
     printf '\t\t\t<key>FSMountArguments</key>\n\t\t\t<string></string>\n\t\t\t<key>FSMountExecutable</key>\n\t\t\t<string>mount_macfuse_%s</string>\n' "$fs"
     printf '\t\t\t<key>FSName</key>\n\t\t\t<string>%s</string>\n\t\t\t<key>FSSubType</key>\n\t\t\t<integer>%s</integer>\n' "$label" "$sub"
     mask=
+    min_size=16777216
+    max_size=17592186044416
     if [ "$formats" = yes ]; then
-      case "$fs" in ext4) mask=$LINUX_GUID ;; ntfs) mask=Windows_NTFS ;; esac
+      case "$fs" in
+        ext4) mask=$LINUX_GUID ;;
+        ntfs) mask=Windows_NTFS ;;
+        f2fs) mask=$LINUX_GUID; min_size=134217728; max_size=68719476736 ;;
+      esac
     fi
     if [ -n "$mask" ]; then
       printf '\t\t\t<key>FSFormatExecutable</key>\n\t\t\t<string>newfs_linuxfs_%s</string>\n' "$fs"
       printf '\t\t\t<key>FSFormatArguments</key>\n\t\t\t<string></string>\n'
       printf '\t\t\t<key>FSFormatContentMask</key>\n\t\t\t<string>%s</string>\n' "$mask"
-      printf '\t\t\t<key>FSFormatMinimumSize</key>\n\t\t\t<integer>16777216</integer>\n'
-      printf '\t\t\t<key>FSFormatMaximumSize</key>\n\t\t\t<integer>17592186044416</integer>\n'
+      printf '\t\t\t<key>FSFormatMinimumSize</key>\n\t\t\t<integer>%s</integer>\n' "$min_size"
+      printf '\t\t\t<key>FSFormatMaximumSize</key>\n\t\t\t<integer>%s</integer>\n' "$max_size"
     fi
     printf '\t\t</dict>\n\t</dict>\n</dict>\n</plist>\n'
   } > "$d/Info.plist"

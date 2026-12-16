@@ -17,5 +17,8 @@ case "${0##*/}" in
             "$here/mke2fs" -t ext4 -L "$label" "$device" ;;
     newfs_linuxfs_ntfs)
         exec /usr/bin/env -i LC_ALL=C "$here/mkntfs" -Q -L "$label" "/dev/${device#/dev/r}" ;;
+    newfs_linuxfs_f2fs)
+        # No discard or multi-device options; use the validated raw slice.
+        exec /usr/bin/env -i LC_ALL=C "$here/mkfs.f2fs" -t 0 -l "$label" "$device" ;;
     *) bad ;;
 esac
