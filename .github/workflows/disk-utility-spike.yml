@@ -20,8 +20,12 @@ jobs:
         with:
           path: ~/Library/Caches/mavericks-sources/linux-*.tar.gz
           key: lkl-source-${{ hashFiles('components/lkl/version') }}
-      - name: Build the Linux container with visible diagnostics
-        run: docker build --progress=plain -t linuxfs-gate0-host build/linux-host
+      - name: Build the public Linux container without runner registry credentials
+        run: |
+          set -eu
+          cfg=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
+          DOCKER_CONFIG="$cfg" docker build --progress=plain -t linuxfs-gate0-host build/linux-host
+          printf 'DOCKER_CONFIG=%s\n' "$cfg" >> "$GITHUB_ENV"
       - name: Build and package the full product without publishing
         id: package
         run: |
@@ -132,6 +136,8 @@ jobs:
         run: |
           set -eu
           gzip -dc "erase-spike-out/$FS.img.gz" > "erase-spike-out/$FS.linux-check.img"
+          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
+          docker build --progress=plain -t linuxfs-gate0-host build/linux-host
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/verify-format-linux.sh "$FS" "erase-spike-out/$FS.linux-check.img" raw >erase-spike-out/ui-linux-check.txt 2>&1 || {
             cat erase-spike-out/ui-linux-check.txt >&2
             exit 1
