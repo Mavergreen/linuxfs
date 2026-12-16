@@ -2,6 +2,9 @@ name: Native Erase on boot-attached disposable scratch images
 on:
   push:
     branches: [spike/erase-registration]
+    paths:
+      - 'erase-spike/test-product*'
+      - 'erase-spike/verify-format-linux.sh'
 
 jobs:
   probe:
