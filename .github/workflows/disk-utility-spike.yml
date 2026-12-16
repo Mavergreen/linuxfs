@@ -14,6 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
+      - uses: actions/checkout@v7
+        with:
+          repository: Mavergreen/mavericks-vm
+          ref: d8b1ff506d73022ca50640d247bb17824ea03672
+          path: .github/mvm-spike
+          persist-credentials: false
       - name: Create one-time guest credential
         id: credential
         run: |
@@ -21,7 +27,11 @@ jobs:
           nonce=$(openssl rand -hex 32)
           echo "::add-mask::$nonce"
           printf 'nonce=%s\n' "$nonce" >> "$GITHUB_OUTPUT"
-      - uses: Mavergreen/mavericks-vm@d8b1ff506d73022ca50640d247bb17824ea03672
+      - name: Attach a fresh scratch image to the VM boot configuration
+        env:
+          LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
+        run: python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
+      - uses: ./.github/mvm-spike
         env:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'

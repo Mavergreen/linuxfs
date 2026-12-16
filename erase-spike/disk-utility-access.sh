@@ -5,6 +5,15 @@ sudo -n -E /usr/bin/python -B -E erase-spike/image-device.py --check-guest
 out="$PWD/erase-spike-out"
 aqua=/usr/local/bin/guest-macosx-aqua
 mkdir -p "$out"
+sudo -n -E /usr/bin/python -B -E - >"$out/ui-scratch.txt" <<'PY'
+import sys
+sys.path.insert(0, 'erase-spike')
+scratch = __import__('check-boot-scratch')
+scratch.probe.require_guest()
+name, info = scratch.identify(scratch.marker())
+print('scratch=%s registry=%s bytes=%s media=%s boot=%s' % (
+    name, scratch.registry_id(name), info['TotalSize'], info['MediaName'], scratch.boot_disk()))
+PY
 app="$out/EraseReadOnly.app"
 result="$out/ui-app-result.txt"
 app_id=dev.mavergreen.linuxfs.erase-readonly-spike
