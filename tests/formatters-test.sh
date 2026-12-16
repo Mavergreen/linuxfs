@@ -71,16 +71,19 @@ for wrapper in "$ext" "$ntfs"; do
     for label in '' ABCDEFGHIJKL "$(printf 'BAD\nLABEL')"; do
         rc=0
         "$wrapper" -v "$label" /dev/rdisk42s1 > "$T/actual" 2>/dev/null || rc=$?
-        [ "$rc" = 2 ] && [ ! -s "$T/actual" ]
+        [ "$rc" = 2 ] || { echo 'invalid label did not exit 2' >&2; exit 1; }
+        [ ! -s "$T/actual" ] || { echo 'invalid label reached formatter' >&2; exit 1; }
     done
     for device in /tmp/file.img /dev/rdisk42sx /dev/disk42s1 /dev/../dev/rdisk42; do
         rc=0
         "$wrapper" -v SPIKETEST "$device" > "$T/actual" 2>/dev/null || rc=$?
-        [ "$rc" = 2 ] && [ ! -s "$T/actual" ]
+        [ "$rc" = 2 ] || { echo "invalid device $device did not exit 2" >&2; exit 1; }
+        [ ! -s "$T/actual" ] || { echo "invalid device $device reached formatter" >&2; exit 1; }
     done
     rc=0
     "$wrapper" -F SPIKETEST /dev/rdisk42s1 > "$T/actual" 2>/dev/null || rc=$?
-    [ "$rc" = 2 ] && [ ! -s "$T/actual" ]
+    [ "$rc" = 2 ] || { echo 'invalid -F flag did not exit 2' >&2; exit 1; }
+    [ ! -s "$T/actual" ] || { echo 'invalid -F flag reached formatter' >&2; exit 1; }
 done
 rm "$T/built/mkntfs"
 if sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/incomplete" --version 1 2>/dev/null; then
