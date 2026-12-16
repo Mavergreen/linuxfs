@@ -1,4 +1,4 @@
-name: Erase invocation spike (throwaway VM images)
+name: Disk Arbitration guard diagnostic (no Erase)
 on:
   push:
     branches: [spike/erase-registration]
@@ -42,10 +42,21 @@ jobs:
             PY
           copyback: 'true'
           debug-on-error: true
-          run: sh erase-spike/invoke.sh
+          run: |
+            set -eu
+            mkdir -p erase-spike-out
+            rc=0
+            sudo -n -E /usr/bin/python -B -E erase-spike/check-claim.py baseline >erase-spike-out/baseline.txt 2>&1 || rc=$?
+            cat erase-spike-out/baseline.txt
+            test "$rc" = 1
+            grep -Fx 'guard failed: diskutil eject succeeded' erase-spike-out/baseline.txt
+            rc=0
+            sudo -n -E /usr/bin/python -B -E erase-spike/check-claim.py claim >erase-spike-out/claim.txt 2>&1 || rc=$?
+            cat erase-spike-out/claim.txt
+            exit "$rc"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: erase-invocation
+          name: claim-diagnostic
           path: erase-spike-out/
           if-no-files-found: error
