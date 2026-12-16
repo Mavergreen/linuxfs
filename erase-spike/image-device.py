@@ -126,7 +126,7 @@ def run_case(fs):
         return 1
     print('\n=== diskutil eraseDisk (stub must refuse) ===')
     sys.stdout.flush()
-    rc = with_device_held(image, receipt, ['/usr/sbin/diskutil', 'eraseDisk', 'EraseSpike-' + fs, 'SpikeTest', 'GPT'])
+    rc = with_device_held(image, receipt, ['/usr/sbin/diskutil', 'eraseDisk', 'EraseSpike-' + fs, 'SPIKETEST', 'GPT'])
     print('diskutil eraseDisk exit: %s' % rc)
     sys.stdout.flush()
     if verified_device(image, receipt) != device:
