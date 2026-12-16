@@ -1,4 +1,4 @@
-name: Erase invocation on boot-attached disposable scratch images
+name: Native Erase on boot-attached disposable scratch images
 on:
   push:
     branches: [spike/erase-registration]
@@ -23,6 +23,22 @@ jobs:
           ref: d8b1ff506d73022ca50640d247bb17824ea03672
           path: .github/mvm-spike
           persist-credentials: false
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Build and stage only the formatter additions
+        run: |
+          set -eu
+          built="$RUNNER_TEMP/formatter-input"
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh build/build-formatters.sh "$built"
+          touch "$built/lklfuse" "$built/linuxfs-fs"
+          sh build/stage.sh --built "$built" --out formatter-stage --version 6.18.0.20261205-mavericks.8
+      - name: Fetch the baseline package and pinned prerequisites
+        run: |
+          set -eu
+          mf="$(tr -d '[:space:]' < components/macfuse/version)"
+          . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+          shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
+          rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf" linuxfs@6.18.0.20261205-mavericks.8
       - name: Create one-time guest credential on the Linux runner
         id: credential
         run: |
@@ -56,6 +72,7 @@ jobs:
                 stream.write(nonce)
             PY
           copyback: 'true'
+          aqua-session: 'true'
           debug-on-error: true
           run: |
             set -eu
@@ -70,10 +87,24 @@ jobs:
             }
             checked boot-scratch.txt sudo -n -E /usr/bin/python -B -E erase-spike/check-boot-scratch.py
             checked writer-guard.txt sudo -n -E /usr/bin/python -B -E erase-spike/test-boot-writer.py
-            sh erase-spike/invoke.sh "$LINUXFS_ERASE_SPIKE_FORMAT"
+            checked install.txt sh deps/install.sh
+            checked product-erase.txt sh erase-spike/test-product.sh
+      - name: Linux verifies type, label, filesystem health and test file
+        env:
+          FS: '${{ matrix.fs }}'
+        run: |
+          set -eu
+          gzip -dk "erase-spike-out/$FS.img.gz"
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/verify-format-linux.sh "$FS" "erase-spike-out/$FS.img" >erase-spike-out/linux-check.txt 2>&1 || {
+            cat erase-spike-out/linux-check.txt >&2
+            exit 1
+          }
+          cat erase-spike-out/linux-check.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: erase-invocation-${{ matrix.fs }}
-          path: erase-spike-out/
+          name: native-erase-${{ matrix.fs }}
+          path: |
+            erase-spike-out/*.txt
+            erase-spike-out/*.img.gz
           if-no-files-found: error
