@@ -30,7 +30,7 @@ jobs:
       - name: Attach a fresh scratch image to the VM boot configuration
         env:
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
-        run: python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
+        run: python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$RUNNER_TEMP/linuxfs-fixed-scratch.raw" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - uses: ./.github/mvm-spike
         env:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'

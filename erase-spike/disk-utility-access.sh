@@ -7,16 +7,21 @@ aqua=/usr/local/bin/guest-macosx-aqua
 mkdir -p "$out"
 scratch_identity() {
     sudo -n -E /usr/bin/python -B -E - <<'PY'
+import os
 import sys
 sys.path.insert(0, 'erase-spike')
 scratch = __import__('check-boot-scratch')
 scratch.probe.require_guest()
 name, info = scratch.identify(scratch.marker())
+expected_media = 'QEMU HARDDISK LFS' + os.environ['LINUXFS_ERASE_SPIKE_RUN'] + ' Media'
+if info['MediaName'] != expected_media:
+    sys.exit('unique model not recognized: %r (expected %r)' % (info['MediaName'], expected_media))
 print('scratch=%s registry=%s bytes=%s media=%s boot=%s' % (
     name, scratch.registry_id(name), info['TotalSize'], info['MediaName'], scratch.boot_disk()))
 PY
 }
 scratch_identity > "$out/ui-scratch.txt"
+printf '268.4 MB QEMU HARDDISK LFS%s Media' "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-expected-row.txt"
 app="$out/EraseReadOnly.app"
 result="$out/ui-app-result.txt"
 app_id=dev.mavergreen.linuxfs.erase-readonly-spike

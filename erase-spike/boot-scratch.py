@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
-"""Patch the pinned VM action locally for a boot-attached, no-Erase diagnostic."""
+"""Patch the pinned VM action locally to attach a fresh fixed scratch disk."""
 import os
 from pathlib import Path
 import re
 import sys
 
-boot, scratch = map(Path, sys.argv[1:])
+if len(sys.argv) not in (3, 4):
+    sys.exit('usage: boot-scratch.py BOOT_SCRIPT NEW_IMAGE [RUN-ATTEMPT]')
+boot, scratch = map(Path, sys.argv[1:3])
+model = ''
+if len(sys.argv) == 4:
+    run = sys.argv[3]
+    if not re.fullmatch(r'[0-9]{1,14}-[0-9]{1,4}', run):
+        sys.exit('bad scratch model suffix')
+    model = ',model="QEMU HARDDISK LFS%s"' % run
 nonce = os.environ['LINUXFS_ERASE_SPIKE_NONCE']
 if not re.fullmatch('[0-9a-f]{64}', nonce):
     sys.exit('bad scratch marker')
@@ -21,5 +29,5 @@ with scratch.open('xb') as image:
     image.write(('linuxfs-scratch:' + nonce).encode('ascii'))
 boot.write_text(text.replace(anchor, anchor +
     '  -drive "id=linuxfsscratch,if=none,format=raw,file=%s" \\\n' % scratch +
-    '  -device ide-hd,bus=ide.1,unit=0,drive=linuxfsscratch,serial=linuxfs-scratch \\\n'
+    '  -device ide-hd,bus=ide.1,unit=0,drive=linuxfsscratch,serial=linuxfs-scratch%s \\\n' % model +
     '  -monitor none \\\n'))

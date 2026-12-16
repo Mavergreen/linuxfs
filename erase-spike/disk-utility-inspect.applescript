@@ -3,6 +3,7 @@ on run
     set parentPath to do shell script "/usr/bin/dirname " & quoted form of bundlePath
     set resultPath to parentPath & "/ui-app-result.txt"
     try
+        set expectedLabel to do shell script "/bin/cat " & quoted form of (parentPath & "/ui-expected-row.txt")
         with timeout of 15 seconds
             tell application "System Events"
                 tell process "Disk Utility"
@@ -10,7 +11,7 @@ on run
                     set windowName to name of window 1
                     set directControls to get UI elements of window 1
                     set controlCount to count of directControls
-                    set selectedText to my selectScratch(window 1)
+                    set selectedText to my selectScratch(window 1, expectedLabel)
                     my revealErasePane(window 1)
                     set controlReport to my describeChildren(window 1, 0)
                 end tell
@@ -25,8 +26,7 @@ on run
 end run
 
 -- For this probe, select the measured scratch row only. Do not invoke a button.
-on selectScratch(diskWindow)
-    set diskLabel to "268.4 MB QEMU HARDDISK Media"
+on selectScratch(diskWindow, diskLabel)
     tell application "System Events"
         set diskOutline to outline 1 of scroll area 1 of splitter group 1 of diskWindow
         set matchingIndexes to {}
