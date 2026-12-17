@@ -45,6 +45,13 @@ The F2FS adapter invokes `mkfs.f2fs` on the raw device for a single-device files
 On GPT, ext4 and F2FS use Linux Filesystem Data; NTFS uses Microsoft Basic Data. Formatting does not turn on
 NTFS mount takeover or add Verify/Repair support.
 
+The native device writers admit only directly attached AHCI GPT partitions. They verify the live media identity,
+check the partition against the mount table, other live partitions and both GPT metadata areas, and keep the same
+exclusive descriptor through formatting. Unsupported topology or unresolvable mount data causes a refusal. This
+check is not a general-purpose disk lock: it does not prevent every read of the containing disk, and it cannot
+undo partitioning Disk Utility performs before it calls the formatter. The mount daemon does not use this writer
+policy.
+
 The native formatter sources and checksums are pinned in `components/e2fsprogs/version` and
 `components/ntfs-3g/version`; `build/build-formatters.sh` builds them without the optional filesystem
 mount programs. Their upstream notices and license files are installed in the respective bundle resources.
