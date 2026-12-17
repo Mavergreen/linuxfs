@@ -1,0 +1,42 @@
+--- a/lib/libf2fs.c
++++ b/lib/libf2fs.c
+@@ -22,6 +22,9 @@
+ #endif
+ #include <time.h>
+ #include <sys/stat.h>
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++#include "media-darwin.h"
++#endif
+ #ifdef HAVE_SYS_IOCTL_H
+ #include <sys/ioctl.h>
+ #endif
+@@ -929,7 +932,11 @@
+ 	struct device_info *dev = c.devices + i;
+ 
+ 	if (c.sparse_mode) {
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++		fd = media_darwin_formatter_file(dev->path, O_RDWR | O_CREAT | O_BINARY, 0644);
++#else
+ 		fd = open(dev->path, O_RDWR | O_CREAT | O_BINARY, 0644);
++#endif
+ 		if (fd < 0) {
+ 			fd = open_check_fs(dev->path, O_BINARY);
+ 			if (fd < 0) {
+@@ -949,6 +956,9 @@
+ 			return -1;
+ 		}
+ 
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++		fd = media_darwin_formatter_file(dev->path, O_RDWR, 0);
++#else
+ #ifdef __APPLE__
+ 		if (S_ISCHR(stat_buf->st_mode) || S_ISBLK(stat_buf->st_mode)) {
+ 			int flags = O_EXLOCK | O_NONBLOCK | O_NOFOLLOW;
+@@ -968,6 +978,7 @@
+ 			if (fd < 0)
+ 				fd = open_check_fs(dev->path, 0);
+ 		}
++#endif
+ 	}
+ 	if (fd < 0) {
+ 		MSG(0, "\tError: Failed to open the device!\n");

@@ -1,0 +1,59 @@
+--- a/lib/ext2fs/unix_io.c
++++ b/lib/ext2fs/unix_io.c
+@@ -74,6 +74,9 @@
+ #include "ext2_fs.h"
+ #include "ext2fs.h"
+ #include "ext2fsP.h"
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++#include "media-darwin.h"
++#endif
+ 
+ static inline int find_last_bit_set(int x)
+ {
+@@ -844,6 +847,9 @@
+ 
+ int ext2fs_open_file(const char *pathname, int flags, mode_t mode)
+ {
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++	return media_darwin_formatter_file(pathname, flags, mode);
++#else
+ 	if (mode)
+ #if defined(HAVE_OPEN64) && !defined(__OSX_AVAILABLE_BUT_DEPRECATED)
+ 		return open64(pathname, flags, mode);
+@@ -853,6 +859,7 @@
+ 		return open(pathname, flags, mode);
+ 	else
+ 		return open(pathname, flags);
++#endif
+ #endif
+ }
+ 
+--- a/misc/mke2fs.c
++++ b/misc/mke2fs.c
+@@ -2011,6 +2011,12 @@
+ 	}
+ 	if ((optind == argc) && !show_version_only)
+ 		usage();
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++	if (cflag) {
++		fputs("linuxfs mke2fs: pathname-based badblocks is disabled\n", stderr);
++		exit(1);
++	}
++#endif
+ 	device_name = argv[optind++];
+ 
+ 	if (!quiet || show_version_only)
+--- a/lib/support/plausible.c
++++ b/lib/support/plausible.c
+@@ -230,7 +230,11 @@
+ 	 * blkid-probe interfaces to access functionality not
+ 	 * available in the original blkid library.
+ 	 */
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++	if ((flags & CHECK_FS_EXIST) && blkid_get_cache(&cache, "/dev/null") >= 0) {
++#else
+ 	if ((flags & CHECK_FS_EXIST) && blkid_get_cache(&cache, NULL) >= 0) {
++#endif
+ 		fs_type = blkid_get_tag_value(cache, "TYPE", device);
+ 		if (fs_type)
+ 			fs_label = blkid_get_tag_value(cache, "LABEL", device);

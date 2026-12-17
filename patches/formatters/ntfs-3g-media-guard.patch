@@ -1,0 +1,24 @@
+--- a/libntfs-3g/unix_io.c
++++ b/libntfs-3g/unix_io.c
+@@ -63,6 +63,9 @@
+ #include "device.h"
+ #include "logging.h"
+ #include "misc.h"
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++#include "media-darwin.h"
++#endif
+ 
+ #define DEV_FD(dev)	(*(int *)dev->d_private)
+ 
+@@ -140,7 +143,11 @@
+ 	 */ 
+ 	if (!NDevBlock(dev) && (flags & O_RDWR) == O_RDWR)
+ 		flags |= O_EXCL;
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++	*(int*)dev->d_private = media_darwin_formatter_file(dev->d_name, flags, 0);
++#else
+ 	*(int*)dev->d_private = open(dev->d_name, flags);
++#endif
+ 	if (*(int*)dev->d_private == -1) {
+ 		err = errno;
+ 			/* if permission error and rw, retry read-only */
