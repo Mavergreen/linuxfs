@@ -67,11 +67,15 @@ def main():
                 part.get('WholeDisk') is not False or part.get('TotalSize') != 64 * 1024 * 1024):
             sys.exit('unexpected scratch partition')
         slices.append(aliases(node))
+    layout = os.environ['LINUXFS_SCRATCH_LAYOUT']
+    if layout not in ('ordinary', 'overlap'):
+        sys.exit('unrecognized scratch layout')
     for target in slices:
-        if scratch.observe_identity(scratch.marker(), marker_offset=offset, read_size=sector_size) != identity:
-            sys.exit('fixed scratch changed before read-only lock test')
-        peer = slices[1] if target == slices[0] else slices[0]
-        subprocess.check_call(['./scout-bin/btrfs-platform-overlap', '--lock-slice', target[1], target[0], test[1], peer[1]])
+        for candidate, alternate in (target, target[::-1]):
+            if scratch.observe_identity(scratch.marker(), marker_offset=offset, read_size=sector_size) != identity:
+                sys.exit('fixed scratch changed before lock test')
+            subprocess.check_call(['./scout-bin/btrfs-platform-guard',
+                                   'allow' if layout == 'ordinary' else 'deny', candidate, alternate])
     if scratch.observe_identity(scratch.marker(), marker_offset=offset, read_size=sector_size) != identity:
         sys.exit('fixed scratch changed during read-only lock test')
 

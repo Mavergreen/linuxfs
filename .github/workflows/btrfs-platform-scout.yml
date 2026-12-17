@@ -12,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         sector: [512]
+        layout: [ordinary, overlap]
     permissions:
       contents: read
       packages: write
@@ -42,6 +43,7 @@ jobs:
         env:
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
           LINUXFS_BTRFS_SCOUT_SECTOR: '${{ matrix.sector }}'
+          LINUXFS_SCRATCH_LAYOUT: '${{ matrix.layout }}'
         run: |
           set -eu
           scratch="$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
@@ -49,6 +51,11 @@ jobs:
           command -v sfdisk >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y fdisk; }
           printf 'label: gpt\nstart=2048, size=131072, type=linux\nstart=133120, size=131072, type=linux\n' | sfdisk "$scratch"
           sfdisk --dump "$scratch"
+          case "$LINUXFS_SCRATCH_LAYOUT" in
+            ordinary) ;;
+            overlap) python3 erase-spike/btrfs-platform-overlap-fixture.py "$scratch" ;;
+            *) exit 2 ;;
+          esac
           python3 - "$scratch" <<'PY'
           import os, sys
           marker = ('linuxfs-scratch:' + os.environ['LINUXFS_ERASE_SPIKE_NONCE']).encode('ascii')
@@ -76,9 +83,10 @@ jobs:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
           LINUXFS_BTRFS_SCOUT_SECTOR: '${{ matrix.sector }}'
+          LINUXFS_SCRATCH_LAYOUT: '${{ matrix.layout }}'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
-          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_BTRFS_SCOUT_SECTOR'
+          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_BTRFS_SCOUT_SECTOR LINUXFS_SCRATCH_LAYOUT'
           cache-after-prepare: 'false'
           prepare: |
             sudo -n -E /usr/bin/python -B -E - <<'PY'
@@ -104,6 +112,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: btrfs-platform-${{ matrix.sector }}
+          name: btrfs-platform-${{ matrix.sector }}-${{ matrix.layout }}
           path: scout-out/*.txt
           if-no-files-found: warn

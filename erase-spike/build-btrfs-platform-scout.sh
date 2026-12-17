@@ -11,5 +11,8 @@ sdk=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")
     "$root/erase-spike/btrfs-platform-probe.c" -o "$out/btrfs-platform-probe"
 "$cl/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$sdk" -fuse-ld=lld -std=gnu11 -Wall -Wextra -Werror \
     "$root/erase-spike/btrfs-platform-overlap.c" -framework IOKit -framework CoreFoundation -o "$out/btrfs-platform-overlap"
+"$cl/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$sdk" -fuse-ld=lld -std=gnu11 -Wall -Wextra -Werror \
+    "$root/erase-spike/btrfs-platform-guard.c" "$root/erase-spike/media.c" "$root/erase-spike/media-darwin.c" \
+    -framework IOKit -framework CoreFoundation -o "$out/btrfs-platform-guard"
 "$cl/bin/llvm-otool" -L "$out/btrfs-platform-probe"
 "$cl/bin/llvm-otool" -l "$out/btrfs-platform-probe" | grep -A4 LC_VERSION_MIN_MACOSX
