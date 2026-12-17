@@ -1,0 +1,50 @@
+name: APFS regular-file default read-only mount (no Erase)
+on:
+  push:
+    branches: [spike/erase-registration]
+    paths: ['.github/workflows/apfs-readonly-spike.yml', 'erase-spike/apfs-readonly.sh']
+
+jobs:
+  readonly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with:
+          name: linuxfs-clean-package
+          run-id: 49926394434
+          github-token: ${{ github.token }}
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: formatter-scout-apfs
+          run-id: 49925805914
+          github-token: ${{ github.token }}
+          path: fixture
+      - name: Fetch only the pinned macFUSE and Recaulk prerequisites
+        run: |
+          set -eu
+          mf="$(tr -d '[:space:]' < components/macfuse/version)"
+          . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+          shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
+          rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
+      - uses: Mavergreen/mavericks-vm@d8b1ff506d73022ca50640d247bb17824ea03672
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          cache-after-prepare: 'false'
+          copyback: 'true'
+          run: sh erase-spike/apfs-readonly.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: apfs-readonly
+          path: scout-out/*.txt
+          if-no-files-found: warn
