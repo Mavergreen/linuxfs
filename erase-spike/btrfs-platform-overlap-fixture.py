@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Change one start LBA in the runner-created duplicate GPT tables, never a device."""
+"""Mutate only the runner-created duplicate GPT tables, never a device."""
 import os
 import stat
 import struct
@@ -8,6 +8,9 @@ import zlib
 from pathlib import Path
 
 path = Path(sys.argv[1])
+layout = sys.argv[2]
+if layout not in ('overlap', 'metadata'):
+    sys.exit('unsupported negative fixture layout')
 if path.parent != Path(os.environ['RUNNER_TEMP']) or path.name != 'linuxfs-fixed-scratch.raw':
     sys.exit('not the runner scratch path')
 fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
@@ -34,7 +37,10 @@ with os.fdopen(fd, 'r+b') as image:
             sys.exit('invalid initial GPT entries CRC')
         if struct.unpack_from('<QQ', entries, 32) != (2048, 133119) or struct.unpack_from('<QQ', entries, 160) != (133120, 264191):
             sys.exit('unexpected scratch extents')
-        struct.pack_into('<QQ', entries, 160, 133119, 264190)
+        if layout == 'overlap':
+            struct.pack_into('<QQ', entries, 160, 133119, 264190)
+        else:
+            struct.pack_into('<QQ', entries, 160, 133120, st.st_size // 512 - 1)
         struct.pack_into('<I', header, 88, zlib.crc32(entries))
         struct.pack_into('<I', header, 16, 0)
         struct.pack_into('<I', header, 16, zlib.crc32(header[:92]))
@@ -44,4 +50,4 @@ with os.fdopen(fd, 'r+b') as image:
         image.write(entries)
         image.seek(header_lba * 512)
         image.write(header)
-    print('overlap fixture: second scratch slice shifted by one sector')
+    print('%s negative fixture built in scratch file' % layout)

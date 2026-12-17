@@ -59,23 +59,25 @@ def main():
     if not re.match(r'^disk[0-9]+\Z', whole):
         sys.exit('unrecognized boot parent')
     subprocess.check_call(['./scout-bin/btrfs-platform-overlap', root[0][5:], whole, test[0][5:]])
+    layout = os.environ['LINUXFS_SCRATCH_LAYOUT']
+    if layout not in ('ordinary', 'overlap', 'metadata'):
+        sys.exit('unrecognized scratch layout')
     slices = []
     for i in (1, 2):
         node = '/dev/%ss%d' % (name, i)
         part = probe.plist(['/usr/sbin/diskutil', 'info', '-plist', node])
         if (part.get('DeviceNode') != node or part.get('ParentWholeDisk') != name or
-                part.get('WholeDisk') is not False or part.get('TotalSize') != 64 * 1024 * 1024):
+                part.get('WholeDisk') is not False or
+                part.get('TotalSize') != (scratch.SIZE - 133120 * 512 if layout == 'metadata' and i == 2 else 64 * 1024 * 1024)):
             sys.exit('unexpected scratch partition')
         slices.append(aliases(node))
-    layout = os.environ['LINUXFS_SCRATCH_LAYOUT']
-    if layout not in ('ordinary', 'overlap'):
-        sys.exit('unrecognized scratch layout')
-    for target in slices:
+    for i, target in enumerate(slices):
+        expectation = {'ordinary': 'allow', 'overlap': 'deny', 'metadata': 'allow' if i == 0 else 'deny-metadata'}[layout]
         for candidate, alternate in (target, target[::-1]):
             if scratch.observe_identity(scratch.marker(), marker_offset=offset, read_size=sector_size) != identity:
                 sys.exit('fixed scratch changed before lock test')
             subprocess.check_call(['./scout-bin/btrfs-platform-guard',
-                                   'allow' if layout == 'ordinary' else 'deny', candidate, alternate])
+                                   expectation, candidate, alternate])
     if scratch.observe_identity(scratch.marker(), marker_offset=offset, read_size=sector_size) != identity:
         sys.exit('fixed scratch changed during read-only lock test')
 

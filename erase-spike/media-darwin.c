@@ -1,4 +1,5 @@
 #include "media-darwin.h"
+#include "media-gpt.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -164,14 +165,22 @@ static int same_node(struct media_node a, struct media_node b)
 	    a.extent.length == b.extent.length;
 }
 
+static int raw_media_name(io_registry_entry_t entry, char raw[NAME_LIMIT])
+{
+	CFTypeRef v = IORegistryEntryCreateCFProperty(entry, CFSTR("BSD Name"), NULL, 0);
+	int ok;
+	memcpy(raw, "/dev/r", 6);
+	ok = v && CFGetTypeID(v) == CFStringGetTypeID() &&
+	    CFStringGetCString(v, raw + 6, NAME_LIMIT - 6, kCFStringEncodingASCII);
+	if (v) CFRelease(v);
+	return ok && disk_name(raw, 1);
+}
+
 static int sibling_node(io_registry_entry_t entry, uint64_t id, struct media_node *node)
 {
-	char raw[NAME_LIMIT] = "/dev/r";
-	CFTypeRef v = IORegistryEntryCreateCFProperty(entry, CFSTR("BSD Name"), NULL, 0);
-	int fd, ok = v && CFGetTypeID(v) == CFStringGetTypeID() &&
-	    CFStringGetCString(v, raw + 6, sizeof(raw) - 6, kCFStringEncodingASCII);
-	if (v) CFRelease(v);
-	if (!ok || !disk_name(raw, 1)) return 0;
+	char raw[NAME_LIMIT];
+	int fd, ok;
+	if (!raw_media_name(entry, raw)) return 0;
 	fd = open(raw, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
 	if (fd < 0) return 0;
 	ok = extent(fd, raw, node) && node->id == id;
@@ -336,6 +345,34 @@ enum media_overlap media_darwin_mount_overlap(int fd, const char *path)
 	return mount_overlap(fd, path, 1);
 }
 
+static int usable_gpt_slice(struct media_node t)
+{
+	io_service_t whole = IOServiceGetMatchingService(kIOMasterPortDefault, IORegistryEntryIDMatching(t.whole));
+	struct media_node parent;
+	char raw[NAME_LIMIT];
+	void *buf = NULL;
+	uint32_t block;
+	uint64_t last;
+	int fd = -1, ok = 0;
+
+	if (!class_is(whole, "IOMedia") || !raw_media_name(whole, raw)) goto out;
+	fd = open(raw, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+	if (fd < 0 || !extent(fd, raw, &parent) || parent.id != t.whole || parent.scheme ||
+	    parent.extent.backing != t.extent.backing || ioctl(fd, DKIOCGETBLOCKSIZE, &block) < 0 ||
+	    block < 512 || block > 4096 || (block & (block - 1)) || parent.extent.length > INT64_MAX ||
+	    parent.extent.length % block || parent.extent.length < (uint64_t)block * 4 ||
+	    posix_memalign(&buf, block, 2 * block) != 0) goto out;
+	last = parent.extent.length - block;
+	if (pread(fd, buf, block, block) == block && pread(fd, (char *)buf + block, block, (off_t)last) == block)
+		ok = media_gpt_slice_usable(buf, (unsigned char *)buf + block, block,
+		    parent.extent.length / block, t.extent.offset, t.extent.length);
+out:
+	free(buf);
+	if (fd >= 0) close(fd);
+	if (whole) IOObjectRelease(whole);
+	return ok;
+}
+
 /* Candidate writer admission for the measured AHCI/GPT profile. The slice
  * lock excludes other opens of its minor, across aliases, and parent writes
  * (Mavericks run 50127992745). A live external HFS journal uses a writable
@@ -363,10 +400,47 @@ int media_darwin_open_formatter(const char *path)
 	if (!extent(fd, path, &held) || !same_node(before, held) ||
 	    media_darwin_slice_layout(fd, path) != MEDIA_DISJOINT ||
 	    mount_overlap(fd, path, 0) != MEDIA_DISJOINT ||
-	    media_darwin_slice_layout(fd, path) != MEDIA_DISJOINT) {
+	    !usable_gpt_slice(held) || media_darwin_slice_layout(fd, path) != MEDIA_DISJOINT) {
 		close(fd);
 		errno = EBUSY;
 		return -1;
 	}
 	return fd;
+}
+
+int media_darwin_formatter_file(const char *path, int flags, mode_t mode)
+{
+	/* mke2fs measures geometry on a read descriptor before opening its write
+	 * descriptor. Keep the first observed instance fixed for this process. */
+	static struct media_node expected;
+	struct media_node observed;
+	struct stat st;
+	int fd, error;
+
+	if (!path) { errno = EINVAL; return -1; }
+	if (disk_name(path, 0) || disk_name(path, 1)) {
+		if (flags & (O_TRUNC | O_CREAT)) { errno = EINVAL; return -1; }
+		if ((flags & O_ACCMODE) == O_RDONLY) fd = open(path, flags | O_NOFOLLOW, mode);
+		else if ((flags & O_ACCMODE) == O_RDWR) fd = media_darwin_open_formatter(path);
+		else { errno = EINVAL; return -1; }
+		if (fd < 0) return -1;
+		if (extent(fd, path, &observed) && (!expected.id || same_node(expected, observed))) {
+			expected = observed;
+			return fd;
+		}
+		close(fd);
+		errno = EBUSY;
+		return -1;
+	}
+	if ((flags & O_ACCMODE) == O_RDONLY) return open(path, flags, mode);
+	if (lstat(path, &st) == 0 && !S_ISREG(st.st_mode)) { errno = ENOTSUP; return -1; }
+	fd = open(path, (flags & ~O_TRUNC) | O_NOFOLLOW | O_NONBLOCK, mode);
+	if (fd < 0) return -1;
+	if (fstat(fd, &st) < 0) error = errno;
+	else if (!S_ISREG(st.st_mode)) error = ENOTSUP;
+	else if ((flags & O_TRUNC) && ftruncate(fd, 0) < 0) error = errno;
+	else return fd;
+	close(fd);
+	errno = error;
+	return -1;
 }

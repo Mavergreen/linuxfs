@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         sector: [512]
-        layout: [ordinary, overlap]
+        layout: [ordinary, metadata]
     permissions:
       contents: read
       packages: write
@@ -53,7 +53,7 @@ jobs:
           sfdisk --dump "$scratch"
           case "$LINUXFS_SCRATCH_LAYOUT" in
             ordinary) ;;
-            overlap) python3 erase-spike/btrfs-platform-overlap-fixture.py "$scratch" ;;
+            overlap|metadata) python3 erase-spike/btrfs-platform-overlap-fixture.py "$scratch" "$LINUXFS_SCRATCH_LAYOUT" ;;
             *) exit 2 ;;
           esac
           python3 - "$scratch" <<'PY'
