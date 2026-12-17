@@ -8,6 +8,10 @@ jobs:
   observe:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        sector: [512, 4096]
     permissions:
       contents: read
       packages: write
@@ -37,14 +41,32 @@ jobs:
       - name: Add a fresh fixed SATA test disk
         env:
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
-        run: python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
+          LINUXFS_BTRFS_SCOUT_SECTOR: '${{ matrix.sector }}'
+        run: |
+          set -eu
+          python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          path = Path('.github/mvm-spike/scripts/boot.sh')
+          sector = os.environ['LINUXFS_BTRFS_SCOUT_SECTOR']
+          if sector not in ('512', '4096'):
+              raise SystemExit('invalid assumed sector size')
+          if sector == '4096':
+              text = path.read_text()
+              anchor = '-device ide-hd,bus=ide.1,unit=0,drive=linuxfsscratch,serial=linuxfs-scratch'
+              if text.count(anchor) != 1:
+                  raise SystemExit('missing unique fixed scratch device')
+              path.write_text(text.replace(anchor, anchor + ',logical_block_size=4096,physical_block_size=4096'))
+          PY
       - uses: ./.github/mvm-spike
         env:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
+          LINUXFS_BTRFS_SCOUT_SECTOR: '${{ matrix.sector }}'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
-          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE'
+          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_BTRFS_SCOUT_SECTOR'
           cache-after-prepare: 'false'
           prepare: |
             sudo -n -E /usr/bin/python -B -E - <<'PY'
@@ -70,6 +92,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: btrfs-platform
+          name: btrfs-platform-${{ matrix.sector }}
           path: scout-out/*.txt
           if-no-files-found: warn

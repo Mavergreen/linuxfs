@@ -1,5 +1,6 @@
 #!/usr/bin/python
 """Compare native, read-only measurements for the boot source and fixed test disk."""
+import os
 import re
 import subprocess
 import sys
@@ -23,7 +24,10 @@ def aliases(device):
 
 def main():
     probe.require_guest()
-    name, info = scratch.identify(scratch.marker())
+    sector_size = int(os.environ['LINUXFS_BTRFS_SCOUT_SECTOR'])
+    if sector_size not in (512, 4096):
+        sys.exit('unrecognized test sector size')
+    name, info = scratch.identify(scratch.marker(), read_size=sector_size)
     identity = (name, scratch.registry_id(name))
     boot_info = probe.plist(['/usr/sbin/diskutil', 'info', '-plist', '/'])
     root = aliases(boot_info['DeviceNode'])
@@ -39,12 +43,13 @@ def main():
         observe('node', path)
     geometries = []
     for path in test:
-        if scratch.observe_identity(scratch.marker()) != identity:
+        if scratch.observe_identity(scratch.marker(), read_size=sector_size) != identity:
             sys.exit('fixed scratch changed during observations')
         rows = observe('geometry', path)
         matched = [row[2:] for row in rows if row[:2] == ['geometry', path]]
-        if len(matched) != 1 or int(matched[0][-1]) != info['TotalSize']:
-            sys.exit('native geometry does not match diskutil')
+        if (len(matched) != 1 or int(matched[0][-1]) != info['TotalSize'] or
+                int(matched[0][0]) != sector_size or int(matched[0][1]) != sector_size):
+            sys.exit('native geometry does not match diskutil and the requested sector size')
         geometries += matched
     if geometries[0] != geometries[1]:
         sys.exit('raw and block aliases do not agree on geometry')

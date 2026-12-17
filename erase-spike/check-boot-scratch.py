@@ -18,7 +18,9 @@ def marker():
     return 'linuxfs-scratch:' + os.environ['LINUXFS_ERASE_SPIKE_NONCE']
 
 
-def identify(marker, marker_offset=4096):
+def identify(marker, marker_offset=4096, read_size=512):
+    if read_size not in (512, 4096) or marker_offset % read_size:
+        raise ValueError('invalid scratch marker read alignment')
     boot = boot_disk()
     names = probe.plist(['/usr/sbin/diskutil', 'list', '-plist'])['WholeDisks']
     candidates = []
@@ -35,10 +37,10 @@ def identify(marker, marker_offset=4096):
         fd = os.open(raw, os.O_RDONLY | os.O_NOFOLLOW)
         try:
             os.lseek(fd, marker_offset, os.SEEK_SET)
-            sector = os.read(fd, 512)
+            sector = os.read(fd, read_size)
         finally:
             os.close(fd)
-        if sector[:len(marker)] == marker:
+        if len(sector) == read_size and sector[:len(marker)] == marker:
             candidates.append((name, info))
     if len(candidates) != 1:
         raise ValueError('expected exactly one boot-attached scratch disk; got %d' % len(candidates))
@@ -55,8 +57,8 @@ def registry_id(name):
     return matches[0].group(1)
 
 
-def observe_identity(marker, marker_offset=4096):
-    name, _ = identify(marker, marker_offset=marker_offset)
+def observe_identity(marker, marker_offset=4096, read_size=512):
+    name, _ = identify(marker, marker_offset=marker_offset, read_size=read_size)
     return name, registry_id(name)
 
 
