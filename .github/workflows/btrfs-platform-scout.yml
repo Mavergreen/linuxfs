@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sector: [512, 4096]
+        sector: [4096]
     permissions:
       contents: read
       packages: write
@@ -57,7 +57,7 @@ jobs:
               anchor = '-device ide-hd,bus=ide.1,unit=0,drive=linuxfsscratch,serial=linuxfs-scratch'
               if text.count(anchor) != 1:
                   raise SystemExit('missing unique fixed scratch device')
-              path.write_text(text.replace(anchor, anchor + ',logical_block_size=4096,physical_block_size=4096'))
+              path.write_text(text.replace(anchor, anchor + ',logical_block_size=4096,physical_block_size=4096,discard_granularity=4096'))
           PY
       - uses: ./.github/mvm-spike
         env:
