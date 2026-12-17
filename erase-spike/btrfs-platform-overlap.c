@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -73,9 +74,43 @@ static void parents(io_registry_entry_t entry, unsigned depth)
 	IOObjectRelease(it);
 }
 
+static void test_open(const char *path, int flags)
+{
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | flags);
+	if (fd < 0) printf("read-only open %s lock=%d: %s\n", path, flags != 0, strerror(errno));
+	else {
+		printf("read-only open %s lock=%d: ok\n", path, flags != 0);
+		close(fd);
+	}
+}
+
+/* Caller establishes fresh fixed scratch identity. Never write the fd. */
+static int lock_probe(const char *raw, const char *block)
+{
+	struct stat s, b;
+	int fd;
+	if (lstat(raw, &s) || lstat(block, &b) || !S_ISCHR(s.st_mode) || !S_ISBLK(b.st_mode) || s.st_rdev != b.st_rdev)
+		return 2;
+	fd = open(raw, O_RDONLY | O_EXLOCK | O_NOFOLLOW | O_NONBLOCK);
+	if (fd < 0) { perror(raw); return 2; }
+	if (fstat(fd, &s) || !S_ISCHR(s.st_mode) || s.st_rdev != b.st_rdev) { close(fd); return 2; }
+	puts("holding read-only raw O_EXLOCK");
+	test_open(raw, 0);
+	test_open(block, 0);
+	test_open(raw, O_EXLOCK);
+	test_open(block, O_EXLOCK);
+	close(fd);
+	puts("after close");
+	test_open(raw, 0);
+	test_open(block, 0);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	static struct statfs rows[256];
+	if (argc == 4 && strcmp(argv[1], "--lock") == 0)
+		return lock_probe(argv[2], argv[3]);
 	int i, n = getfsstat(rows, sizeof(rows), MNT_NOWAIT);
 	if (n <= 0 || n >= (int)(sizeof(rows) / sizeof(*rows))) return 2;
 	for (i = 0; i < n; i++)

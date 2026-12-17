@@ -58,6 +58,11 @@ def main():
     if not re.match(r'^disk[0-9]+\Z', whole):
         sys.exit('unrecognized boot parent')
     subprocess.check_call(['./scout-bin/btrfs-platform-overlap', root[0][5:], whole, test[0][5:]])
+    if scratch.observe_identity(scratch.marker(), read_size=sector_size) != identity:
+        sys.exit('fixed scratch changed before read-only lock test')
+    subprocess.check_call(['./scout-bin/btrfs-platform-overlap', '--lock', test[1], test[0]])
+    if scratch.observe_identity(scratch.marker(), read_size=sector_size) != identity:
+        sys.exit('fixed scratch changed during read-only lock test')
 
 
 if __name__ == '__main__':
