@@ -1,11 +1,13 @@
 #!/bin/sh
-# Round-trip a copy of the exported F2FS slice with the installed linuxfs.
+# Round-trip a copy of the exported formatted slice with the installed linuxfs.
 set -eu
 out="$PWD/erase-spike-out"
-img="$out/f2fs-roundtrip.img"
-[ -f "$out/f2fs.img.gz" ] && [ ! -e "$img" ] && [ ! -L "$img" ]
-/usr/bin/gzip -dc "$out/f2fs.img.gz" > "$img"
-point=$(mktemp -d /var/tmp/linuxfs-f2fs-roundtrip.XXXXXX)
+mode=${LINUXFS_GUI_ERASE_MODE:?missing test format}
+case "$mode" in ext4|ntfs|f2fs) ;; *) exit 2 ;; esac
+img="$out/$mode-roundtrip.img"
+[ -f "$out/$mode.img.gz" ] && [ ! -e "$img" ] && [ ! -L "$img" ]
+/usr/bin/gzip -dc "$out/$mode.img.gz" > "$img"
+point=$(mktemp -d /var/tmp/linuxfs-erase-roundtrip.XXXXXX)
 point=$(cd "$point" && pwd -P)
 underlying=$(/usr/bin/stat -f %d "$point")
 SETTLE_NOTES="$out/settle.txt"
@@ -38,4 +40,4 @@ settle "$point"
 "$L" unmount "$point"
 require_unmounted
 /usr/bin/gzip "$img"
-printf '%s\n' 'F2FS linuxfs write/unmount/remount/read passed'
+printf '%s\n' "$mode linuxfs write/unmount/remount/read passed"

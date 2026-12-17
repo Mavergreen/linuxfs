@@ -1,4 +1,4 @@
-name: Clean package install and F2FS Erase (spike)
+name: Clean package and guarded formatter Erase (spike)
 on:
   push:
     branches: [spike/erase-registration]
@@ -33,9 +33,10 @@ jobs:
           b="$RUNNER_TEMP/mm-build"
           export MAVERICKS_BUILD_ROOT="$b" LINUX_HOST_SHARE="$HOME"
           export MAVERICKS_SOURCE_CACHE="$HOME/Library/Caches/mavericks-sources"
-          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9002"
+          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9003"
           sh -x build/linux-host.sh sh build/build-lkl-darwin.sh "$b/built"
           sh build/linux-host.sh sh build/build-formatters.sh "$b/built"
+          sh tests/media-test.sh
           sh tests/formatters-test.sh
           sh tests/package-test.sh
           sh build/stage.sh --built "$b/built" --out "$b/stage" --version "$version"
@@ -56,6 +57,7 @@ jobs:
       fail-fast: false
       matrix:
         transport: [gui, cli]
+        format: [ext4, ntfs, f2fs]
     permissions:
       contents: read
       packages: write
@@ -102,7 +104,7 @@ jobs:
         env:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
-          LINUXFS_GUI_ERASE_MODE: 'f2fs'
+          LINUXFS_GUI_ERASE_MODE: '${{ matrix.format }}'
           LINUXFS_ERASE_TRANSPORT: '${{ matrix.transport }}'
           LINUXFS_GUI_PACKAGE_VERSION: '${{ needs.package.outputs.version }}'
         with:
@@ -134,19 +136,23 @@ jobs:
               gui) sh erase-spike/disk-utility-access.sh ;;
               cli)
                 sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-cli-f2fs.py erase-spike-out/ui-scratch.txt > erase-spike-out/cli-erase.txt 2>&1 || { cat erase-spike-out/cli-erase.txt; exit 1; }
-                sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-export.py f2fs erase-spike-out/ui-scratch.txt > erase-spike-out/ui-export.txt 2>&1 || { cat erase-spike-out/ui-export.txt; exit 1; }
-                /usr/bin/gzip erase-spike-out/f2fs.img ;;
+                sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-export.py "$LINUXFS_GUI_ERASE_MODE" erase-spike-out/ui-scratch.txt > erase-spike-out/ui-export.txt 2>&1 || { cat erase-spike-out/ui-export.txt; exit 1; }
+                /usr/bin/gzip "erase-spike-out/$LINUXFS_GUI_ERASE_MODE.img" ;;
               *) exit 2 ;;
             esac
             sh erase-spike/disk-utility-roundtrip-f2fs.sh > erase-spike-out/roundtrip.txt 2>&1 || { cat erase-spike-out/roundtrip.txt; exit 1; }
-      - name: Verify both exported F2FS images independently on Linux
+      - name: Verify both exported images independently on Linux
+        env:
+          ERASE_FORMAT: '${{ matrix.format }}'
         run: |
           set -eu
           export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
           docker build --progress=plain -t linuxfs-gate0-host build/linux-host
-          for variant in f2fs f2fs-roundtrip; do
+          for phase in before after; do
+            variant=$ERASE_FORMAT
+            [ "$phase" = before ] || variant=$ERASE_FORMAT-roundtrip
             gzip -dc "erase-spike-out/$variant.img.gz" > "erase-spike-out/$variant.linux-check.img"
-            LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/disk-utility-check-f2fs.sh "erase-spike-out/$variant.linux-check.img" >"erase-spike-out/$variant-check.txt" 2>&1 || {
+            LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/disk-utility-check-guarded.sh "$ERASE_FORMAT" "$phase" "erase-spike-out/$variant.linux-check.img" >"erase-spike-out/$variant-check.txt" 2>&1 || {
               cat "erase-spike-out/$variant-check.txt" >&2
               exit 1
             }
@@ -155,7 +161,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: f2fs-erase-${{ matrix.transport }}
+          name: ${{ matrix.format }}-guarded-erase-${{ matrix.transport }}
           path: |
             erase-spike-out/*.txt
             erase-spike-out/*.png

@@ -1,5 +1,6 @@
 #!/usr/bin/python
-"""Run the recorder controls and one guarded real F2FS CLI Erase."""
+"""Run the recorder controls and one guarded real CLI Erase."""
+import os
 import re
 import subprocess
 import sys
@@ -10,6 +11,9 @@ controls = __import__('test-boot-writer')
 
 
 def run(receipt_path):
+    personalities = {'ext4': 'ext4', 'ntfs': 'NTFS-linuxfs', 'f2fs': 'F2FS'}
+    personality = personalities[os.environ['LINUXFS_GUI_ERASE_MODE']]
+
     def checked_writer(expected, callback):
         return writer.authorize(expected, callback, marker_offset=32768)
 
@@ -27,7 +31,7 @@ def run(receipt_path):
     def erase(name):
         if binding.identity() != before:
             sys.exit('fixed scratch changed immediately before CLI Erase')
-        return subprocess.call(['/usr/sbin/diskutil', 'eraseDisk', 'F2FS', 'SPIKETEST', 'GPT', '/dev/' + name],
+        return subprocess.call(['/usr/sbin/diskutil', 'eraseDisk', personality, 'SPIKETEST', 'GPT', '/dev/' + name],
                                stdin=open('/dev/null'), close_fds=True)
 
     return checked_writer(expected, erase)

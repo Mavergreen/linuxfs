@@ -51,9 +51,21 @@ EOF
 chmod 755 "$WORK/darwin-cc"
 export CC="$WORK/darwin-cc" AR="$CL/bin/llvm-ar" RANLIB="$CL/bin/llvm-ranlib"
 export NM="$CL/bin/llvm-nm" STRIP="$CL/bin/llvm-strip"
-export CFLAGS=-O2
+# Keep the shared guard in-process: each formatter writes through the fd
+# it acquired, not through a second pathname open after a shell preflight.
+for unit in media media-gpt media-darwin; do
+    "$CC" -O2 -std=c99 -Wall -Wextra -Werror -Wno-unused-command-line-argument \
+        -c "$ROOT/tools/$unit.c" -o "$WORK/$unit.o"
+    cp "$ROOT/tools/$unit.h" "$WORK/"
+done
+export CFLAGS="-O2 -I$WORK -DLINUXFS_FORMATTER_MEDIA_GUARD"
+export LDFLAGS="$WORK/media.o $WORK/media-gpt.o $WORK/media-darwin.o -framework IOKit -framework CoreFoundation"
 # Find no host Linux libraries via pkg-config while cross-compiling.
 export PKG_CONFIG=/bin/false
+(
+    cd "$WORK/e2"
+    patch -p1 < "$ROOT/patches/formatters/e2fsprogs-media-guard.patch"
+)
 (
     cd "$WORK/e2-build"
     "$WORK/e2/configure" --build="$BUILD" --host="$TARGET" --disable-nls --disable-fuse2fs --without-libarchive
@@ -62,6 +74,7 @@ export PKG_CONFIG=/bin/false
 )
 (
     cd "$WORK/ntfs"
+    patch -p1 < "$ROOT/patches/formatters/ntfs-3g-media-guard.patch"
     autoreconf -fi
     ./configure --build="$BUILD" --host="$TARGET" --disable-ntfs-3g --disable-shared --enable-static --disable-crypto
     make -j "$JOBS" -C libntfs-3g
@@ -70,6 +83,7 @@ export PKG_CONFIG=/bin/false
 (
     cd "$WORK/f2fs"
     patch -p1 < "$ROOT/patches/formatters/f2fs-darwin.patch"
+    patch -p1 < "$ROOT/patches/formatters/f2fs-media-guard.patch"
     autoreconf -fi
     ./configure --build="$BUILD" --host="$TARGET" --disable-shared --enable-static \
         --without-blkid --without-lzo2 --without-lz4 --without-selinux
