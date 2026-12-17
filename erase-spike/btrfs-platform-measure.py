@@ -27,7 +27,8 @@ def main():
     sector_size = int(os.environ['LINUXFS_BTRFS_SCOUT_SECTOR'])
     if sector_size not in (512, 4096):
         sys.exit('unrecognized test sector size')
-    name, info = scratch.identify(scratch.marker(), read_size=sector_size)
+    offset = 32768
+    name, info = scratch.identify(scratch.marker(), marker_offset=offset, read_size=sector_size)
     identity = (name, scratch.registry_id(name))
     boot_info = probe.plist(['/usr/sbin/diskutil', 'info', '-plist', '/'])
     root = aliases(boot_info['DeviceNode'])
@@ -43,7 +44,7 @@ def main():
         observe('node', path)
     geometries = []
     for path in test:
-        if scratch.observe_identity(scratch.marker(), read_size=sector_size) != identity:
+        if scratch.observe_identity(scratch.marker(), marker_offset=offset, read_size=sector_size) != identity:
             sys.exit('fixed scratch changed during observations')
         rows = observe('geometry', path)
         matched = [row[2:] for row in rows if row[:2] == ['geometry', path]]
@@ -58,10 +59,20 @@ def main():
     if not re.match(r'^disk[0-9]+\Z', whole):
         sys.exit('unrecognized boot parent')
     subprocess.check_call(['./scout-bin/btrfs-platform-overlap', root[0][5:], whole, test[0][5:]])
-    if scratch.observe_identity(scratch.marker(), read_size=sector_size) != identity:
-        sys.exit('fixed scratch changed before read-only lock test')
-    subprocess.check_call(['./scout-bin/btrfs-platform-overlap', '--lock', test[1], test[0]])
-    if scratch.observe_identity(scratch.marker(), read_size=sector_size) != identity:
+    slices = []
+    for i in (1, 2):
+        node = '/dev/%ss%d' % (name, i)
+        part = probe.plist(['/usr/sbin/diskutil', 'info', '-plist', node])
+        if (part.get('DeviceNode') != node or part.get('ParentWholeDisk') != name or
+                part.get('WholeDisk') is not False or part.get('TotalSize') != 64 * 1024 * 1024):
+            sys.exit('unexpected scratch partition')
+        slices.append(aliases(node))
+    for target in slices:
+        if scratch.observe_identity(scratch.marker(), marker_offset=offset, read_size=sector_size) != identity:
+            sys.exit('fixed scratch changed before read-only lock test')
+        peer = slices[1] if target == slices[0] else slices[0]
+        subprocess.check_call(['./scout-bin/btrfs-platform-overlap', '--lock-slice', target[1], target[0], test[1], peer[1]])
+    if scratch.observe_identity(scratch.marker(), marker_offset=offset, read_size=sector_size) != identity:
         sys.exit('fixed scratch changed during read-only lock test')
 
 

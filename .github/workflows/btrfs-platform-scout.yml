@@ -44,7 +44,19 @@ jobs:
           LINUXFS_BTRFS_SCOUT_SECTOR: '${{ matrix.sector }}'
         run: |
           set -eu
-          python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
+          scratch="$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
+          python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$scratch" '${{ github.run_id }}-${{ github.run_attempt }}'
+          command -v sfdisk >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y fdisk; }
+          printf 'label: gpt\nstart=2048, size=131072, type=linux\nstart=133120, size=131072, type=linux\n' | sfdisk "$scratch"
+          sfdisk --dump "$scratch"
+          python3 - "$scratch" <<'PY'
+          import os, sys
+          marker = ('linuxfs-scratch:' + os.environ['LINUXFS_ERASE_SPIKE_NONCE']).encode('ascii')
+          with open(sys.argv[1], 'rb') as image:
+              image.seek(32768)
+              if image.read(len(marker)) != marker:
+                  raise SystemExit('GPT fixture changed its attestation marker')
+          PY
           python3 - <<'PY'
           import os
           from pathlib import Path

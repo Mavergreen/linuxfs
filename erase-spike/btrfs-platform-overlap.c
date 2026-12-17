@@ -85,22 +85,42 @@ static void test_open(const char *path, int flags)
 }
 
 /* Caller establishes fresh fixed scratch identity. Never write the fd. */
-static int lock_probe(const char *raw, const char *block)
+static void try_writer(const char *path, int mode)
+{
+	int f = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK | mode);
+	if (f < 0) printf("writable open (no write) %s lock=%d: %s\n", path, mode != 0, strerror(errno));
+	else {
+		printf("writable open (no write) %s lock=%d: ok\n", path, mode != 0);
+		close(f);
+	}
+}
+
+static int lock_probe(const char *raw, const char *block, const char *parent, const char *peer)
 {
 	struct stat s, b;
-	int fd;
+	int fd, i;
+	const char *paths[] = {raw, block};
 	if (lstat(raw, &s) || lstat(block, &b) || !S_ISCHR(s.st_mode) || !S_ISBLK(b.st_mode) || s.st_rdev != b.st_rdev)
 		return 2;
-	fd = open(raw, O_RDONLY | O_EXLOCK | O_NOFOLLOW | O_NONBLOCK);
-	if (fd < 0) { perror(raw); return 2; }
-	if (fstat(fd, &s) || !S_ISCHR(s.st_mode) || s.st_rdev != b.st_rdev) { close(fd); return 2; }
-	puts("holding read-only raw O_EXLOCK");
-	test_open(raw, 0);
-	test_open(block, 0);
-	test_open(raw, O_EXLOCK);
-	test_open(block, O_EXLOCK);
-	close(fd);
+	for (i = 0; i < 2; i++) {
+		fd = open(paths[i], O_RDWR | O_EXLOCK | O_NOFOLLOW | O_NONBLOCK);
+		if (fd < 0) { perror(paths[i]); return 2; }
+		if (fstat(fd, &s) || (s.st_mode & S_IFMT) != (i ? S_IFBLK : S_IFCHR) || s.st_rdev != b.st_rdev) { close(fd); return 2; }
+		printf("holding %s writable O_EXLOCK (no write)\n", paths[i]);
+		test_open(raw, 0);
+		test_open(block, 0);
+		test_open(parent, 0);
+		try_writer(parent, 0);
+		try_writer(peer, O_EXLOCK);
+		close(fd);
+	}
 	puts("after close");
+	fd = open(parent, O_RDWR | O_NOFOLLOW | O_NONBLOCK);
+	if (fd < 0) { perror(parent); return 2; }
+	printf("holding %s nonexclusive writable (no write)\n", parent);
+	try_writer(raw, O_EXLOCK);
+	try_writer(block, O_EXLOCK);
+	close(fd);
 	test_open(raw, 0);
 	test_open(block, 0);
 	return 0;
@@ -109,8 +129,8 @@ static int lock_probe(const char *raw, const char *block)
 int main(int argc, char **argv)
 {
 	static struct statfs rows[256];
-	if (argc == 4 && strcmp(argv[1], "--lock") == 0)
-		return lock_probe(argv[2], argv[3]);
+	if (argc == 6 && strcmp(argv[1], "--lock-slice") == 0)
+		return lock_probe(argv[2], argv[3], argv[4], argv[5]);
 	int i, n = getfsstat(rows, sizeof(rows), MNT_NOWAIT);
 	if (n <= 0 || n >= (int)(sizeof(rows) / sizeof(*rows))) return 2;
 	for (i = 0; i < n; i++)
