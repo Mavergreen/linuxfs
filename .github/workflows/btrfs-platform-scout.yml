@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         sector: [512]
-        layout: [ordinary, metadata]
+        layout: [ordinary, overlap, metadata]
     permissions:
       contents: read
       packages: write

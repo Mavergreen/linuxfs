@@ -239,15 +239,15 @@ fail:
 	return 0;
 }
 
-enum media_overlap media_darwin_slice_layout(int fd, const char *path)
+static enum media_overlap slice_layout(int fd, const char *path, const struct media_node *expected)
 {
 	struct media_node t, after, first[MOUNT_LIMIT], second[MOUNT_LIMIT];
 	struct media_extent siblings[MOUNT_LIMIT];
 	size_t i, n, m;
 	enum media_overlap result;
 
-	if (!path || !extent(fd, path, &t) || !t.scheme || !t.leaf || !slice_inventory(t, path, first, &n))
-		return MEDIA_UNKNOWN;
+	if (!path || !extent(fd, path, &t) || !t.scheme || !t.leaf ||
+	    (expected && !same_node(*expected, t)) || !slice_inventory(t, path, first, &n)) return MEDIA_UNKNOWN;
 	for (i = 0; i < n; i++) siblings[i] = first[i].extent;
 	result = media_slice_overlaps_sibling(t.extent, siblings, n);
 	if (result != MEDIA_DISJOINT) return result;
@@ -255,6 +255,11 @@ enum media_overlap media_darwin_slice_layout(int fd, const char *path)
 		return MEDIA_UNKNOWN;
 	for (i = 0; i < n; i++) if (!same_node(first[i], second[i])) return MEDIA_UNKNOWN;
 	return MEDIA_DISJOINT;
+}
+
+enum media_overlap media_darwin_slice_layout(int fd, const char *path)
+{
+	return slice_layout(fd, path, NULL);
 }
 
 static int unrelated_type(const char *type)
@@ -398,14 +403,18 @@ int media_darwin_open_formatter(const char *path)
 	fd = open(path, O_RDWR | O_EXLOCK | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0) return -1;
 	if (!extent(fd, path, &held) || !same_node(before, held) ||
-	    media_darwin_slice_layout(fd, path) != MEDIA_DISJOINT ||
-	    mount_overlap(fd, path, 0) != MEDIA_DISJOINT ||
-	    !usable_gpt_slice(held) || media_darwin_slice_layout(fd, path) != MEDIA_DISJOINT) {
+	    slice_layout(fd, path, &held) != MEDIA_DISJOINT || mount_overlap(fd, path, 0) != MEDIA_DISJOINT) goto busy;
+	if (!usable_gpt_slice(held)) {
 		close(fd);
-		errno = EBUSY;
+		errno = ERANGE;
 		return -1;
 	}
+	if (slice_layout(fd, path, &held) != MEDIA_DISJOINT) goto busy;
 	return fd;
+busy:
+	close(fd);
+	errno = EBUSY;
+	return -1;
 }
 
 int media_darwin_formatter_file(const char *path, int flags, mode_t mode)
