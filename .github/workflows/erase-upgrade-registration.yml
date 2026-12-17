@@ -1,0 +1,47 @@
+name: Erase upgrade registration from Mavericks .8 (no Erase)
+on:
+  push:
+    branches: [spike/erase-registration]
+    paths: ['.github/workflows/erase-upgrade-registration.yml', 'erase-spike/upgrade-registration.sh']
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with:
+          name: linuxfs-clean-package
+          run-id: 49926394434
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Fetch the pinned baseline and prerequisites
+        run: |
+          set -eu
+          old=linuxfs-6.18.0.20261205-mavericks.8.pkg
+          curl --fail --location --retry 2 --output "dist/$old" "https://github.com/Mavergreen/linuxfs/releases/download/6.18.0.20261205-mavericks.8/$old"
+          printf '%s  %s\n' df56935b84a3e7b38a8ee9e0ecc27f39be079499b0242336990a2b68efafa93e "dist/$old" | sha256sum -c
+          mf="$(tr -d '[:space:]' < components/macfuse/version)"
+          . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+          shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
+          rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
+      - uses: Mavergreen/mavericks-vm@d8b1ff506d73022ca50640d247bb17824ea03672
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          cache-after-prepare: 'false'
+          copyback: 'true'
+          run: sh erase-spike/upgrade-registration.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: erase-upgrade-registration
+          path: upgrade-out/*.txt
+          if-no-files-found: warn
