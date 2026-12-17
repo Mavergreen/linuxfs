@@ -1,6 +1,6 @@
 --- a/libntfs-3g/unix_io.c
 +++ b/libntfs-3g/unix_io.c
-@@ -63,6 +63,9 @@
+@@ -63,8 +63,27 @@
  #include "device.h"
  #include "logging.h"
  #include "misc.h"
@@ -9,8 +9,26 @@
 +#endif
  
  #define DEV_FD(dev)	(*(int *)dev->d_private)
++
++static int ntfs_unix_record_lock(struct ntfs_device *dev, struct flock *flk)
++{
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++	if (!NDevReadOnly(dev)) {
++		struct stat st;
++		if (fstat(DEV_FD(dev), &st) < 0)
++			return -1;
++		/* Device writers already own O_EXLOCK on this fd; on 10.9.5
++		 * adding F_SETLK to that open returns EAGAIN (guest run 50134200302). */
++		if (S_ISBLK(st.st_mode) || S_ISCHR(st.st_mode))
++			return 0;
++	}
++#endif
++	return fcntl(DEV_FD(dev), F_SETLK, flk);
++}
  
-@@ -140,7 +143,11 @@
+ /* Define to nothing if not present on this system. */
+ #ifndef O_EXCL
+@@ -140,7 +159,11 @@
  	 */ 
  	if (!NDevBlock(dev) && (flags & O_RDWR) == O_RDWR)
  		flags |= O_EXCL;
@@ -22,3 +40,21 @@
  	if (*(int*)dev->d_private == -1) {
  		err = errno;
  			/* if permission error and rw, retry read-only */
+@@ -174,7 +197,7 @@
+ 		flk.l_type = F_WRLCK;
+ 	flk.l_whence = SEEK_SET;
+ 	flk.l_start = flk.l_len = 0LL;
+-	if (fcntl(DEV_FD(dev), F_SETLK, &flk)) {
++	if (ntfs_unix_record_lock(dev, &flk)) {
+ 		err = errno;
+ 		ntfs_log_perror("Failed to %s lock '%s'", NDevReadOnly(dev) ? 
+ 				"read" : "write", dev->d_name);
+@@ -219,7 +242,7 @@
+ 	flk.l_type = F_UNLCK;
+ 	flk.l_whence = SEEK_SET;
+ 	flk.l_start = flk.l_len = 0LL;
+-	if (fcntl(DEV_FD(dev), F_SETLK, &flk))
++	if (ntfs_unix_record_lock(dev, &flk))
+ 		ntfs_log_perror("Could not unlock %s", dev->d_name);
+ 	if (close(DEV_FD(dev))) {
+ 		ntfs_log_perror("Failed to close device %s", dev->d_name);
