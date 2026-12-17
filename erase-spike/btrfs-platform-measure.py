@@ -54,6 +54,10 @@ def main():
     if geometries[0] != geometries[1]:
         sys.exit('raw and block aliases do not agree on geometry')
     print('detected mounted root source and unmounted fixed scratch; raw/block geometry matches diskutil')
+    whole = boot_info['ParentWholeDisk']
+    if not re.match(r'^disk[0-9]+\Z', whole):
+        sys.exit('unrecognized boot parent')
+    subprocess.check_call(['./scout-bin/btrfs-platform-overlap', root[0][5:], whole, test[0][5:]])
 
 
 if __name__ == '__main__':

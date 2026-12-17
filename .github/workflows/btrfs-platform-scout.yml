@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sector: [4096]
+        sector: [512]
     permissions:
       contents: read
       packages: write

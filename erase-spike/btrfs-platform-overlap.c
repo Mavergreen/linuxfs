@@ -1,0 +1,107 @@
+/* Evidence only: O_RDONLY and read-only ioctl queries, never authorization. */
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <sys/disk.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <stdio.h>
+#include <string.h>
+
+/* Private queries from xnu-2422.115.4/bsd/sys/disk.h; verify on 10.9.5. */
+#define SCOUT_GETBASE _IOR('d', 73, uint64_t)
+#define SCOUT_ISVIRTUAL _IOR('d', 72, uint32_t)
+
+static void geometry(const char *path, dev_t id, mode_t kind)
+{
+	struct stat st;
+	uint64_t base, count;
+	uint32_t logical, virtual;
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+	if (fd < 0) { perror(path); return; }
+	if (fstat(fd, &st) == 0 && id == st.st_rdev && kind == (st.st_mode & S_IFMT)) {
+		if (ioctl(fd, SCOUT_GETBASE, &base) == 0) printf("  base=%llu\n", (unsigned long long)base);
+		else perror("GETBASE");
+		if (ioctl(fd, DKIOCGETBLOCKSIZE, &logical) == 0 && ioctl(fd, DKIOCGETBLOCKCOUNT, &count) == 0)
+			printf("  blocksize=%u count=%llu\n", logical, (unsigned long long)count);
+		else perror("geometry");
+		if (ioctl(fd, SCOUT_ISVIRTUAL, &virtual) == 0) printf("  virtual=%u\n", virtual);
+		else perror("ISVIRTUAL");
+	} else puts("  fd identity mismatch");
+	close(fd);
+}
+
+static void parents(io_registry_entry_t entry, unsigned depth)
+{
+	io_iterator_t it;
+	io_registry_entry_t parent;
+	io_name_t class;
+	uint64_t id;
+
+	if (depth == 16 || IOObjectGetClass(entry, class) != KERN_SUCCESS ||
+	    IORegistryEntryGetRegistryEntryID(entry, &id) != KERN_SUCCESS) {
+		puts("incomplete provider chain");
+		return;
+	}
+	printf("%*s%s %llx\n", (int)depth, "", class, (unsigned long long)id);
+	if (IOObjectConformsTo(entry, "IOMedia")) {
+		const char *keys[] = {"BSD Name", "BSD Major", "BSD Minor", "Whole", "Leaf", "Base", "Size"};
+		unsigned i;
+		for (i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
+			CFStringRef key = CFStringCreateWithCString(NULL, keys[i], kCFStringEncodingUTF8);
+			CFTypeRef property = IORegistryEntryCreateCFProperty(entry, key, NULL, 0);
+			CFRelease(key);
+			printf("%*s%s=", (int)depth + 1, "", keys[i]);
+			if (property) {
+				CFStringRef value = CFCopyDescription(property);
+				char buf[128];
+				puts(value && CFStringGetCString(value, buf, sizeof(buf), kCFStringEncodingUTF8) ? buf : "<unreadable>");
+				if (value) CFRelease(value);
+				CFRelease(property);
+			} else puts("<absent>");
+		}
+	}
+	if (IORegistryEntryGetParentIterator(entry, kIOServicePlane, &it) != KERN_SUCCESS)
+		return;
+	while ((parent = IOIteratorNext(it)) != IO_OBJECT_NULL) {
+		parents(parent, depth + 1);
+		IOObjectRelease(parent);
+	}
+	if (!IOIteratorIsValid(it)) puts("provider iterator invalidated");
+	IOObjectRelease(it);
+}
+
+int main(int argc, char **argv)
+{
+	static struct statfs rows[256];
+	int i, n = getfsstat(rows, sizeof(rows), MNT_NOWAIT);
+	if (n <= 0 || n >= (int)(sizeof(rows) / sizeof(*rows))) return 2;
+	for (i = 0; i < n; i++)
+		printf("mount type=%s from=%s on=%s flags=%x fsid=%x:%x\n",
+		    rows[i].f_fstypename, rows[i].f_mntfromname, rows[i].f_mntonname,
+		    rows[i].f_flags, rows[i].f_fsid.val[0], rows[i].f_fsid.val[1]);
+	for (i = 1; i < argc; i++) {
+		io_service_t m;
+		struct stat st;
+		char path[128];
+		const char *a[] = {"/dev/", "/dev/r"};
+		unsigned j;
+		printf("=== %s ===\n", argv[i]);
+		for (j = 0; j < sizeof(a) / sizeof(*a); j++) {
+			snprintf(path, sizeof(path), "%s%s", a[j], argv[i]);
+			if (lstat(path, &st) == 0) {
+				printf("node %s %s %u:%u\n", path, S_ISBLK(st.st_mode) ? "block" : S_ISCHR(st.st_mode) ? "char" : "other",
+				    major(st.st_rdev), minor(st.st_rdev));
+				if (S_ISBLK(st.st_mode) || S_ISCHR(st.st_mode))
+					geometry(path, st.st_rdev, st.st_mode & S_IFMT);
+			} else perror(path);
+		}
+		m = IOServiceGetMatchingService(kIOMasterPortDefault, IOBSDNameMatching(kIOMasterPortDefault, 0, argv[i]));
+		if (m == IO_OBJECT_NULL) { puts("no matched service"); continue; }
+		parents(m, 0);
+		IOObjectRelease(m);
+	}
+	return 0;
+}
