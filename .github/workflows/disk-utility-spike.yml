@@ -1,4 +1,4 @@
-name: Clean package and guarded formatter Erase (spike)
+name: Clean package and guarded NTFS Erase retest (spike)
 on:
   push:
     branches: [spike/erase-registration]
@@ -33,7 +33,7 @@ jobs:
           b="$RUNNER_TEMP/mm-build"
           export MAVERICKS_BUILD_ROOT="$b" LINUX_HOST_SHARE="$HOME"
           export MAVERICKS_SOURCE_CACHE="$HOME/Library/Caches/mavericks-sources"
-          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9003"
+          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9004"
           sh -x build/linux-host.sh sh build/build-lkl-darwin.sh "$b/built"
           sh build/linux-host.sh sh build/build-formatters.sh "$b/built"
           sh tests/media-test.sh
@@ -57,7 +57,7 @@ jobs:
       fail-fast: false
       matrix:
         transport: [gui, cli]
-        format: [ext4, ntfs, f2fs]
+        format: [ntfs]
     permissions:
       contents: read
       packages: write
