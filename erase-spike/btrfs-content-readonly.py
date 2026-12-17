@@ -9,7 +9,7 @@ scratch = __import__('check-boot-scratch')
 
 
 def identify():
-    """SCSI inquiry identifies this test shape; the whole-disk nonce binds the run."""
+    """USB mass storage with a pinned inquiry model; the nonce binds the run."""
     boot = scratch.boot_disk()
     marker = scratch.marker()
     names = scratch.probe.plist(['/usr/sbin/diskutil', 'list', '-plist'])['WholeDisks']
@@ -18,12 +18,11 @@ def identify():
         if name == boot or not re.match(r'^disk[0-9]+\Z', name):
             continue
         info = scratch.probe.plist(['/usr/sbin/diskutil', 'info', '-plist', name])
+        print('non-boot enumeration %s bytes=%r protocol=%r model=%r writable=%r' % (
+              name, info.get('TotalSize'), info.get('BusProtocol'), info.get('MediaName'),
+              info.get('WritableMedia')))
         if (info.get('WholeDisk') is not True or info.get('DeviceNode') != '/dev/' + name or
-                info.get('TotalSize') != scratch.SIZE):
-            continue
-        print('whole candidate %s protocol=%r model=%r writable=%r' % (
-              name, info.get('BusProtocol'), info.get('MediaName'), info.get('WritableMedia')))
-        if (info.get('BusProtocol') != 'SCSI' or
+                info.get('TotalSize') != scratch.SIZE or info.get('BusProtocol') != 'USB' or
                 'SCRATCHRO' not in info.get('MediaName', '').upper() or
                 info.get('WritableMedia') is not False):
             continue
@@ -36,7 +35,7 @@ def identify():
         if sector == marker.ljust(512, '\0'):
             candidates.append((name, scratch.registry_id(name)))
     if len(candidates) != 1:
-        sys.exit('expected exactly one non-boot read-only SCSI scratch disk with this run marker')
+        sys.exit('expected exactly one non-boot read-only USB scratch disk with this run marker')
     return candidates[0]
 
 
@@ -79,7 +78,7 @@ def main():
             observe(whole, ids, (node, str(base + 512), pattern), 3)
             other = 'zero' if pattern == 'tail' else 'tail'
             observe(whole, ids, (node, str(base), other), 4)
-    print('both aliases on both attested read-only SCSI slices passed; not an AHCI or writer qualification')
+    print('both aliases on both attested read-only USB slices passed; not an AHCI or writer qualification')
 
 
 if __name__ == '__main__':

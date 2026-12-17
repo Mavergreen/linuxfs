@@ -1,4 +1,4 @@
-name: Btrfs fixed SCSI slice content measurement (read-only spike)
+name: Btrfs USB slice content measurement (read-only spike)
 on:
   push:
     branches: [spike/erase-registration]

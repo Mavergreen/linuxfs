@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build one fresh fixed fixture; attach it as read-only SCSI (not AHCI qualification)."""
+"""Build a fresh fixed fixture; attach via read-only USB BOT (not AHCI qualification)."""
 import hashlib
 import json
 import os
@@ -78,7 +78,7 @@ def main():
     # No writable fallback. QEMU must fail to boot rather than drop readonly=on.
     options = [
         '-drive "id=linuxfsscratch,if=none,format=raw,file=%s,readonly=on"' % path,
-        '-device lsi53c895a,id=linuxfsro',
+        '-device usb-bot,id=linuxfsro,bus=usb.0',
         '-device scsi-hd,bus=linuxfsro.0,drive=linuxfsscratch,vendor=LINUXFS,product=ScratchRO',
         '-monitor none',
     ]
