@@ -89,6 +89,7 @@ jobs:
           mkdir -p scout-out
           trap 'cp "$RUNNER_TEMP/ahci/host.log" scout-out/ahci-host.txt && cat scout-out/ahci-host.txt' EXIT
           python3 "$RUNNER_TEMP/ahci/btrfs-ahci-host.py" finish
+          grep -Fx 'owner blank and block alias excluded after duplicate close' scout-out/btrfs-dry.txt
           grep -Fx 'dry admission passed stale IDs and one blank 256 MiB target' scout-out/btrfs-dry.txt
           grep -Fx 'Linux cmp verified 268435456 zero bytes' "$RUNNER_TEMP/ahci/host.log"
       - uses: actions/upload-artifact@v7

@@ -74,7 +74,27 @@ static int scan(const struct dry_fixture *f, int fd)
 {
     if (!alias_control(f, 1)) return 5;
     int result = content_status(f, fd);
-    return alias_control(f, 1) ? result : 5;
+    if (result) return result;
+    if (check(f, fd) || !alias_control(f, 1)) return 5;
+
+    /* Exercise the tree's duplicate lifetime without linking the writer. */
+    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    if (copy < 0) { failure("tree duplicate"); return 5; }
+    int flags = fcntl(copy, F_GETFD);
+    result = 5;
+    if (flags >= 0 && (flags & FD_CLOEXEC) && !check(f, copy) && alias_control(f, 1)) {
+        printf("held owner=%d duplicate=%d CLOEXEC verified\n", fd, copy);
+        result = content_status(f, copy);
+        if (check(f, copy) || !alias_control(f, 1)) result = 5;
+    }
+    if (close(copy)) { failure("tree duplicate close"); return 5; }
+    if (result) return result;
+    printf("closed duplicate=%d rechecking owner=%d\n", copy, fd);
+    if (check(f, fd) || !alias_control(f, 1)) return 5;
+    result = content_status(f, fd);
+    if (result || check(f, fd) || !alias_control(f, 1)) return 5;
+    puts("owner blank and block alias excluded after duplicate close");
+    return 0;
 }
 
 static int parse_id(const char *s, uint64_t *id)
