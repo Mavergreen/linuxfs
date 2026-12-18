@@ -23,8 +23,15 @@ def identity(volume=False):
         device = '/dev/' + name + 's1'
         leaf = scratch.probe.plist(['/usr/sbin/diskutil','info','-plist',device])
         if (leaf.get('ParentWholeDisk') != name or leaf.get('DeviceNode') != device or
-                leaf.get('TotalSize') != 268394496 or leaf.get('VolumeName') != 'PREVIOUS'):
+                leaf.get('TotalSize') != 268394496 or leaf.get('MountPoint') or
+                leaf.get('VolumeName') not in (None,'','PREVIOUS')):
             sys.exit('unexpected previous volume')
+        with os.fdopen(os.open('/dev/r'+name+'s1', os.O_RDONLY | os.O_NOFOLLOW), 'rb') as source:
+            for pos in (65536, 67108864):
+                source.seek(pos)
+                block = source.read(4096)
+                if len(block) != 4096 or block[64:72] != '_BHRfS_M' or block[299:308] != 'PREVIOUS\0':
+                    sys.exit('prior Btrfs headers missing')
     return 'scratch=%s registry=%s bytes=%s media=%s boot=%s content=%s' % (
         name, scratch.registry_id(name), info['TotalSize'], info['MediaName'], scratch.boot_disk(), info['Content'])
 

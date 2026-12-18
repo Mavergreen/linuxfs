@@ -21,8 +21,12 @@ on run
         set modelName to "QEMU HARDDISK LFS" & attemptID & " Media"
         set expectedLabel to "268.4 MB " & modelName
         if testMode is "btrfs-volume" then
-            set expectedLabel to "PREVIOUS"
-            set modelName to "PREVIOUS"
+            set receipt to do shell script "/bin/cat " & quoted form of (parentPath & "/ui-scratch.txt")
+            set diskToken to text 1 thru ((offset of " " in receipt) - 1) of receipt
+            if diskToken does not start with "scratch=disk" then error "invalid scratch receipt"
+            set expectedLabel to (text 9 thru -1 of diskToken) & "s1"
+            set modelName to expectedLabel
+            my requireLiveIdentity(parentPath, attemptID, expectedLabel)
         end if
         with timeout of 110 seconds
             tell application "System Events"
@@ -170,8 +174,12 @@ on requireLiveIdentity(parentPath, attemptID, expectedLabel)
     set guardPath to parentPath & "/../erase-spike/disk-utility-identity.py"
     set beforeIdentity to do shell script "/bin/cat " & quoted form of (parentPath & "/ui-scratch.txt")
     set extraArg to ""
-    if expectedLabel is "PREVIOUS" then set extraArg to " volume"
+    if expectedLabel starts with "disk" then set extraArg to " volume"
     set liveIdentity to do shell script "/usr/bin/sudo -n /usr/bin/python -B -E " & quoted form of guardPath & " " & quoted form of attemptID & extraArg
+    if expectedLabel starts with "disk" then
+        set tokenName to text 9 thru ((offset of " " in liveIdentity) - 1) of liveIdentity
+        if not my exactText(tokenName & "s1", expectedLabel) then error "wrong volume identifier"
+    end if
     if not my exactText(liveIdentity, beforeIdentity) then error "scratch identity changed before a GUI action"
 end requireLiveIdentity
 
@@ -183,7 +191,7 @@ on requireScratchSelection(modelName, expectedLabel, attemptID)
         set selectedRows to (get rows of diskOutline whose selected is true)
         if (count selectedRows) is not 1 then error "expected only one selected row"
         if not my exactText(value of static text 1 of item 1 of selectedRows, expectedLabel) then error "wrong disk selected before a GUI action"
-        if expectedLabel is "PREVIOUS" then
+        if expectedLabel starts with "disk" then
             set parentLabel to "268.4 MB QEMU HARDDISK LFS" & attemptID & " Media"
             set volumeCount to 0
             repeat with i from 1 to (count rows of diskOutline)
@@ -220,7 +228,7 @@ on checkConfirmation(parentPath, attemptID, modelName, expectedLabel, performCli
     my requireLiveIdentity(parentPath, attemptID, expectedLabel)
     my requireScratchSelection(modelName, expectedLabel, attemptID)
     set expectedPrompt to "Are you sure you want to erase the disk “" & modelName & "”?"
-    if expectedLabel is "PREVIOUS" then set expectedPrompt to "Are you sure you want to erase the volume “PREVIOUS”?"
+    if expectedLabel starts with "disk" then set expectedPrompt to "Are you sure you want to erase the volume “" & expectedLabel & "”?"
     tell application "System Events" to tell process "Disk Utility"
         if (count sheets of window 1) is not 1 then error "unexpected confirmation sheet count"
         set eraseSheet to sheet 1 of window 1

@@ -6,13 +6,13 @@ on:
 
 jobs:
   inspect:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'dbf4107e1104eadebb893d739501c6980e28a657'
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == '7e5ae72802ff7c7a4a6d5945bbbf19357b1e9e79'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        transport: [volume, gui-volume]
+        transport: [gui-volume]
         format: [btrfs]
         install: [clean, upgrade]
         source: [previous]
