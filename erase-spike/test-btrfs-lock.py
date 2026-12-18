@@ -16,6 +16,18 @@ class Admission(unittest.TestCase):
     def test_pass(self, argv):
         self.assertEqual(stub.check('123-1', '', log, receipt)[0], 'disk1s1')
 
+    def test_populated(self, argv):
+        data=bytearray(stub.LENGTH)
+        data[65536]=1
+        data[-1]=2
+        msg=receipt.replace('locked-blank','locked-content').replace(
+            '0 -1 -1 '+digest.hexdigest(),
+            '2 65536 268394495 '+hashlib.sha256(data).hexdigest())
+        self.assertEqual(stub.check('123-1','',log,msg,data)[1],2)
+        data[-1]=0
+        with self.assertRaises(ValueError):
+            stub.check('123-1','',log,msg,data)
+
     def test_refuse(self, argv):
         for bad in [receipt.replace('locked-blank', 'slice-observation'),
                     receipt + '\n' + receipt, receipt + '\nobserver failed',

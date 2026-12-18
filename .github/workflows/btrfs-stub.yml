@@ -6,7 +6,7 @@ on:
 
 jobs:
   measure:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == '534dcbe2375a00dc24385b60c0149fdd14aec22b'
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'eb47401df0b976078f69d809bc69c64a644175c3'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -39,7 +39,28 @@ jobs:
       - name: Attach a fresh fixed scratch disk, as in the reviewed CLI probe
         env:
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
-        run: python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gdisk
+          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
+          docker run --rm --network none linuxfs-gate0-host sh -ec '
+            cd /tmp
+            mkdir payload
+            echo PREVIOUS-BTRFS-VOLUME >payload/previous.txt
+            truncate -s 268394496 prior.img
+            mkfs.btrfs -q -L PREVIOUS -m dup -d single --rootdir payload prior.img >&2
+            btrfs check --readonly prior.img >&2
+            cat prior.img' > "$RUNNER_TEMP/prior.img"
+          test "$(blkid -p -s LABEL -o value "$RUNNER_TEMP/prior.img")" = PREVIOUS
+          LC_ALL=C grep -aFq PREVIOUS-BTRFS-VOLUME "$RUNNER_TEMP/prior.img"
+          scratch="$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
+          digest=$(sha256sum "$RUNNER_TEMP/prior.img")
+          python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$scratch" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --previous-btrfs < "$RUNNER_TEMP/prior.img"
+          test -f "$scratch" && test ! -L "$scratch" || exit 1
+          sgdisk --clear "$scratch"
+          sgdisk --verify "$scratch"
+          python3 erase-spike/check-empty-gpt.py "$scratch" "${digest%% *}"
       - uses: ./.github/mvm-spike
         env:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
@@ -64,19 +85,25 @@ jobs:
           run: |
             set -eu
             mkdir erase-spike-out
-            sudo -n -E /usr/bin/python -B -E erase-spike/test-boot-writer.py > erase-spike-out/writer-guard.txt 2>&1 || {
+            sudo -n -E /usr/bin/python -B -E erase-spike/test-boot-writer.py --gap > erase-spike-out/writer-guard.txt 2>&1 || {
               cat erase-spike-out/writer-guard.txt >&2
               exit 1
             }
             sh erase-spike/invoke.sh btrfs --observe
             cat erase-spike-out/formatter-argv.txt
+            gzip erase-spike-out/held.img
       - name: Match the argument receipt against the scratch GPT
-        run: python3 -B erase-spike/check-btrfs-stub.py "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        run: |
+          set -eu
+          gzip -c "$RUNNER_TEMP/prior.img" > erase-spike-out/prior.img.gz
+          gzip -dc erase-spike-out/held.img.gz > erase-spike-out/held.img
+          python3 -B erase-spike/check-btrfs-stub.py "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --content
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: btrfs-stub
           path: |
-            erase-spike-out/
+            erase-spike-out/*.txt
+            erase-spike-out/*.gz
             scout-bin/observe-imports.txt
           if-no-files-found: warn

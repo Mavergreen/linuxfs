@@ -23,7 +23,8 @@ def main(fs, observe=False):
     probe.require_guest()
     if fs not in ('ext4', 'ntfs', 'f2fs', 'apfs', 'btrfs'):
         sys.exit('unexpected Erase format')
-    expected = scratch.observe_identity(scratch.marker())
+    offset = 18432 if observe else 4096
+    expected = scratch.observe_identity(scratch.marker(), marker_offset=offset)
     device = '/dev/' + expected[0]
     if any(probe.layout(device, 'before')):
         return 1
@@ -45,7 +46,7 @@ def main(fs, observe=False):
                                 'SPIKETEST', 'GPT', '/dev/' + name],
                                stdin=open('/dev/null'), close_fds=True)
 
-    rc = authorize(expected, erase)
+    rc = authorize(expected, erase, marker_offset=offset)
     print('diskutil eraseDisk exit: %s' % rc)
     sys.stdout.flush()
     # GPT writes may overwrite the on-disk nonce; no later operation may write.
@@ -56,6 +57,21 @@ def main(fs, observe=False):
                                           scratch.registry_id(expected[0] + 's1')))
         sys.stdout.flush()
     after = probe.layout(device, 'after')
+    if observe and rc and not any(after):
+        # Capture the fixed, nonboot slice for comparison to the held digest.
+        if expected[0] == scratch.boot_disk() or scratch.registry_id(expected[0]) != expected[1]:
+            sys.exit('changed scratch after observation')
+        source = os.open('/dev/r'+expected[0]+'s1', os.O_RDONLY | os.O_NOFOLLOW)
+        out = os.open('erase-spike-out/held.img',os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,0o600)
+        with os.fdopen(source,'rb') as src, os.fdopen(out,'wb') as dst:
+            remaining = 268394496
+            while remaining:
+                data = src.read(min(remaining,131072))
+                if not data:
+                    sys.exit('short scratch read')
+                dst.write(data)
+                remaining -= len(data)
+            os.fchown(dst.fileno(),int(os.environ['SUDO_UID']),int(os.environ['SUDO_GID']))
     return int(not rc or any(after))
 
 

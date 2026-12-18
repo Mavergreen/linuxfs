@@ -119,14 +119,14 @@ int main(int argc, char **argv)
         slice=open_formatter(leaf,&child);
         if (slice<0) status=10;
         else if (!admitted(disk,parent,whole,slice,leaf,child,block,edges)) status=11;
-        else if (!compare_views(disk,slice,&o) || o.nonzero) status=12;
+        else if (!compare_views(disk,slice,&o)) status=12;
         else if (!admitted(disk,parent,whole,slice,leaf,child,block,edges)) status=13;
         if (slice>=0 && close(slice)) status=14;
         if (!status && !alias_control(block,child.id,0)) status=15;
     }
     if (close(disk)) status=16;
     if (status) return status;
-    printf("locked-blank %s %s %#" PRIx64 " %#" PRIx64 " %d %d %u %d %d ",
+    printf("locked-content %s %s %#" PRIx64 " %#" PRIx64 " %d %d %u %d %d ",
            argv[1],leaf,id,child.id,START,LENGTH,o.nonzero,o.first,o.last);
     for (size_t i=0;i<sizeof o.hash;++i) printf("%02x",o.hash[i]);
     puts("");

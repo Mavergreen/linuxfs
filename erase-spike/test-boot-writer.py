@@ -64,4 +64,8 @@ def exercise(authorize, marker_offset=4096):
 
 if __name__ == '__main__':
     probe.require_guest()
-    exercise(__import__('boot-writer').authorize)
+    authorize = __import__('boot-writer').authorize
+    if sys.argv[1:] == ['--gap']:
+        exercise(lambda a,b: authorize(a,b,marker_offset=18432),marker_offset=18432)
+    else:
+        exercise(authorize)
