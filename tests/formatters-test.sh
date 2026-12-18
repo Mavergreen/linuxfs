@@ -24,6 +24,12 @@ printf '%s\n' "$@"
 exit 31
 EOF
 printf 'fixture notice\n' > "$T/built/f2fs-tools-COPYING"
+cat > "$T/built/mkfs.btrfs" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@"
+exit 32
+EOF
+printf 'fixture notice\n' > "$T/built/btrfs-progs-COPYING"
 printf '[defaults]\n' > "$T/built/mke2fs.conf"
 printf 'fixture notice\n' > "$T/built/e2fsprogs-COPYING"
 printf 'fixture notice\n' > "$T/built/ntfs-3g-COPYING"
@@ -36,6 +42,7 @@ python_cmd=$(command -v python3 || command -v python)
 import os, plistlib, sys
 expected = {'ext4': ('ext4', '0FC63DAF-8483-4772-8E79-3D69D8477DE4'),
             'ntfs': ('NTFS-linuxfs', 'Windows_NTFS'),
+            'btrfs': ('btrfs', '0FC63DAF-8483-4772-8E79-3D69D8477DE4'),
             'f2fs': ('F2FS', '0FC63DAF-8483-4772-8E79-3D69D8477DE4')}
 
 def load(path):
@@ -53,13 +60,13 @@ for fs in ('ext4', 'ntfs', 'btrfs', 'xfs', 'f2fs', 'apfs'):
         formatter = 'newfs_linuxfs_' + fs
         assert keys.get('FSFormatExecutable') == formatter, 'missing ' + formatter
         resources = os.path.join(sys.argv[1], bundle, 'Resources')
-        for name in (formatter, {'ext4': 'mke2fs', 'ntfs': 'mkntfs', 'f2fs': 'mkfs.f2fs'}[fs]):
+        for name in (formatter, {'ext4': 'mke2fs', 'ntfs': 'mkntfs', 'f2fs': 'mkfs.f2fs', 'btrfs': 'mkfs.btrfs'}[fs]):
             assert os.access(os.path.join(resources, name), os.X_OK), name
         assert keys.pop('FSFormatExecutable') == formatter
         assert keys.pop('FSFormatArguments') == ''
         assert keys.pop('FSFormatContentMask') == mask
-        assert keys.pop('FSFormatMinimumSize') == (134217728 if fs == 'f2fs' else 16777216)
-        assert keys.pop('FSFormatMaximumSize') == (68719476736 if fs == 'f2fs' else 17592186044416)
+        assert keys.pop('FSFormatMinimumSize') == {'btrfs':268394496, 'f2fs':134217728}.get(fs,16777216)
+        assert keys.pop('FSFormatMaximumSize') == (68719476736 if fs in ('btrfs','f2fs') else 17592186044416)
     assert current == original, 'mount or unrelated metadata changed: ' + fs
 PY
 ext="$base/macfuse_ext4.fs/Contents/Resources/newfs_linuxfs_ext4"
@@ -80,7 +87,13 @@ rc=0
 [ "$rc" = 31 ]
 printf '%s\n' -t 0 -l SPIKETEST /dev/rdisk42s1 > "$T/expected"
 cmp "$T/expected" "$T/actual"
-for wrapper in "$ext" "$ntfs" "$f2fs"; do
+btrfs="$base/macfuse_btrfs.fs/Contents/Resources/newfs_linuxfs_btrfs"
+rc=0
+"$btrfs" -v 'Hello World' /dev/rdisk42s1 > "$T/actual" || rc=$?
+[ "$rc" = 32 ]
+printf '%s\n' -v 'Hello World' /dev/rdisk42s1 > "$T/expected"
+cmp "$T/expected" "$T/actual"
+for wrapper in "$ext" "$ntfs" "$f2fs" "$btrfs"; do
     for label in '' ABCDEFGHIJKL "$(printf 'BAD\nLABEL')"; do
         rc=0
         "$wrapper" -v "$label" /dev/rdisk42s1 > "$T/actual" 2>/dev/null || rc=$?

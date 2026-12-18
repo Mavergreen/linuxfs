@@ -12,9 +12,18 @@ enum media_overlap media_darwin_mount_overlap(int fd, const char *path);
  * Not an on-disk GPT validator or a mount decision. */
 enum media_overlap media_darwin_slice_layout(int fd, const char *path);
 
-/* Candidate writer admission, not enabled in the package. On success the
+/* Writer admission. On success the
  * returned fd owns the kernel lock; the caller must never reopen by name. */
 int media_darwin_open_formatter(const char *path);
+
+/* Immutable identity of a held raw 512-byte AHCI/GPT slice. */
+struct media_binding {
+    struct media_extent range;
+    uint64_t id, whole, scheme;
+    dev_t device;
+};
+int media_darwin_bind(int fd, const char *path, struct media_binding *binding);
+int media_darwin_recheck(int fd, const char *path, const struct media_binding *binding);
 
 /* Formatter-only open seam. Legacy regular-file targets remain separate
  * from device authorization; truncation is deferred until fstat. */

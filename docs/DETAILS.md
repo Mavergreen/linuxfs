@@ -37,7 +37,9 @@ is 65536. A volume's capacity and free space (`df`, Finder) are the filesystem's
 
 ## Erase formatters
 
-The ext4, NTFS and F2FS bundles ship separate formatter executables; the other bundles are mount-only.
+The ext4, NTFS and F2FS bundles ship separate formatter executables.
+This development branch also stages an experimental Btrfs formatter. Btrfs device Erase
+is unqualified. Keep this build off physical media. XFS and APFS remain mount-only.
 Mavericks passes the Erase adapter a label and a raw BSD device path (`-v LABEL /dev/rdisk…`).
 The adapters constrain labels to 11 printable ASCII bytes; Mavericks also applies its own name validation.
 The NTFS adapter opens the corresponding block device for `mkntfs`, without forcing past its safety checks.
@@ -52,8 +54,16 @@ check is not a general-purpose disk lock: it does not prevent every read of the 
 undo partitioning Disk Utility performs before it calls the formatter. The mount daemon does not use this writer
 policy.
 
-The native formatter sources and checksums are pinned in `components/e2fsprogs/version` and
-`components/ntfs-3g/version`; `build/build-formatters.sh` builds them without the optional filesystem
+The Btrfs candidate requests Linux Filesystem Data and accepts only a completely zero-filled
+partition with 512-byte logical and physical sectors. The size must be a multiple of 4096 bytes
+from 268,394,496 bytes through 64 GiB. It builds a fresh single-device filesystem in memory,
+replays the ordered writes and flushes on the held raw descriptor, and compares the complete
+slice with the generated image. Failure after writing begins can leave a partial filesystem.
+**A formatter refusal cannot undo GPT changes made before the formatter ran.** Existing-data
+Erase, clean and upgrade installs, and Disk Utility behavior still require qualification.
+
+The native formatter sources and checksums are pinned under `components/` in the version files
+for e2fsprogs, ntfs-3g, f2fs-tools and btrfs-progs. `build/build-formatters.sh` builds them without the optional filesystem
 mount programs. Their upstream notices and license files are installed in the respective bundle resources.
 
 ## Spotlight and fsevents

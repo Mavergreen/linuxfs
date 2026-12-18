@@ -6,7 +6,7 @@
 #          bundles replaced): CFBundleName macfuse_<fs>, probe by macfuse_<fs>.util, mount by mount_macfuse_<fs>,
 #          FSSubType 7.. in table order, personality and FSName as the table below (tools/fsrules.c's, which
 #          package-test.sh checks it against). A fstypename over 6 characters (the kernel's limit) exits 2.
-#          LINUXFS_TEST_EXTRA_FSTYPENAME=NAME adds one row for the test only. Emit ext4, NTFS and F2FS format metadata
+#          LINUXFS_TEST_EXTRA_FSTYPENAME=NAME adds one row for the test only. Emit ext4, NTFS, Btrfs and F2FS format metadata
 #          only when staging their formatters. No Verify/Repair. Contents/Resources is populated by build/stage.sh.
 set -eu
 usage() { echo "usage: fs-bundles.sh --version V --out DIR [--with-formatters]" >&2; exit 2; }
@@ -70,6 +70,7 @@ while IFS='|' read -r fs pers label types; do
       case "$fs" in
         ext4) mask=$LINUX_GUID ;;
         ntfs) mask=Windows_NTFS ;;
+        btrfs) mask=$LINUX_GUID; min_size=268394496; max_size=68719476736 ;;
         f2fs) mask=$LINUX_GUID; min_size=134217728; max_size=68719476736 ;;
       esac
     fi

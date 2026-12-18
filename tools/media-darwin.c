@@ -417,6 +417,32 @@ busy:
 	return -1;
 }
 
+int media_darwin_bind(int fd, const char *path, struct media_binding *binding)
+{
+    struct media_node node;
+    uint32_t logical, physical;
+    int flags = fcntl(fd, F_GETFL);
+    if (!path || !binding || !disk_name(path, 1) || flags < 0 ||
+        (flags & (O_ACCMODE | O_APPEND)) != O_RDWR ||
+        !extent(fd, path, &node) || !node.scheme || !node.leaf ||
+        ioctl(fd, DKIOCGETBLOCKSIZE, &logical) || logical != 512 ||
+        ioctl(fd, DKIOCGETPHYSICALBLOCKSIZE, &physical) || physical != 512 ||
+        slice_layout(fd, path, &node) != MEDIA_DISJOINT ||
+        mount_overlap(fd, path, 0) != MEDIA_DISJOINT || !usable_gpt_slice(node)) return 0;
+    *binding = (struct media_binding){node.extent,node.id,node.whole,node.scheme,node.rdev};
+    return 1;
+}
+
+int media_darwin_recheck(int fd, const char *path, const struct media_binding *binding)
+{
+    struct media_binding now;
+    return binding && media_darwin_bind(fd, path, &now) &&
+        now.id == binding->id && now.whole == binding->whole &&
+        now.scheme == binding->scheme && now.device == binding->device &&
+        now.range.backing == binding->range.backing &&
+        now.range.offset == binding->range.offset && now.range.length == binding->range.length;
+}
+
 int media_darwin_formatter_file(const char *path, int flags, mode_t mode)
 {
 	/* mke2fs measures geometry on a read descriptor before opening its write
