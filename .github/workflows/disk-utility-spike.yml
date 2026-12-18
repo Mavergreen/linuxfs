@@ -1,71 +1,23 @@
-name: Guarded APFS Erase on fresh Mavericks VM disks (spike)
+name: Guarded ext4, NTFS and F2FS Erase on fresh Mavericks VM disks (spike)
 on:
   push:
     branches: [spike/erase-registration]
     paths: ['.github/workflows/disk-utility-spike.yml', 'erase-spike/disk-utility-*', 'tests/package-test.sh']
 
 jobs:
-  package:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'f0a779176cc5167445aa907ac5fc9ea8cf3d3f45'
-    runs-on: ubuntu-latest
-    timeout-minutes: 100
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.package.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: Mavergreen/shipyard/.github/actions/install@v1
-      - uses: actions/cache@v6
-        with:
-          path: ~/Library/Caches/mavericks-sources/linux-*.tar.gz
-          key: lkl-source-${{ hashFiles('components/lkl/version') }}
-      - name: Build the public Linux container without runner registry credentials
-        run: |
-          set -eu
-          cfg=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
-          DOCKER_CONFIG="$cfg" docker build --progress=plain -t linuxfs-gate0-host build/linux-host
-          printf 'DOCKER_CONFIG=%s\n' "$cfg" >> "$GITHUB_ENV"
-      - name: Build and package the full product without publishing
-        id: package
-        run: |
-          set -eu
-          b="$RUNNER_TEMP/mm-build"
-          export MAVERICKS_BUILD_ROOT="$b" LINUX_HOST_SHARE="$HOME"
-          export MAVERICKS_SOURCE_CACHE="$HOME/Library/Caches/mavericks-sources"
-          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9008"
-          sh -x build/linux-host.sh sh build/build-lkl-darwin.sh "$b/built"
-          sh build/linux-host.sh sh build/build-formatters.sh "$b/built"
-          sh tests/media-test.sh
-          sh tests/formatters-test.sh
-          sh tests/package-test.sh
-          sh build/stage.sh --built "$b/built" --out "$b/stage" --version "$version"
-          sh build/build-updater.sh "$version" "$b/updater/linuxfs-updater.app"
-          sh build/package.sh --stage "$b/stage" --updater-app "$b/updater/linuxfs-updater.app" --version "$version" --out "$b/dist"
-          (cd "$b/dist"; sha256sum "linuxfs-$version.pkg" > SHA256SUMS)
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: linuxfs-clean-package
-          path: ${{ runner.temp }}/mm-build/dist/
-          if-no-files-found: error
   inspect:
-    if: github.run_attempt == 1
-    needs: package
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == '387420df152fec56cef8b2739004d1568f744001'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        format: [apfs]
-        source: [blank]
-        install: [clean, upgrade]
         transport: [gui, cli]
-        include:
-          - {format: apfs, source: previous, install: clean, transport: cli}
-          - {format: apfs, source: previous, install: upgrade, transport: cli}
+        format: [ntfs]
+        install: [clean, upgrade]
+        source: [previous]
     permissions:
+      actions: read
       contents: read
       packages: write
     steps:
@@ -79,7 +31,15 @@ jobs:
           persist-credentials: false
       - uses: Mavergreen/shipyard/.github/actions/install@v1
       - uses: actions/download-artifact@v8
-        with: { name: linuxfs-clean-package, path: dist }
+        with:
+          name: linuxfs-clean-package
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: 50296816682
+      - name: Require the exact tested package
+        run: |
+          cd dist
+          echo "ef814d9fce4708ff9755749611a6a17be73349d41a8812c06335de278045bff4  linuxfs-6.18.0.20261205-mavericks.9007.pkg" | sha256sum -c
       - name: Fetch only the pinned macFUSE and Recaulk prerequisites
         run: |
           set -eu
@@ -101,13 +61,9 @@ jobs:
           set -eu
           export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
           docker build --progress=plain -t linuxfs-gate0-host build/linux-host
-          docker run --rm --network none linuxfs-gate0-host sh -ec '
-            cd /tmp
-            truncate -s 268394496 prior.img
-            mkapfs -L PREVIOUS prior.img >&2
-            apfsck prior.img >&2
-            cat prior.img' > "$RUNNER_TEMP/prior.img"
-          test "$(blkid -p -s TYPE -o value "$RUNNER_TEMP/prior.img")" = apfs
+          docker run --rm --network none -v "$PWD/erase-spike:/checks:ro" linuxfs-gate0-host sh /checks/ci-prior.sh '${{ matrix.format }}' > "$RUNNER_TEMP/prior.img"
+          test "$(blkid -p -s LABEL -o value "$RUNNER_TEMP/prior.img")" = PREVIOUS
+          test "$(blkid -p -s TYPE -o value "$RUNNER_TEMP/prior.img")" = '${{ matrix.format }}'
       - name: Create one-time guest credential
         id: credential
         run: |
@@ -123,7 +79,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq gdisk
           scratch="$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
-          kind=7C3457EF-0000-11AA-AA11-00306543ECAC
+          kind=8300
+          if [ '${{ matrix.format }}' = ntfs ]; then kind=0700; fi
           set -- .github/mvm-spike/scripts/boot.sh "$scratch" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           case '${{ matrix.source }}' in
             previous)
@@ -153,7 +110,7 @@ jobs:
           LINUXFS_ERASE_TRANSPORT: ${{ matrix.source == 'blank' && matrix.transport || (matrix.transport == 'gui' && 'gui-volume' || 'volume') }}
           LINUXFS_PRIOR_HASH: '${{ env.PRIOR_HASH }}'
           LINUXFS_INSTALL_MODE: '${{ matrix.install }}'
-          LINUXFS_GUI_PACKAGE_VERSION: '${{ needs.package.outputs.version }}'
+          LINUXFS_GUI_PACKAGE_VERSION: '6.18.0.20261205-mavericks.9007'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
           envs: 'LINUXFS_PRIOR_HASH LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_GUI_ERASE_MODE LINUXFS_GUI_PACKAGE_VERSION LINUXFS_ERASE_TRANSPORT LINUXFS_INSTALL_MODE'
@@ -171,7 +128,7 @@ jobs:
                 stream.write(nonce)
             digest = os.environ['LINUXFS_PRIOR_HASH']
             mode = os.environ['LINUXFS_GUI_ERASE_MODE']
-            if mode!='apfs' or not re.match(r'^(blank|[a-f0-9]{64})\Z',digest):
+            if mode not in ('ext4','ntfs','f2fs') or not re.match(r'^(blank|[a-f0-9]{64})\Z',digest):
                 sys.exit('unexpected prior fixture')
             fd = os.open('/var/db/linuxfs-prior-' + run, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0600)
             with os.fdopen(fd,'w') as stream:
@@ -186,28 +143,45 @@ jobs:
             mkdir -p erase-spike-out
             sh deps/install.sh >erase-spike-out/prerequisites.txt 2>&1 || { cat erase-spike-out/prerequisites.txt; exit 1; }
             sh erase-spike/disk-utility-install.sh >erase-spike-out/clean-install.txt 2>&1 || { cat erase-spike-out/clean-install.txt; exit 1; }
+            sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-identity.py "$LINUXFS_ERASE_SPIKE_RUN" measure > erase-spike-out/geometry.txt 2>&1 || { cat erase-spike-out/geometry.txt; exit 1; }
             case "$LINUXFS_ERASE_TRANSPORT" in
               gui|gui-volume) sh erase-spike/disk-utility-access.sh ;;
               cli|volume)
                 sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-cli-f2fs.py erase-spike-out/ui-scratch.txt > erase-spike-out/cli-erase.txt 2>&1 || { cat erase-spike-out/cli-erase.txt; exit 1; }
-                if [ "$LINUXFS_ERASE_TRANSPORT" = volume ]; then
-                  grep -Fx 'intact APFS fixture after nonblank refusal' erase-spike-out/cli-erase.txt
-                  exit 0
-                fi
                 sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-export.py "$LINUXFS_GUI_ERASE_MODE" erase-spike-out/ui-scratch.txt > erase-spike-out/ui-export.txt 2>&1 || { cat erase-spike-out/ui-export.txt; exit 1; }
                 /usr/bin/gzip "erase-spike-out/$LINUXFS_GUI_ERASE_MODE.img" ;;
               *) exit 2 ;;
             esac
-            sh erase-spike/ci-apfs-mount.sh > erase-spike-out/roundtrip.txt 2>&1 || { cat erase-spike-out/roundtrip.txt; exit 1; }
-      - name: Verify APFS volume, container and checksums independently
-        if: matrix.source == 'blank'
+            sh erase-spike/disk-utility-roundtrip-f2fs.sh > erase-spike-out/roundtrip.txt 2>&1 || { cat erase-spike-out/roundtrip.txt; exit 1; }
+      - name: Verify both exported images independently on Linux
+        env:
+          ERASE_FORMAT: '${{ matrix.format }}'
         run: |
           set -eu
           export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
           docker build --progress=plain -t linuxfs-gate0-host build/linux-host
-          gzip -dc erase-spike-out/apfs.img.gz > erase-spike-out/apfs.img
-          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh python3 erase-spike/ci-apfs-check.py erase-spike-out/apfs.img > erase-spike-out/apfs-check.txt
-          cat erase-spike-out/apfs-check.txt
+          for phase in before after; do
+            variant=$ERASE_FORMAT
+            [ "$phase" = before ] || variant=$ERASE_FORMAT-roundtrip
+            gzip -dc "erase-spike-out/$variant.img.gz" > "erase-spike-out/$variant.linux-check.img"
+            LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/disk-utility-check-guarded.sh "$ERASE_FORMAT" "$phase" "erase-spike-out/$variant.linux-check.img" >"erase-spike-out/$variant-check.txt" 2>&1 || {
+              cat "erase-spike-out/$variant-check.txt" >&2
+              exit 1
+            }
+            LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/ci-check-prior.sh "$ERASE_FORMAT" "erase-spike-out/$variant.linux-check.img" "$phase"
+            cat "erase-spike-out/$variant-check.txt"
+          done
+          original=$(blkid -p -s UUID -o value erase-spike-out/$ERASE_FORMAT.linux-check.img)
+          restored=$(blkid -p -s UUID -o value erase-spike-out/$ERASE_FORMAT-roundtrip.linux-check.img)
+          test -n "$original"
+          test "$original" = "$restored"
+          if [ '${{ matrix.source }}' = previous ]; then
+            old=$(blkid -p -s UUID -o value "$RUNNER_TEMP/prior.img")
+            test -n "$old"
+            test "$old" != "$original"
+            printf '%s\n' "$old" > erase-spike-out/previous-uuid.txt
+          fi
+          printf '%s\n' "$original" > erase-spike-out/uuid.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:

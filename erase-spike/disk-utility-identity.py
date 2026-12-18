@@ -3,13 +3,15 @@
 import os
 import sys
 import hashlib
+import fcntl
+import struct
 import re
 import subprocess
 
 scratch = __import__('check-boot-scratch')
 
 
-def identity(volume=None):
+def identity(volume=None, report=False):
     scratch.probe.require_guest()
     name, info = scratch.identify(scratch.marker(), marker_offset=18432)
     expected_media = 'QEMU HARDDISK LFS' + os.environ['LINUXFS_ERASE_SPIKE_RUN'] + ' Media'
@@ -34,14 +36,24 @@ def identity(volume=None):
         device = '/dev/' + name + 's1'
         registry = scratch.registry_id(name+'s1')
         leaf = scratch.probe.plist(['/usr/sbin/diskutil','info','-plist',device])
+        if report:
+            print([(key,leaf.get(key)) for key in ('ParentWholeDisk','DeviceNode','TotalSize','VolumeName','MountPoint','WholeDisk','ReadOnlyVolume')])
+        mounted_ntfs = mode=='ntfs' and leaf.get('MountPoint') and leaf.get('VolumeName')=='PREVIOUS'
         if (leaf.get('ParentWholeDisk') != name or leaf.get('DeviceNode') != device or
-                leaf.get('TotalSize') != 268394496 or
+                (not mounted_ntfs and leaf.get('TotalSize') != 268394496) or
                 leaf.get('VolumeName') not in (None,'','PREVIOUS') or
-                (leaf.get('MountPoint') and (mode!='ntfs' or leaf.get('VolumeName')!='PREVIOUS'))):
+                (leaf.get('MountPoint') and not mounted_ntfs)):
             sys.exit('unexpected previous volume')
         current = hashlib.sha256()
         fd = os.open('/dev/r'+name+'s1', os.O_RDONLY | os.O_NOFOLLOW)
         try:
+            if mode=='ntfs':
+                block, = struct.unpack('=I',fcntl.ioctl(fd,0x40046418,b'\0'*4))
+                count, = struct.unpack('=Q',fcntl.ioctl(fd,0x40086419,b'\0'*8))
+                if report:
+                    print('DKIOCGETBLOCKSIZE=%s DKIOCGETBLOCKCOUNT=%s' % (block,count))
+                if (block,count)!=(512,524208):
+                    sys.exit('unexpected physical partition size')
             remaining = 268394496
             while remaining:
                 n = min(remaining,131072)
@@ -63,7 +75,7 @@ def identity(volume=None):
 
 
 if __name__ == '__main__':
-    volume = True if len(sys.argv)==3 and sys.argv[2]=='volume' else False if len(sys.argv)==3 and sys.argv[2]=='blank' else None
+    volume = True if len(sys.argv)==3 and sys.argv[2] in ('volume','measure') else False if len(sys.argv)==3 and sys.argv[2]=='blank' else None
     if len(sys.argv)==2 or volume is not None:
         # The LaunchServices app does not inherit the SSH job environment. The
         # boot/attestation gate validates this run ID before opening its receipt.
@@ -74,4 +86,4 @@ if __name__ == '__main__':
         os.environ['LINUXFS_ERASE_SPIKE_RUN'] = run
     elif len(sys.argv) != 1:
         sys.exit('usage: disk-utility-identity.py [RUN-ATTEMPT]')
-    print(identity(volume))
+    print(identity(volume, len(sys.argv)==3 and sys.argv[2]=='measure'))
