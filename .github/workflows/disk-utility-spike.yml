@@ -6,16 +6,17 @@ on:
 
 jobs:
   inspect:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'd1d7a4d75af6e1f0d402fcddd089ff2c33883626'
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == '71566f31b70c05209825a262960dc9c816971d0d'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        transport: [gui, cli]
-        format: [ext4, ntfs, f2fs]
-        install: [clean, upgrade]
-        source: [blank, previous]
+        transport: [cli]
+        format: [ntfs]
+        install: [upgrade]
+        source: [blank]
+        specimen: [1, 2, 3]
     permissions:
       actions: read
       contents: read
@@ -188,7 +189,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ${{ matrix.format }}-${{ matrix.source }}-${{ matrix.install }}-guarded-erase-${{ matrix.transport }}
+          name: specimen-${{ matrix.specimen }}-${{ matrix.format }}-${{ matrix.source }}-${{ matrix.install }}-guarded-erase-${{ matrix.transport }}
           path: |
             erase-spike-out/*.txt
             erase-spike-out/*.png
