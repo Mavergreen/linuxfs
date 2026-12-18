@@ -21,7 +21,7 @@ done
         sudo -n /usr/sbin/installer -pkg "linuxfs-$old.pkg" -target /
         /usr/sbin/pkgutil --pkg-info "$id" | /usr/bin/grep -Fx "version: $old"
         /usr/sbin/diskutil listFilesystems > ../erase-spike-out/baseline-formats.txt
-        if grep -F 'Linux btrfs (linuxfs)' ../erase-spike-out/baseline-formats.txt; then exit 1; fi ;;
+        if grep -E '(Linux (btrfs|ext4|F2FS)|Windows NTFS) \(linuxfs\)' ../erase-spike-out/baseline-formats.txt; then exit 1; fi ;;
       clean) ;;
       *) exit 2 ;;
     esac

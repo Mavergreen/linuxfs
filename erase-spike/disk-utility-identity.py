@@ -2,43 +2,67 @@
 """Verify the fixed GUI scratch identity without printing its credential."""
 import os
 import sys
+import hashlib
 import re
 import subprocess
 
 scratch = __import__('check-boot-scratch')
 
 
-def identity(volume=False):
+def identity(volume=None):
     scratch.probe.require_guest()
     name, info = scratch.identify(scratch.marker(), marker_offset=18432)
     expected_media = 'QEMU HARDDISK LFS' + os.environ['LINUXFS_ERASE_SPIKE_RUN'] + ' Media'
     if info['MediaName'] != expected_media or info.get('Content') != 'GUID_partition_scheme':
         sys.exit('scratch does not have the expected unique model and GPT scheme')
+    run = os.environ['LINUXFS_ERASE_SPIKE_RUN']
+    fd = os.open('/var/db/linuxfs-prior-'+run, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd) as receipt:
+        mode, digest = receipt.read().split()
+    if os.environ.get('LINUXFS_GUI_ERASE_MODE', mode) != mode:
+        sys.exit('wrong format')
+    if volume is not None and (digest != 'blank') != volume:
+        sys.exit('wrong erase scope')
     if volume:
+        guid = 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7' if mode=='ntfs' else '0FC63DAF-8483-4772-8E79-3D69D8477DE4'
         rows = subprocess.check_output(['/usr/sbin/gpt', '-r', 'show', '/dev/' + name]).splitlines()
         parts = [row for row in rows if 'GPT part -' in row]
-        if len(parts) != 1 or not re.match(
-                r'^\s*40\s+524208\s+1\s+GPT part - 0FC63DAF-8483-4772-8E79-3D69D8477DE4\s*$', parts[0]):
+        if len(parts) != 1 or not re.match(r'^\s*40\s+524208\s+1\s+GPT part - '+guid+r'\s*$',parts[0]):
             sys.exit('unexpected previous GPT')
         device = '/dev/' + name + 's1'
+        registry = scratch.registry_id(name+'s1')
         leaf = scratch.probe.plist(['/usr/sbin/diskutil','info','-plist',device])
         if (leaf.get('ParentWholeDisk') != name or leaf.get('DeviceNode') != device or
-                leaf.get('TotalSize') != 268394496 or leaf.get('MountPoint') or
-                leaf.get('VolumeName') not in (None,'','PREVIOUS')):
+                leaf.get('TotalSize') != 268394496 or
+                leaf.get('VolumeName') not in (None,'','PREVIOUS') or
+                (leaf.get('MountPoint') and (mode!='ntfs' or leaf.get('VolumeName')!='PREVIOUS'))):
             sys.exit('unexpected previous volume')
-        with os.fdopen(os.open('/dev/r'+name+'s1', os.O_RDONLY | os.O_NOFOLLOW), 'rb') as source:
-            for pos in (65536, 67108864):
-                source.seek(pos)
-                block = source.read(4096)
-                if len(block) != 4096 or block[64:72] != '_BHRfS_M' or block[299:308] != 'PREVIOUS\0':
-                    sys.exit('prior Btrfs headers missing')
+        current = hashlib.sha256()
+        fd = os.open('/dev/r'+name+'s1', os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            remaining = 268394496
+            while remaining:
+                n = min(remaining,131072)
+                buf = os.read(fd,n)
+                if len(buf)!=n:
+                    sys.exit('short fixture read')
+                current.update(buf)
+                remaining -= n
+        finally:
+            os.close(fd)
+        if current.hexdigest()!=digest:
+            sys.exit('unexpected previous contents')
+        now = scratch.probe.plist(['/usr/sbin/diskutil','info','-plist',device])
+        if (registry != scratch.registry_id(name+'s1') or
+                any(leaf.get(k)!=now.get(k) for k in ('ParentWholeDisk','DeviceNode','TotalSize','MountPoint','VolumeName'))):
+            sys.exit('prior slice changed during digest verification')
     return 'scratch=%s registry=%s bytes=%s media=%s boot=%s content=%s' % (
         name, scratch.registry_id(name), info['TotalSize'], info['MediaName'], scratch.boot_disk(), info['Content'])
 
 
 if __name__ == '__main__':
-    volume = len(sys.argv)==3 and sys.argv[2]=='volume'
-    if len(sys.argv)==2 or volume:
+    volume = True if len(sys.argv)==3 and sys.argv[2]=='volume' else False if len(sys.argv)==3 and sys.argv[2]=='blank' else None
+    if len(sys.argv)==2 or volume is not None:
         # The LaunchServices app does not inherit the SSH job environment. The
         # boot/attestation gate validates this run ID before opening its receipt.
         run = sys.argv[1]

@@ -7,24 +7,25 @@ on run
         set testMode to do shell script "/bin/cat " & quoted form of (parentPath & "/ui-mode.txt")
         if testMode is "confirm-only" then
             set formatName to "Windows NTFS (linuxfs)"
-        else if testMode is "ext4" then
+        else if testMode is "ext4" or testMode is "ext4-volume" then
             set formatName to "Linux ext4 (linuxfs)"
-        else if testMode is "ntfs" then
+        else if testMode is "ntfs" or testMode is "ntfs-volume" then
             set formatName to "Windows NTFS (linuxfs)"
         else if testMode is "btrfs" or testMode is "btrfs-volume" then
             set formatName to "Linux btrfs (linuxfs)"
-        else if testMode is "f2fs" then
+        else if testMode is "f2fs" or testMode is "f2fs-volume" then
             set formatName to "Linux F2FS (linuxfs)"
         else
             error "unknown confirmation mode"
         end if
         set modelName to "QEMU HARDDISK LFS" & attemptID & " Media"
         set expectedLabel to "268.4 MB " & modelName
-        if testMode is "btrfs-volume" then
+        if testMode ends with "-volume" then
             set receipt to do shell script "/bin/cat " & quoted form of (parentPath & "/ui-scratch.txt")
             set diskToken to text 1 thru ((offset of " " in receipt) - 1) of receipt
             if diskToken does not start with "scratch=disk" then error "invalid scratch receipt"
             set expectedLabel to (text 9 thru -1 of diskToken) & "s1"
+            if testMode is "ntfs-volume" then set expectedLabel to "PREVIOUS"
             set modelName to expectedLabel
             my requireLiveIdentity(parentPath, attemptID, expectedLabel)
         end if
@@ -173,8 +174,8 @@ end inspectFormatOptions
 on requireLiveIdentity(parentPath, attemptID, expectedLabel)
     set guardPath to parentPath & "/../erase-spike/disk-utility-identity.py"
     set beforeIdentity to do shell script "/bin/cat " & quoted form of (parentPath & "/ui-scratch.txt")
-    set extraArg to ""
-    if expectedLabel starts with "disk" then set extraArg to " volume"
+    set extraArg to " blank"
+    if expectedLabel starts with "disk" or expectedLabel is "PREVIOUS" then set extraArg to " volume"
     set liveIdentity to do shell script "/usr/bin/sudo -n /usr/bin/python -B -E " & quoted form of guardPath & " " & quoted form of attemptID & extraArg
     if expectedLabel starts with "disk" then
         set tokenName to text 9 thru ((offset of " " in liveIdentity) - 1) of liveIdentity
@@ -191,7 +192,7 @@ on requireScratchSelection(modelName, expectedLabel, attemptID)
         set selectedRows to (get rows of diskOutline whose selected is true)
         if (count selectedRows) is not 1 then error "expected only one selected row"
         if not my exactText(value of static text 1 of item 1 of selectedRows, expectedLabel) then error "wrong disk selected before a GUI action"
-        if expectedLabel starts with "disk" then
+        if expectedLabel starts with "disk" or expectedLabel is "PREVIOUS" then
             set parentLabel to "268.4 MB QEMU HARDDISK LFS" & attemptID & " Media"
             set volumeCount to 0
             repeat with i from 1 to (count rows of diskOutline)
@@ -228,7 +229,7 @@ on checkConfirmation(parentPath, attemptID, modelName, expectedLabel, performCli
     my requireLiveIdentity(parentPath, attemptID, expectedLabel)
     my requireScratchSelection(modelName, expectedLabel, attemptID)
     set expectedPrompt to "Are you sure you want to erase the disk “" & modelName & "”?"
-    if expectedLabel starts with "disk" then set expectedPrompt to "Are you sure you want to erase the partition “" & expectedLabel & "”?"
+    if expectedLabel starts with "disk" or expectedLabel is "PREVIOUS" then set expectedPrompt to "Are you sure you want to erase the partition “" & expectedLabel & "”?"
     tell application "System Events" to tell process "Disk Utility"
         if (count sheets of window 1) is not 1 then error "unexpected confirmation sheet count"
         set eraseSheet to sheet 1 of window 1

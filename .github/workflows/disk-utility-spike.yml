@@ -1,4 +1,4 @@
-name: Guarded Btrfs Erase on fresh Mavericks VM disks (spike)
+name: Guarded ext4, NTFS and F2FS Erase on fresh Mavericks VM disks (spike)
 on:
   push:
     branches: [spike/erase-registration]
@@ -6,16 +6,16 @@ on:
 
 jobs:
   inspect:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == '344bedc414e4ea6b593711eeb1f56a59fcbae2e2'
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'e80726b6c803d299bbb3b5014313845879dfb435'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        transport: [gui-volume]
-        format: [btrfs]
+        transport: [gui, cli]
+        format: [ext4, ntfs, f2fs]
         install: [clean, upgrade]
-        source: [previous]
+        source: [blank, previous]
     permissions:
       actions: read
       contents: read
@@ -55,22 +55,15 @@ jobs:
           old=linuxfs-6.18.0.20261205-mavericks.8.pkg
           curl --fail --location --retry 2 --output "dist/$old" "https://github.com/Mavergreen/linuxfs/releases/download/6.18.0.20261205-mavericks.8/$old"
           printf '%s  %s\n' df56935b84a3e7b38a8ee9e0ecc27f39be079499b0242336990a2b68efafa93e "dist/$old" | sha256sum -c
-      - name: Generate an independent populated Btrfs fixture
+      - name: Generate an independent populated fixture
         if: matrix.source == 'previous'
         run: |
           set -eu
           export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
           docker build --progress=plain -t linuxfs-gate0-host build/linux-host
-          docker run --rm --network none linuxfs-gate0-host sh -ec '
-            cd /tmp
-            mkdir payload
-            echo PREVIOUS-BTRFS-VOLUME >payload/previous.txt
-            truncate -s 268394496 prior.img
-            mkfs.btrfs -q -L PREVIOUS -m dup -d single --rootdir payload prior.img >&2
-            btrfs check --readonly prior.img >&2
-            cat prior.img' > "$RUNNER_TEMP/prior.img"
+          docker run --rm --network none -v "$PWD/erase-spike:/checks:ro" linuxfs-gate0-host sh /checks/ci-prior.sh '${{ matrix.format }}' > "$RUNNER_TEMP/prior.img"
           test "$(blkid -p -s LABEL -o value "$RUNNER_TEMP/prior.img")" = PREVIOUS
-          LC_ALL=C grep -aFq PREVIOUS-BTRFS-VOLUME "$RUNNER_TEMP/prior.img"
+          test "$(blkid -p -s TYPE -o value "$RUNNER_TEMP/prior.img")" = '${{ matrix.format }}'
       - name: Create one-time guest credential
         id: credential
         run: |
@@ -86,20 +79,24 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq gdisk
           scratch="$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
+          kind=8300
+          if [ '${{ matrix.format }}' = ntfs ]; then kind=0700; fi
           set -- .github/mvm-spike/scripts/boot.sh "$scratch" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           case '${{ matrix.source }}' in
             previous)
               digest=$(sha256sum "$RUNNER_TEMP/prior.img")
               python3 erase-spike/boot-scratch.py "$@" --previous-btrfs < "$RUNNER_TEMP/prior.img"
+              echo "PRIOR_HASH=${digest%% *}" >> "$GITHUB_ENV"
               set -- "${digest%% *}" ;;
             blank)
               python3 erase-spike/boot-scratch.py "$@" --gpt-gap
+              echo PRIOR_HASH=blank >> "$GITHUB_ENV"
               set -- ;;
             *) exit 1 ;;
           esac
           test -f "$scratch" && test ! -L "$scratch" || exit 1
           if [ "$#" = 1 ]; then
-            sgdisk --clear --set-alignment=1 --new=1:40:524247 --typecode=1:8300 --change-name=1:PREVIOUS "$scratch"
+            sgdisk --clear --set-alignment=1 --new=1:40:524247 --typecode=1:"$kind" --change-name=1:PREVIOUS "$scratch"
           else
             sgdisk --clear "$scratch"
           fi
@@ -110,12 +107,13 @@ jobs:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
           LINUXFS_GUI_ERASE_MODE: '${{ matrix.format }}'
-          LINUXFS_ERASE_TRANSPORT: '${{ matrix.transport }}'
+          LINUXFS_ERASE_TRANSPORT: ${{ matrix.source == 'blank' && matrix.transport || (matrix.transport == 'gui' && 'gui-volume' || 'volume') }}
+          LINUXFS_PRIOR_HASH: '${{ env.PRIOR_HASH }}'
           LINUXFS_INSTALL_MODE: '${{ matrix.install }}'
           LINUXFS_GUI_PACKAGE_VERSION: '6.18.0.20261205-mavericks.9007'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
-          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_GUI_ERASE_MODE LINUXFS_GUI_PACKAGE_VERSION LINUXFS_ERASE_TRANSPORT LINUXFS_INSTALL_MODE'
+          envs: 'LINUXFS_PRIOR_HASH LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_GUI_ERASE_MODE LINUXFS_GUI_PACKAGE_VERSION LINUXFS_ERASE_TRANSPORT LINUXFS_INSTALL_MODE'
           cache-after-prepare: 'false'
           prepare: |
             sudo -n -E /usr/bin/python -B -E - <<'PY'
@@ -128,6 +126,13 @@ jobs:
                          os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0600)
             with os.fdopen(fd, 'w') as stream:
                 stream.write(nonce)
+            digest = os.environ['LINUXFS_PRIOR_HASH']
+            mode = os.environ['LINUXFS_GUI_ERASE_MODE']
+            if mode not in ('ext4','ntfs','f2fs') or not re.match(r'^(blank|[a-f0-9]{64})\Z',digest):
+                sys.exit('unexpected prior fixture')
+            fd = os.open('/var/db/linuxfs-prior-' + run, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0600)
+            with os.fdopen(fd,'w') as stream:
+                stream.write(mode+' '+digest)
             PY
           aqua-session: 'true'
           copyback: 'true'
@@ -139,8 +144,8 @@ jobs:
             sh deps/install.sh >erase-spike-out/prerequisites.txt 2>&1 || { cat erase-spike-out/prerequisites.txt; exit 1; }
             sh erase-spike/disk-utility-install.sh >erase-spike-out/clean-install.txt 2>&1 || { cat erase-spike-out/clean-install.txt; exit 1; }
             case "$LINUXFS_ERASE_TRANSPORT" in
-              gui-volume) sh erase-spike/disk-utility-access.sh ;;
-              volume)
+              gui|gui-volume) sh erase-spike/disk-utility-access.sh ;;
+              cli|volume)
                 sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-cli-f2fs.py erase-spike-out/ui-scratch.txt > erase-spike-out/cli-erase.txt 2>&1 || { cat erase-spike-out/cli-erase.txt; exit 1; }
                 sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-export.py "$LINUXFS_GUI_ERASE_MODE" erase-spike-out/ui-scratch.txt > erase-spike-out/ui-export.txt 2>&1 || { cat erase-spike-out/ui-export.txt; exit 1; }
                 /usr/bin/gzip "erase-spike-out/$LINUXFS_GUI_ERASE_MODE.img" ;;
@@ -162,10 +167,11 @@ jobs:
               cat "erase-spike-out/$variant-check.txt" >&2
               exit 1
             }
+            LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/ci-check-prior.sh "$ERASE_FORMAT" "erase-spike-out/$variant.linux-check.img" "$phase"
             cat "erase-spike-out/$variant-check.txt"
           done
-          original=$(blkid -p -s UUID -o value erase-spike-out/btrfs.linux-check.img)
-          restored=$(blkid -p -s UUID -o value erase-spike-out/btrfs-roundtrip.linux-check.img)
+          original=$(blkid -p -s UUID -o value erase-spike-out/$ERASE_FORMAT.linux-check.img)
+          restored=$(blkid -p -s UUID -o value erase-spike-out/$ERASE_FORMAT-roundtrip.linux-check.img)
           test -n "$original"
           test "$original" = "$restored"
           if [ '${{ matrix.source }}' = previous ]; then
@@ -173,12 +179,6 @@ jobs:
             test -n "$old"
             test "$old" != "$original"
             printf '%s\n' "$old" > erase-spike-out/previous-uuid.txt
-            python3 - <<'PY'
-          from pathlib import Path
-          for image in Path("erase-spike-out").glob("*.linux-check.img"):
-              if b"PREVIOUS-BTRFS-VOLUME" in image.read_bytes():
-                  raise SystemExit("prior payload survived")
-          PY
           fi
           printf '%s\n' "$original" > erase-spike-out/uuid.txt
       - uses: actions/upload-artifact@v7

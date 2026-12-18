@@ -25,6 +25,7 @@ require_unmounted() {
 (
     cd "$point"
     [ "$(/usr/bin/stat -f %d .)" != "$underlying" ]
+    [ ! -e previous.txt ] && [ ! -L previous.txt ] || exit 1
     printf '%s\n' LINUXFS-ERASE > erase-check
 )
 settle "$point"

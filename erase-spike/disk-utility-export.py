@@ -64,9 +64,11 @@ def export(fs, receipt):
     require_same_disk()
     if any(probe.layout(whole, 'after direct Erase' if direct else 'after GUI Erase')):
         sys.exit('after-layout capture failed')
-    if fs == 'btrfs' and (device != whole+'s1' or len([row for row in rows if 'GPT part -' in row]) != 1 or
-            not any(re.match(r'^\s*40\s+524208\s+1\s+GPT part - '+guid+r'\s*$', row) for row in rows)):
-        sys.exit('unexpected Btrfs partition layout')
+    ntfs_disk = fs=='ntfs' and os.environ.get('LINUXFS_ERASE_TRANSPORT') in ('gui','cli')
+    start, sectors = (2048,520192) if ntfs_disk else (40,524208)
+    if (device != whole+'s1' or len([row for row in rows if 'GPT part -' in row]) != 1 or
+            not any(re.match(r'^\s*%d\s+%d\s+1\s+GPT part - '%(start,sectors)+guid+r'\s*$', row) for row in rows)):
+        sys.exit('unexpected partition layout')
     dest = os.path.join('erase-spike-out', fs + '.img')
     source_fd = os.open('/dev/r' + device[5:], os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(source_fd, 'rb') as source:
@@ -82,8 +84,8 @@ def export(fs, receipt):
             shutil.copyfileobj(source, out, 1024 * 1024)
             os.fchown(out.fileno(), int(os.environ['SUDO_UID']), int(os.environ['SUDO_GID']))
     require_same_disk()
-    if fs == 'btrfs' and os.stat(dest).st_size != 268394496:
-        sys.exit('short or oversized Btrfs export')
+    if os.stat(dest).st_size != sectors*512:
+        sys.exit('short or oversized export')
     print('exported matching %s Erase slice: %s (%s, SPIKETEST)' % ('direct' if direct else 'GUI', device, guid))
 
 
