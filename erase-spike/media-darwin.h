@@ -16,7 +16,7 @@ enum media_overlap media_darwin_slice_layout(int fd, const char *path);
 struct dry_fixture {
 	int parent_fd;
 	const char *parent, *path;
-	uint64_t whole, leaf, sibling, base, length, sibling_base;
+	uint64_t whole, leaf, sibling, base, length, sibling_base, sibling_length;
 	uint64_t expected_whole, expected_leaf;
 };
 int media_darwin_dry(const struct dry_fixture *fixture,

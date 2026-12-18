@@ -1,10 +1,12 @@
-name: Btrfs AHCI dry admission (exclusive open, no writes)
+name: Btrfs AHCI 256 MiB dry admission and export
 on:
   push:
     branches: [spike/erase-registration]
     paths:
       - '.github/workflows/btrfs-dry.yml'
       - 'erase-spike/btrfs-dry.*'
+      - 'erase-spike/btrfs-window.py'
+      - 'erase-spike/test-btrfs-window.py'
       - 'erase-spike/build-btrfs-dry.sh'
       - 'erase-spike/btrfs-ahci*.py'
       - 'erase-spike/btrfs-ahci-read.h'
@@ -48,7 +50,8 @@ jobs:
         run: |
           set -eu
           command -v sfdisk >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y fdisk; }
-          python3 -B erase-spike/btrfs-ahci-host.py install .github/mvm-spike/scripts/boot.sh
+          python3 -B erase-spike/test-btrfs-window.py
+          python3 -B erase-spike/btrfs-ahci-host.py install-large .github/mvm-spike/scripts/boot.sh
       - id: guest
         uses: ./.github/mvm-spike
         env:
@@ -86,7 +89,8 @@ jobs:
           mkdir -p scout-out
           trap 'cp "$RUNNER_TEMP/ahci/host.log" scout-out/ahci-host.txt && cat scout-out/ahci-host.txt' EXIT
           python3 "$RUNNER_TEMP/ahci/btrfs-ahci-host.py" finish
-          grep -Fx 'dry admission passed stale-ID, blank and exact nonblank controls' scout-out/btrfs-dry.txt
+          grep -Fx 'dry admission passed stale IDs and one blank 256 MiB target' scout-out/btrfs-dry.txt
+          grep -Fx 'Linux cmp verified 268435456 zero bytes' "$RUNNER_TEMP/ahci/host.log"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

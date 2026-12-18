@@ -21,7 +21,7 @@ static int receipt(const char *nonce)
 static int check(const struct dry_fixture *f, int fd)
 {
     uint64_t whole, leaf;
-    if (!inspect(f->parent_fd, 1, 0, 256 * MIB, &whole) ||
+    if (!inspect(f->parent_fd, 1, 0, 384 * MIB, &whole) ||
         !inspect(fd, 1, f->base, f->length, &leaf)) return 5;
     if (whole != f->whole || leaf != f->leaf) return 5;
     if (whole != f->expected_whole) return 6;
@@ -49,11 +49,25 @@ static int content_status(const struct dry_fixture *f, int fd)
     if (flags < 0 || (flags & O_ACCMODE) != O_RDWR) return 5;
     int blank = scout_match_content(f->length, NULL, read_at, &fd);
     if (blank < 0) { failure("held scan"); return 5; }
-    if (blank) return 0;
+    return blank ? 0 : 4;
+}
+
+static int marked_peer(const struct dry_fixture *f, const char *disk)
+{
+    char path[40];
+    uint64_t id;
+    snprintf(path, sizeof path, "/dev/r%ss2", disk);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return failure("peer open");
     unsigned char marker[512] = {0};
     snprintf((char *)marker, sizeof marker, "linuxfs-content-end:%s",
              getenv("LINUXFS_ERASE_SPIKE_NONCE"));
-    return scout_match_content(f->length, marker, read_at, &fd) == 1 ? 4 : 5;
+    int ok = inspect(fd, 1, f->sibling_base, f->sibling_length, &id) && id == f->sibling &&
+        scout_match_content(f->sibling_length, marker, read_at, &fd) == 1 &&
+        inspect(fd, 1, f->sibling_base, f->sibling_length, &id) && id == f->sibling;
+    if (close(fd) || !ok) return 0;
+    printf("%s read-only sibling marker matched\n", path);
+    return 1;
 }
 
 static int scan(const struct dry_fixture *f, int fd)
@@ -80,7 +94,7 @@ int main(int argc, char **argv)
     if (argc != 9 || !nonce || strlen(nonce) != 64 || strspn(nonce, hex) != 64 ||
         strncmp(argv[1], "disk", 4) || !argv[1][4] || strlen(argv[1]) > 12 ||
         strspn(argv[1]+4, "0123456789") != strlen(argv[1]+4) ||
-        (strcmp(argv[2], "1") && strcmp(argv[2], "2")) ||
+        strcmp(argv[2], "1") ||
         !parse_id(argv[3], &f.expected_whole) || !parse_id(argv[4], &f.expected_leaf) ||
         !parse_id(argv[7], &f.whole) || !parse_id(argv[8], &f.leaf) ||
         !parse_id(argv[5], &f.sibling) || f.whole == f.leaf || f.whole == f.sibling ||
@@ -90,9 +104,10 @@ int main(int argc, char **argv)
     snprintf(path, sizeof path, "%ss%s", parent, argv[2]);
     f.parent = parent;
     f.path = path;
-    f.length = 64 * MIB;
-    f.base = argv[2][0] == '1' ? MIB : 65 * MIB;
-    f.sibling_base = argv[2][0] == '1' ? 65 * MIB : MIB;
+    f.length = 256 * MIB;
+    f.base = MIB;
+    f.sibling_base = f.base + f.length;
+    f.sibling_length = 64 * MIB;
     f.parent_fd = open(parent, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (f.parent_fd < 0) { failure("parent"); return 5; }
     unsigned char sector[512] __attribute__((aligned(4096)));
@@ -100,12 +115,12 @@ int main(int argc, char **argv)
     snprintf((char *)marker, sizeof marker, "linuxfs-scratch:%s", nonce);
     uint64_t id;
     int status = 5;
-    if (inspect(f.parent_fd, 1, 0, 256 * MIB, &id) && id == f.whole &&
+    if (inspect(f.parent_fd, 1, 0, 384 * MIB, &id) && id == f.whole &&
         pread(f.parent_fd, sector, sizeof sector, 32768) == sizeof sector &&
-        !memcmp(sector, marker, sizeof sector) && whole_matches(f.parent_fd, argv[6]) == 1 &&
-        alias_control(&f, 0)) {
+        !memcmp(sector, marker, sizeof sector) && whole_matches(f.parent_fd, argv[6], 384 * MIB) == 1 &&
+        alias_control(&f, 0) && marked_peer(&f, argv[1])) {
         status = media_darwin_dry(&f, check, scan);
-        if (!alias_control(&f, 0)) status = 5;
+        if (!alias_control(&f, 0) || !marked_peer(&f, argv[1])) status = 5;
     }
     if (close(f.parent_fd)) return 5;
     printf("dry %s status=%d\n", path, status);

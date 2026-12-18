@@ -30,7 +30,7 @@ int main(int argc, char **argv)
     int status = 5;
     /* Only the attested ID admits a scan. The control varies expected alone. */
     if (inspect(fd, raw, base, length, &before) && before == attested) {
-        int match = whole ? whole_matches(fd, argv[4]) :
+        int match = whole ? whole_matches(fd, argv[4], length) :
             scout_match_content(length, tail ? marker : NULL, read_at, &fd);
         if (match < 0) failure("scan");
         else if (!match) status = 4;

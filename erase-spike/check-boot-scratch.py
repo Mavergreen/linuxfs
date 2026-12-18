@@ -18,7 +18,7 @@ def marker():
     return 'linuxfs-scratch:' + os.environ['LINUXFS_ERASE_SPIKE_NONCE']
 
 
-def identify(marker, marker_offset=4096, read_size=512):
+def identify(marker, marker_offset=4096, read_size=512, size=SIZE):
     if read_size not in (512, 4096) or marker_offset % read_size:
         raise ValueError('invalid scratch marker read alignment')
     boot = boot_disk()
@@ -31,7 +31,7 @@ def identify(marker, marker_offset=4096, read_size=512):
         if (info.get('WholeDisk') is not True or info.get('DeviceNode') != '/dev/' + name
                 or not info.get('MediaName', '').startswith('QEMU HARDDISK')
                 or info.get('BusProtocol') != 'SATA' or info.get('Internal') is not True
-                or info.get('Ejectable') is not False or info.get('TotalSize') != SIZE):
+                or info.get('Ejectable') is not False or info.get('TotalSize') != size):
             continue
         raw = '/dev/r' + name
         fd = os.open(raw, os.O_RDONLY | os.O_NOFOLLOW)

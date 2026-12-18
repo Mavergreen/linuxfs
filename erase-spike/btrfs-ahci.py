@@ -7,17 +7,20 @@ import sys
 scratch = __import__('check-boot-scratch')
 
 
-def attest():
-    disk, info = scratch.identify(scratch.marker(), marker_offset=32768)
+def attest(large=False):
+    if large:
+        disk, info = scratch.identify(scratch.marker(), marker_offset=32768, size=384 * 1024 * 1024)
+    else:
+        disk, info = scratch.identify(scratch.marker(), marker_offset=32768)
     if info.get('WritableMedia') is not True:
         sys.exit('expected the AHCI overlay')
     mounts = set(line.split(' on ', 1)[0] for line in
                  subprocess.check_output(['/sbin/mount']).splitlines())
     names = [disk, disk + 's1', disk + 's2']
-    for name in names[1:]:
+    for name, mib in zip(names[1:], (256 if large else 64, 64)):
         info = scratch.probe.plist(['/usr/sbin/diskutil', 'info', '-plist', name])
         if (info.get('DeviceNode') != '/dev/' + name or info.get('ParentWholeDisk') != disk or
-                info.get('WholeDisk') is not False or info.get('TotalSize') != 64 * 1024 * 1024 or
+                info.get('WholeDisk') is not False or info.get('TotalSize') != mib * 1024 * 1024 or
                 info.get('Mounted') is True or info.get('MountPoint') or
                 '/dev/' + name in mounts or '/dev/r' + name in mounts):
             sys.exit('wrong or mounted scratch slice')

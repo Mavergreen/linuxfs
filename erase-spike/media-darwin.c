@@ -440,7 +440,7 @@ static int snapshot(const struct dry_fixture *f, int fd, struct dry_snapshot *ou
 	out->peer = peers[0];
 	return out->peer.id == f->sibling && out->peer.leaf &&
 	    out->peer.extent.backing == out->target.extent.backing &&
-	    out->peer.extent.offset == f->sibling_base && out->peer.extent.length == f->length;
+	    out->peer.extent.offset == f->sibling_base && out->peer.extent.length == f->sibling_length;
 }
 
 static int unchanged(const struct dry_fixture *f, int fd, const struct dry_snapshot *before)

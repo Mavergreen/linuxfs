@@ -15,18 +15,21 @@ RANGES = [(2048, 131072), (133120, 131072)]
 ANCHOR = '  -device ide-hd,bus=ide.0,drive=target ' + '\\' + '\n'
 
 
-def make_fixture(fd, nonce):
+def make_fixture(fd, nonce, large=False):
+    capacity = 384 * 1024 * 1024 if large else SIZE
+    ranges = [(2048, 524288), (526336, 131072)] if large else RANGES
+    layout = 'label: gpt\n' + ''.join('start=%d, size=%d, type=linux\n' % r for r in ranges)
     # sfdisk opens an inherited procfd, never the runner's original path.
     fdpath = '/proc/self/fd/%d' % fd
-    os.ftruncate(fd, SIZE)
+    os.ftruncate(fd, capacity)
     subprocess.run(['sfdisk', '--no-reread', '--no-tell-kernel', fdpath],
-                   input=b'label: gpt\nstart=2048, size=131072, type=linux\nstart=133120, size=131072, type=linux\n',
+                   input=layout.encode('ascii'),
                    pass_fds=(fd,), check=True)
     table = json.loads(subprocess.check_output(['sfdisk', '--json', fdpath], pass_fds=(fd,)))['partitiontable']
     if (table['label'] != 'gpt' or table['sectorsize'] != SECTOR or
-            [(p['start'], p['size']) for p in table['partitions']] != RANGES):
+            [(p['start'], p['size']) for p in table['partitions']] != ranges):
         raise RuntimeError('unexpected GPT fixture layout')
-    start, size = RANGES[1]
+    start, size = ranges[1]
     offset = (start + size - 1) * SECTOR
     for at, marker in ((32768, b'linuxfs-scratch:' + nonce),
                        (offset, b'linuxfs-content-end:' + nonce)):
@@ -35,11 +38,11 @@ def make_fixture(fd, nonce):
         if os.pwrite(fd, marker.ljust(SECTOR, b'\0'), at) != SECTOR:
             raise RuntimeError('short marker write')
     os.fsync(fd)
-    for i, (start, size) in enumerate(RANGES, 1):
+    for i, (start, size) in enumerate(ranges, 1):
         print('host ledger slice=%d base=%d length=%d marker-relative=%d' %
               (i, start * SECTOR, size * SECTOR, -1 if i == 1 else offset - start * SECTOR))
     digest = hashlib.sha256()
-    for off in range(0, SIZE, 1024 * 1024):
+    for off in range(0, capacity, 1024 * 1024):
         chunk = os.pread(fd, 1024 * 1024, off)
         if len(chunk) != 1024 * 1024:
             raise RuntimeError('short hash read')

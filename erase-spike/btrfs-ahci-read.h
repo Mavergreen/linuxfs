@@ -109,14 +109,15 @@ static ssize_t read_at(void *context, void *bytes, size_t n, off_t offset)
     return pread(*(int *)context, bytes, n, offset);
 }
 
-static int whole_matches(int fd, const char *digest)
+static int whole_matches(int fd, const char *digest, off_t length)
 {
     static unsigned char buf[128 * 1024] __attribute__((aligned(4096)));
     unsigned char hash[CC_SHA256_DIGEST_LENGTH];
     char hex[sizeof hash * 2 + 1];
     CC_SHA256_CTX ctx;
+    if (length <= 0 || length % sizeof buf) return -1;
     if (!CC_SHA256_Init(&ctx)) return -1;
-    for (off_t off = 0; off < 256 * MIB; off += sizeof buf) {
+    for (off_t off = 0; off < length; off += sizeof buf) {
         ssize_t n;
         do { n = pread(fd, buf, sizeof buf, off); } while (n < 0 && errno == EINTR);
         if (n != sizeof buf) {
