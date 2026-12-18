@@ -2,7 +2,12 @@
 # Throwaway CI experiment. Never run this workflow script on the host Mac.
 set -eu
 run=${LINUXFS_ERASE_SPIKE_RUN:?missing workflow run ID}
-[ "$#" -eq 1 ] || exit 2
+observe=no
+if [ "$#" -eq 2 ] && [ "$1" = btrfs ] && [ "$2" = --observe ]; then
+    observe=yes
+elif [ "$#" -ne 1 ]; then
+    exit 2
+fi
 fs=$1
 case "$fs" in ext4|ntfs|f2fs|apfs|btrfs) ;; *) exit 2 ;; esac
 sudo -n -E /usr/bin/python -B -E erase-spike/image-device.py --check-guest
@@ -42,11 +47,21 @@ case "$fs" in
         -c "Add :FSPersonalities:EraseSpike-$fs:FSFormatMaximumSize integer 68719476736" "$plist"
     plutil -lint "$plist"
     formatter="$bundle/Contents/Resources/newfs_erase_spike"
+    if [ "$observe" = yes ]; then
+        install -m 755 scout-bin/observe "$bundle/Contents/Resources/observe"
+    fi
     {
         printf '#!/bin/sh\nfs=%s\nrun=%s\n' "$fs" "$run"
         printf '%s\n' 'log() { /usr/bin/syslog -s -k Sender linuxfs-erase-spike LinuxfsEraseProbe "$run" Level Notice Message "$1"; }' \
             'i=0; for arg do' '  i=$((i + 1))' '  log "fs=$fs argv[$i]=<$arg>" || exit 43' 'done' \
-            'log "fs=$fs refusing to format ($# arguments)" || exit 43' \
+            'log "fs=$fs refusing to format ($# arguments)" || exit 43'
+        if [ "$observe" = yes ]; then
+            printf 'helper=%s/Contents/Resources/observe\n' "$dest"
+            printf '%s\n' 'if report=$("$helper" "$run" "$@"); then' \
+                '  log "$(printf "%s\n" "$report" | /usr/bin/tail -n 1)" || exit 43' \
+                'else' '  log "observer failed status=$?"' 'fi'
+        fi
+        printf '%s\n' \
             'echo "Erase Spike: stub refused to format" >&2' 'exit 42'
     } > "$formatter"
     [ ! -e "$dest" ] && [ ! -L "$dest" ] || exit 1
@@ -56,6 +71,6 @@ case "$fs" in
 grep -q "^EraseSpike-$fs " "$out/formats.txt"
 
 status=0
-sudo -n -E /usr/bin/python -B -E erase-spike/boot-writer.py "$fs" > "$out/$fs.txt" 2>&1 || status=$?
+sudo -n -E /usr/bin/python -B -E erase-spike/boot-writer.py "$@" > "$out/$fs.txt" 2>&1 || status=$?
 /bin/cat "$out/$fs.txt"
 exit "$status"

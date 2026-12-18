@@ -1,5 +1,6 @@
 #!/usr/bin/python
 """Invoke the refusing formatter only through the fixed CI scratch binding."""
+import os
 import subprocess
 import sys
 
@@ -18,7 +19,7 @@ def authorize(expected, writer, marker_offset=4096):
     return writer(expected[0])
 
 
-def main(fs):
+def main(fs, observe=False):
     probe.require_guest()
     if fs not in ('ext4', 'ntfs', 'f2fs', 'apfs', 'btrfs'):
         sys.exit('unexpected Erase format')
@@ -26,6 +27,16 @@ def main(fs):
     device = '/dev/' + expected[0]
     if any(probe.layout(device, 'before')):
         return 1
+
+    if observe:
+        if fs != 'btrfs':
+            sys.exit('unexpected observer format')
+        run = os.environ['LINUXFS_ERASE_SPIKE_RUN']
+        fd = os.open('/var/db/linuxfs-btrfs-observe-' + run,
+                     os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'w') as stream:
+            stream.write('%s %s' % expected)
+        print('before identity %s %s' % expected)
 
     def erase(name):
         print('\n=== diskutil eraseDisk (stub must refuse) ===')
@@ -40,11 +51,17 @@ def main(fs):
     # GPT writes may overwrite the on-disk nonce; no later operation may write.
     if expected[0] == scratch.boot_disk() or scratch.registry_id(expected[0]) != expected[1]:
         sys.exit('scratch registry identity changed before after-layout capture')
+    if observe:
+        print('after identity %s %s %s' % (expected[0], scratch.registry_id(expected[0]),
+                                          scratch.registry_id(expected[0] + 's1')))
+        sys.stdout.flush()
     after = probe.layout(device, 'after')
     return int(not rc or any(after))
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['btrfs', '--observe']:
+        sys.exit(main('btrfs', True))
     if len(sys.argv) != 2:
         sys.exit('usage: boot-writer.py ext4|ntfs|f2fs|apfs|btrfs')
     sys.exit(main(sys.argv[1]))
