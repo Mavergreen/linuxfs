@@ -8,7 +8,7 @@ if /usr/sbin/pkgutil --pkg-info "$id"; then
     echo 'guest already has a linuxfs receipt; refusing to test an upgrade' >&2
     exit 1
 fi
-for p in /usr/local/mavergreen/linuxfs /System/Library/Filesystems/macfuse_ext4.fs /System/Library/Filesystems/macfuse_ntfs.fs /System/Library/Filesystems/macfuse_f2fs.fs /System/Library/Filesystems/macfuse_btrfs.fs; do
+for p in /usr/local/mavergreen/linuxfs /System/Library/Filesystems/macfuse_ext4.fs /System/Library/Filesystems/macfuse_ntfs.fs /System/Library/Filesystems/macfuse_f2fs.fs /System/Library/Filesystems/macfuse_btrfs.fs /System/Library/Filesystems/macfuse_apfs.fs; do
     [ ! -e "$p" ] && [ ! -L "$p" ] || { echo "unexpected pre-existing linuxfs path: $p" >&2; exit 1; }
 done
 (
@@ -21,7 +21,7 @@ done
         sudo -n /usr/sbin/installer -pkg "linuxfs-$old.pkg" -target /
         /usr/sbin/pkgutil --pkg-info "$id" | /usr/bin/grep -Fx "version: $old"
         /usr/sbin/diskutil listFilesystems > ../erase-spike-out/baseline-formats.txt
-        if grep -E '(Linux (btrfs|ext4|F2FS)|Windows NTFS) \(linuxfs\)' ../erase-spike-out/baseline-formats.txt; then exit 1; fi ;;
+        if grep -E '(Linux (btrfs|ext4|F2FS)|Windows NTFS|APFS) \(linuxfs\)' ../erase-spike-out/baseline-formats.txt; then exit 1; fi ;;
       clean) ;;
       *) exit 2 ;;
     esac
@@ -39,6 +39,15 @@ for name in mkfs.btrfs newfs_linuxfs_btrfs; do
 done
 [ -s "$resources/btrfs-progs-COPYING" ]
 /usr/sbin/diskutil listFilesystems > erase-spike-out/candidate-formats.txt
+if [ "$LINUXFS_GUI_ERASE_MODE" = apfs ]; then
+    resources=/System/Library/Filesystems/macfuse_apfs.fs/Contents/Resources
+    for name in mkapfs newfs_linuxfs_apfs; do
+        [ -x "$resources/$name" ]
+        /usr/sbin/pkgutil --files "$id" | grep -Fx "${resources#/}/$name"
+    done
+    [ -s "$resources/apfsprogs-COPYING" ]
+    grep -F 'APFS (linuxfs)' erase-spike-out/candidate-formats.txt
+fi
 for format in 'Linux ext4 (linuxfs)' 'Linux F2FS (linuxfs)' 'Windows NTFS (linuxfs)' 'Linux btrfs (linuxfs)'; do
     grep -F "$format" erase-spike-out/candidate-formats.txt
 done

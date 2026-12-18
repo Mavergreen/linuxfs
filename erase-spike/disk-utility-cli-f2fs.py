@@ -11,7 +11,7 @@ controls = __import__('test-boot-writer')
 
 
 def run(receipt_path):
-    personalities = {'ext4': 'ext4', 'ntfs': 'NTFS-linuxfs', 'f2fs': 'F2FS', 'btrfs': 'btrfs'}
+    personalities = {'apfs': 'APFS', 'ext4': 'ext4', 'ntfs': 'NTFS-linuxfs', 'f2fs': 'F2FS', 'btrfs': 'btrfs'}
     personality = personalities[os.environ['LINUXFS_GUI_ERASE_MODE']]
 
     def checked_writer(expected, callback):
@@ -34,6 +34,19 @@ def run(receipt_path):
         transport = os.environ['LINUXFS_ERASE_TRANSPORT']
         if binding.identity(transport=='volume')!=before:
             sys.exit('changed source or identity')
+        if transport == 'volume' and personality == 'APFS':
+            adapter='/System/Library/Filesystems/macfuse_apfs.fs/Contents/Resources/newfs_linuxfs_apfs'
+            proc=subprocess.Popen([adapter,'-v','SPIKETEST','/dev/r'+name+'s1'],
+                                  stdin=open('/dev/null'),stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT,close_fds=True)
+            output=proc.communicate()[0]
+            print(output)
+            if proc.returncode!=1 or 'APFS requires an all-zero partition. Formatter declined to write.' not in output:
+                sys.exit('expected a nonblank refusal')
+            if binding.identity(True)!=before:
+                sys.exit('changed scratch after APFS refusal')
+            print('intact APFS fixture after nonblank refusal')
+            return 0
         if transport == 'volume':
             return subprocess.call(['/usr/sbin/diskutil','eraseVolume',personality,'SPIKETEST','/dev/'+name+'s1'],
                                    stdin=open('/dev/null'),close_fds=True)

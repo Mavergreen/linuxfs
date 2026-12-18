@@ -1,0 +1,86 @@
+--- a/include/apfs/types.h
++++ b/include/apfs/types.h
+@@ -9,0 +10 @@
++#if !defined(__APPLE__)
+@@ -11,0 +13 @@
++#endif
+@@ -16,0 +19,7 @@
++
++#ifdef __APPLE__
++typedef uint16_t __le16;
++typedef uint32_t __le32;
++typedef uint64_t __le64;
++typedef uint32_t __be32;
++#endif
+--- a/mkapfs/mkapfs.h
++++ b/mkapfs/mkapfs.h
+@@ -9,0 +10,3 @@
++#ifdef __APPLE__
++#include <sys/time.h>
++#else
+@@ -10,0 +14 @@
++#endif
+@@ -161,45 +165,3 @@
+-/* Forwards the pwrite() call to the proper device of a fusion drive */
+-static inline void apfs_writeall(void *buf, u64 blkcnt, u64 bno)
+-{
+-	int proper_fd;
+-	off_t offset;
+-	size_t count, copied;
+-	ssize_t ret;
+-
+-	offset = bno * param->blocksize;
+-	count = blkcnt * param->blocksize;
+-
+-	proper_fd = fd_main;
+-	if (offset >= APFS_FUSION_TIER2_DEVICE_BYTE_ADDR) {
+-		if (fd_tier2 == -1)
+-			fatal("allocation attempted in missing tier 2 device.");
+-		offset -= APFS_FUSION_TIER2_DEVICE_BYTE_ADDR;
+-		proper_fd = fd_tier2;
+-	}
+-
+-	copied = 0;
+-	while (count > 0) {
+-		ret = pwrite(proper_fd, buf + copied, count, offset + copied);
+-		if (ret < 0)
+-			system_error();
+-		count -= ret;
+-		copied += ret;
+-	}
+-
+-	free(buf);
+-}
+-
+-/**
+- * get_zeroed_blocks - Return a number of zeroed blocks
+- * @bno:	first block number
+- * @count:	number of blocks
+- */
+-static inline void *get_zeroed_blocks(u64 count)
+-{
+-	void *blocks;
+-
+-	blocks = calloc(count, param->blocksize);
+-	if (!blocks)
+-		system_error();
+-	return blocks;
+-}
++/* No direct device access in the generator. */
++extern void apfs_writeall(void *buf, u64 blkcnt, u64 bno);
++extern void *get_zeroed_blocks(u64 count);
+@@ -219 +181 @@
+- * Calls clock_gettime(), so may not work with old versions of glibc.
++ * Use gettimeofday() on Mavericks.
+@@ -222,0 +185,7 @@
++#ifdef __APPLE__
++	struct timeval time;
++
++	if (gettimeofday(&time, NULL))
++		system_error();
++	return (u64)time.tv_sec * NSEC_PER_SEC + (u64)time.tv_usec * 1000;
++#else
+@@ -227 +195,0 @@
+-
+@@ -228,0 +197 @@
++#endif

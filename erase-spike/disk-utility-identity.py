@@ -25,6 +25,8 @@ def identity(volume=None):
         sys.exit('wrong erase scope')
     if volume:
         guid = 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7' if mode=='ntfs' else '0FC63DAF-8483-4772-8E79-3D69D8477DE4'
+        if mode=='apfs':
+            guid='7C3457EF-0000-11AA-AA11-00306543ECAC'
         rows = subprocess.check_output(['/usr/sbin/gpt', '-r', 'show', '/dev/' + name]).splitlines()
         parts = [row for row in rows if 'GPT part -' in row]
         if len(parts) != 1 or not re.match(r'^\s*40\s+524208\s+1\s+GPT part - '+guid+r'\s*$',parts[0]):

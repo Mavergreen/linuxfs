@@ -10,6 +10,7 @@ import time
 scratch = __import__('check-boot-scratch')
 probe = scratch.probe
 FORMATS = {
+    'apfs': '7C3457EF-0000-11AA-AA11-00306543ECAC',
     'ext4': '0FC63DAF-8483-4772-8E79-3D69D8477DE4',
     'ntfs': 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7',
     'btrfs': '0FC63DAF-8483-4772-8E79-3D69D8477DE4',

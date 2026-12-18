@@ -13,7 +13,7 @@ scratch_identity "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-app-identity.txt"
 /usr/bin/cmp "$out/ui-scratch.txt" "$out/ui-app-identity.txt"
 printf '%s' "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-run.txt"
 mode=${LINUXFS_GUI_ERASE_MODE:?missing test format}
-case "$mode" in ext4|ntfs|f2fs|btrfs) ;; *) exit 2 ;; esac
+case "$mode" in ext4|ntfs|f2fs|btrfs|apfs) ;; *) exit 2 ;; esac
 case "${LINUXFS_ERASE_TRANSPORT:?}" in
     gui-volume)
         printf '%s' "$mode-volume" > "$out/ui-mode.txt" ;;

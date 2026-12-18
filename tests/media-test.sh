@@ -10,3 +10,5 @@ trap 'rm -f "$work/media-test" "$work/media-gpt-test"; rmdir "$work"' EXIT
 "${CC:-cc}" -std=c99 -Wall -Wextra -Werror -I"$root/tools" \
     "$root/tests/media-gpt-test.c" "$root/tools/media-gpt.c" -o "$work/media-gpt-test"
 "$work/media-gpt-test"
+
+sh "$root/tests/media-formatter-test.sh"

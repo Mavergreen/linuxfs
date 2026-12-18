@@ -7,6 +7,8 @@ on run
         set testMode to do shell script "/bin/cat " & quoted form of (parentPath & "/ui-mode.txt")
         if testMode is "confirm-only" then
             set formatName to "Windows NTFS (linuxfs)"
+        else if testMode is "apfs" then
+            set formatName to "APFS (linuxfs)"
         else if testMode is "ext4" or testMode is "ext4-volume" then
             set formatName to "Linux ext4 (linuxfs)"
         else if testMode is "ntfs" or testMode is "ntfs-volume" then
