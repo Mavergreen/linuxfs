@@ -37,9 +37,8 @@ is 65536. A volume's capacity and free space (`df`, Finder) are the filesystem's
 
 ## Erase formatters
 
-The ext4, NTFS and F2FS bundles ship separate formatter executables.
-This development branch also stages an experimental Btrfs formatter. Btrfs device Erase
-is unqualified. Keep this build off physical media. XFS and APFS remain mount-only.
+The ext4, NTFS, F2FS and Btrfs bundles ship separate formatter executables.
+XFS and APFS remain mount-only.
 Mavericks passes the Erase adapter a label and a raw BSD device path (`-v LABEL /dev/rdisk…`).
 The adapters constrain labels to 11 printable ASCII bytes; Mavericks also applies its own name validation.
 The NTFS adapter opens the corresponding block device for `mkntfs`, without forcing past its safety checks.
@@ -54,21 +53,45 @@ check is not a general-purpose disk lock: it does not prevent every read of the 
 undo partitioning Disk Utility performs before it calls the formatter. The mount daemon does not use this writer
 policy.
 
-The Btrfs candidate requests Linux Filesystem Data. The raw slice needs 512-byte logical
+### Btrfs Erase
+
+**Back up the whole disk before choosing Erase.** Only use whole-disk Erase on
+blank media. In a [Mavericks VM test](https://github.com/Mavergreen/linuxfs/actions/runs/50294953123),
+`diskutil eraseDisk` cleared the primary superblock before calling the formatter.
+The formatter refuses a surviving backup on its own. Treat any failed Erase as
+potentially destructive and stop before attempting recovery.
+
+To replace a supported Btrfs volume without repartitioning the disk, identify
+the partition with `diskutil list` and verify its parent and size with
+`diskutil info`. Inspect the files separately, verify your backup and quit
+applications using the volume. Both methods destroy all files on the partition.
+
+- In Disk Utility, select the indented partition under the correct disk. It may
+  appear as a device identifier such as `disk1s1`. Choose **Erase** and **Linux
+  btrfs (linuxfs)**. Enter a short label. Confirm only if the dialog names the
+  intended partition. Cancel if it asks to erase the disk.
+- In Terminal, use `diskutil eraseVolume btrfs ARCHIVE /dev/diskNsM`, substituting
+  your desired label and the **partition** identifier you verified.
+
+Btrfs requests Linux Filesystem Data. The raw slice needs 512-byte logical
 and physical sectors, a unique firmware identity, and a size divisible by 4096 bytes
-from 268,394,496 bytes through 64 GiB. It accepts a completely blank slice or a restricted
+from 268,394,496 bytes through 64 GiB. It accepts an all-zero slice or a restricted
 single-device Btrfs layout. Existing Btrfs requires matching CRC32C superblocks, a
 single-leaf chunk tree with local data and duplicated metadata, consistent device extents,
 and matching root blocks. These checks can reject healthy volumes with other layouts.
 They do not check every file. Other source filesystems are unsupported.
+Qualification covered 256 MiB virtual SATA disks on Mavericks, including
+[clean installs and upgrades](https://github.com/Mavergreen/linuxfs/actions/runs/50296816682)
+plus partition replacement in [Disk Utility](https://github.com/Mavergreen/linuxfs/actions/runs/50301464589)
+and [both successful eraseVolume jobs](https://github.com/Mavergreen/linuxfs/actions/runs/50298616365).
+Larger sizes were tested with generated images. We did not test Erase on physical disks.
 
 The formatter generates the filesystem in memory before changing the slice. It hashes
 the current contents, verifies source metadata and rechecks each affected chunk before
 clearing it. It then verifies blankness, replays the ordered writes and flushes on the
 held descriptor, and compares the entire slice with the generated image. Full scans
 can take time. This operation provides no secure deletion guarantee. Failure after writing
-begins can leave a partial filesystem. **A refusal cannot undo GPT changes made before
-the formatter ran.**
+begins can leave a partial filesystem.
 
 The native formatter sources and checksums are pinned under `components/` in the version files
 for e2fsprogs, ntfs-3g, f2fs-tools and btrfs-progs. `build/build-formatters.sh` builds them without the optional filesystem

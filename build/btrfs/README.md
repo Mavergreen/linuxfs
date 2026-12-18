@@ -1,8 +1,6 @@
-# Btrfs formatter candidate
+# Btrfs Erase formatter
 
-This directory is part of the local Erase qualification branch. The package on this branch
-advertises the candidate when staging a full formatter set. Do not distribute it or run
-the device binary on a host Mac.
+See [Erase formatters](../../docs/DETAILS.md#erase-formatters) for supported devices and layouts.
 
 The generator adapts the pinned btrfs-progs source in a temporary build directory.
 The private tree uses the read end of a pipe for descriptor bookkeeping. Reads see the

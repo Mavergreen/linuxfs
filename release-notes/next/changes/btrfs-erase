@@ -1,0 +1,1 @@
+Disk Utility can now format blank disks and replace supported single-device Btrfs volumes on directly attached AHCI drives with GPT.
