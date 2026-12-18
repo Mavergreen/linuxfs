@@ -108,3 +108,16 @@ archive=$(fetch "btrfs-progs-v$VERSION.tar.xz" "https://www.kernel.org/pub/linux
         -framework IOKit -framework CoreFoundation -lz -lpthread -o "$OUT/mkfs.btrfs"
     tar -xOf "$archive" "btrfs-progs-v$VERSION/COPYING" > "$OUT/btrfs-progs-COPYING"
 )
+
+. "$ROOT/components/apfsprogs/version"
+archive=$(fetch "apfsprogs-$DIGEST.tar.gz" "https://codeload.github.com/linux-apfs/apfsprogs/tar.gz/$DIGEST" "$TARBALL_SHA256")
+(
+    cd "$ROOT/build/apfs"
+    mkdir "$WORK/apfs"
+    sh build.sh "$CL/bin" "$SDK" "$archive" "$WORK/apfs"
+    "$CC" -O2 -std=gnu11 -Wall -Wextra -Werror -I"$WORK" -Wl,-dead_strip \
+        writer.c newfs.c "-Wl,-force_load,$WORK/apfs/apfs.a" \
+        "$WORK/media.o" "$WORK/media-gpt.o" "$WORK/media-darwin.o" \
+        -framework IOKit -framework CoreFoundation -o "$OUT/mkapfs"
+    tar -xOf "$archive" "apfsprogs-$DIGEST/LICENSE" > "$OUT/apfsprogs-COPYING"
+)

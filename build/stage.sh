@@ -29,7 +29,7 @@ done
 [ -n "$built" ] && [ -n "$out" ] || usage
 [ ! -f "$built/linuxfs-fs" ] || [ -n "$ver" ] || usage
 [ -f "$built/lklfuse" ] || { echo "stage.sh: no lklfuse in $built" >&2; exit 1; }
-formatter_inputs='mke2fs mkntfs mkfs.f2fs mke2fs.conf e2fsprogs-COPYING ntfs-3g-COPYING ntfs-3g-COPYING.LIB f2fs-tools-COPYING mkfs.btrfs btrfs-progs-COPYING'
+formatter_inputs='mke2fs mkntfs mkfs.f2fs mke2fs.conf e2fsprogs-COPYING ntfs-3g-COPYING ntfs-3g-COPYING.LIB f2fs-tools-COPYING mkfs.btrfs btrfs-progs-COPYING mkapfs apfsprogs-COPYING'
 formats=
 for p in $formatter_inputs; do [ ! -f "$built/$p" ] || formats=--with-formatters; done
 if [ -n "$formats" ]; then
@@ -82,6 +82,10 @@ if [ -f "$built/linuxfs-fs" ]; then
           put "$REPO_ROOT/packaging/newfs-linuxfs" "$r/newfs_linuxfs_ntfs" 755
           put "$built/mkntfs" "$r/mkntfs" 755
           for n in ntfs-3g-COPYING ntfs-3g-COPYING.LIB; do put "$built/$n" "$r/$n" 644; done ;;
+        apfs)
+          put "$REPO_ROOT/packaging/newfs-linuxfs" "$r/newfs_linuxfs_apfs" 755
+          put "$built/mkapfs" "$r/mkapfs" 755
+          put "$built/apfsprogs-COPYING" "$r/apfsprogs-COPYING" 644 ;;
         btrfs)
           put "$REPO_ROOT/packaging/newfs-linuxfs" "$r/newfs_linuxfs_btrfs" 755
           put "$built/mkfs.btrfs" "$r/mkfs.btrfs" 755
