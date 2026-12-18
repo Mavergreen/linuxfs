@@ -1,0 +1,509 @@
+--- a/erase-spike/media-darwin.c
++++ b/erase-spike/media-darwin.c
+@@ -450,8 +450,9 @@
+ 	    same_node(before->target, now.target) && same_node(before->peer, now.peer);
+ }
+ 
+-int media_darwin_dry(const struct dry_fixture *f,
+-    int (*check)(const struct dry_fixture *, int), int (*scan)(const struct dry_fixture *, int))
++int media_darwin_once(const struct dry_fixture *f,
++    int (*check)(const struct dry_fixture *, int), int (*scan)(const struct dry_fixture *, int),
++    int (*format)(const struct dry_fixture *, int))
+ {
+ 	struct dry_snapshot before;
+ 	int fd, status;
+@@ -469,6 +470,10 @@
+ 	status = 5;
+ 	if (check(f, fd) == 0 && unchanged(f, fd, &before)) {
+ 		status = scan(f, fd);
++		if (slice_layout(fd, f->path, &before.target) != MEDIA_DISJOINT ||
++		    mount_overlap(fd, f->path, 0) != MEDIA_DISJOINT || !usable_gpt_slice(before.target) ||
++		    !unchanged(f, fd, &before) || check(f, fd) != 0) status = 5;
++		if (status == 0) status = format(f, fd);
+ 		if (slice_layout(fd, f->path, &before.target) != MEDIA_DISJOINT ||
+ 		    mount_overlap(fd, f->path, 0) != MEDIA_DISJOINT || !usable_gpt_slice(before.target) ||
+ 		    !unchanged(f, fd, &before) || check(f, fd) != 0) status = 5;
+--- a/erase-spike/media-darwin.h
++++ b/erase-spike/media-darwin.h
+@@ -19,8 +19,9 @@
+ 	uint64_t whole, leaf, sibling, base, length, sibling_base, sibling_length;
+ 	uint64_t expected_whole, expected_leaf;
+ };
+-int media_darwin_dry(const struct dry_fixture *fixture,
+-    int (*check)(const struct dry_fixture *, int), int (*scan)(const struct dry_fixture *, int));
++int media_darwin_once(const struct dry_fixture *fixture,
++    int (*check)(const struct dry_fixture *, int), int (*scan)(const struct dry_fixture *, int),
++    int (*format)(const struct dry_fixture *, int));
+ #else
+ /* Candidate writer admission, not enabled in the package. On success the
+  * returned fd owns the kernel lock; the caller must never reopen by name. */
+--- /dev/null
++++ b/erase-spike/btrfs-once.py
+@@ -0,0 +1,61 @@
++#!/usr/bin/python
++"""One-shot qualification on the first 256 MiB GPT leaf only."""
++import hashlib
++import os
++import stat
++import re
++import subprocess
++import sys
++
++ahci = __import__('btrfs-ahci')
++
++
++def main():
++    ahci.scratch.probe.require_guest()
++    with open('scout-bin/btrfs-once', 'rb') as stream:
++        if hashlib.sha256(stream.read()).hexdigest() != '86c4d34a1dc30d5cbe60df5968e8b3fa9269c63923dd1df78c3de8dd5d1663d8':
++            sys.exit('unexpected writer binary')
++    with open('scout-bin/ahci.sha256') as stream:
++        digest = stream.read()
++    if not re.match(r'^[0-9a-f]{64}\Z', digest):
++        sys.exit('invalid host baseline')
++    names, ids = ahci.attest(large=True)
++    # Vary one expected ID at a time. Neither stale receipt can reach O_RDWR.
++    controls = ((ids[2], ids[1], 6), (ids[0], ids[2], 3), (ids[0], ids[1], 0))
++    for parent, leaf, expected in controls:
++        if ahci.attest(large=True) != (names, ids):
++            sys.exit('fixture changed before qualification')
++        child = subprocess.Popen(['./scout-bin/btrfs-once', names[0], '1',
++                                  parent, leaf, ids[2], digest, ids[0], ids[1]], stdout=subprocess.PIPE)
++        output = child.communicate()[0]
++        pages = []
++        for line in output.splitlines(True):
++            if line.startswith('SHADOW '):
++                pages.append(line)
++            else:
++                sys.stdout.write(line)
++        sys.stdout.flush()
++        attempts = [line for line in output.splitlines() if line.startswith('exclusive open attempt ')]
++        wanted = [] if expected in (3, 6) else ['exclusive open attempt /dev/r' + names[1]]
++        if child.returncode != expected or attempts != wanted or ahci.attest(large=True) != (names, ids):
++            sys.exit('qualification failed for slice 1 expected %d got %d attempts %r' %
++                     (expected, child.returncode, attempts))
++        if bool(pages) != (expected == 0):
++            sys.exit('unexpected memory export status')
++        if pages:
++            if not stat.S_ISDIR(os.lstat('scout-out').st_mode):
++                sys.exit('invalid copyback directory')
++            fd = os.open('scout-out/shadow.pages',
++                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
++            with os.fdopen(fd, 'wb') as stream:
++                os.fchmod(fd, 0o644)
++                stream.writelines(pages)
++            if not re.match(r'^SHADOW sha256 [0-9a-f]{64}\n\Z', pages[-1]):
++                sys.exit('missing memory digest')
++            print('memory receipt %s %s' % (os.environ['LINUXFS_ERASE_SPIKE_RUN'],
++                                             pages[-1].split()[2]))
++    print('qualification passed stale IDs and one 256 MiB format')
++
++
++if __name__ == '__main__':
++    main()
+--- /dev/null
++++ b/erase-spike/btrfs-once.c
+@@ -0,0 +1,156 @@
++/* Single-use AHCI guest qualification only. Writes the fresh first slice. */
++#include "btrfs-ahci-read.h"
++#include "media-darwin.h"
++#include "shadow/shadow.h"
++
++static int receipt(const char *nonce)
++{
++    const char *run = getenv("LINUXFS_ERASE_SPIKE_RUN");
++    char path[96], buf[65];
++    struct stat st;
++    if (geteuid() || !run || !*run || strlen(run) > 32 ||
++        strspn(run, "0123456789-") != strlen(run)) return 0;
++    snprintf(path, sizeof path, "/var/db/linuxfs-erase-spike-%s", run);
++    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
++    if (fd < 0) return 0;
++    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && !st.st_uid &&
++        !(st.st_mode & 077) && st.st_size == 64 && read(fd, buf, sizeof buf) == 64 &&
++        !memcmp(buf, nonce, 64);
++    return !close(fd) && ok;
++}
++
++static int check(const struct dry_fixture *f, int fd)
++{
++    uint64_t whole, leaf;
++    if (!inspect(f->parent_fd, 1, 0, 384 * MIB, &whole) ||
++        !inspect(fd, 1, f->base, f->length, &leaf)) return 5;
++    if (whole != f->whole || leaf != f->leaf) return 5;
++    if (whole != f->expected_whole) return 6;
++    return leaf == f->expected_leaf ? 0 : 3;
++}
++
++static int alias_control(const struct dry_fixture *f, int held)
++{
++    char block[40];
++    uint64_t id;
++    snprintf(block, sizeof block, "/dev/%s", f->path + strlen("/dev/r"));
++    int fd = open(block, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
++    if (fd < 0) {
++        if (!held || errno != EBUSY) return failure("alias control");
++        printf("%s read refused EBUSY while raw held\n", block);
++        return 1;
++    }
++    int ok = !held && inspect(fd, 0, f->base, f->length, &id) && id == f->leaf;
++    return !close(fd) && ok;
++}
++
++static int content_status(const struct dry_fixture *f, int fd)
++{
++    int flags = fcntl(fd, F_GETFL);
++    if (flags < 0 || (flags & O_ACCMODE) != O_RDWR) return 5;
++    int blank = scout_match_content(f->length, NULL, read_at, &fd);
++    if (blank < 0) { failure("held scan"); return 5; }
++    return blank ? 0 : 4;
++}
++
++static int marked_peer(const struct dry_fixture *f, const char *disk)
++{
++    char path[40];
++    uint64_t id;
++    snprintf(path, sizeof path, "/dev/r%ss2", disk);
++    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
++    if (fd < 0) return failure("peer open");
++    unsigned char marker[512] = {0};
++    snprintf((char *)marker, sizeof marker, "linuxfs-content-end:%s",
++             getenv("LINUXFS_ERASE_SPIKE_NONCE"));
++    int ok = inspect(fd, 1, f->sibling_base, f->sibling_length, &id) && id == f->sibling &&
++        scout_match_content(f->sibling_length, marker, read_at, &fd) == 1 &&
++        inspect(fd, 1, f->sibling_base, f->sibling_length, &id) && id == f->sibling;
++    if (close(fd) || !ok) return 0;
++    printf("%s read-only sibling marker matched\n", path);
++    return 1;
++}
++
++static int duplicate_held(const struct dry_fixture *f, int fd)
++{
++    return !alias_control(f, 1) || check(f, fd);
++}
++
++static int claim_once(void)
++{
++    char path[96];
++    snprintf(path, sizeof path, "/var/db/linuxfs-erase-used-%s",
++             getenv("LINUXFS_ERASE_SPIKE_RUN"));
++    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
++    return fd >= 0 && close(fd) == 0;
++}
++
++static int scan(const struct dry_fixture *f, int fd)
++{
++    if (!alias_control(f, 1)) return 5;
++    int result = content_status(f, fd);
++    if (result) return result;
++    if (check(f, fd) || !alias_control(f, 1)) return 5;
++
++    return claim_once() ? 0 : 5;
++}
++
++static int format_once(const struct dry_fixture *f, int fd)
++{
++    if (check(f, fd) || !alias_control(f, 1)) return 5;
++    if (shadow_format(f, fd, check, duplicate_held)) return 5;
++    if (check(f, fd) || !alias_control(f, 1)) return 5;
++    puts("full readback matched and block alias excluded after duplicate close");
++    return 0;
++}
++
++static int parse_id(const char *s, uint64_t *id)
++{
++    if (strncmp(s, "0x", 2) || strlen(s) > 18 ||
++        strspn(s + 2, "0123456789abcdef") != strlen(s + 2)) return 0;
++    *id = strtoull(s, NULL, 16);
++    return *id != 0;
++}
++
++int main(int argc, char **argv)
++{
++    const char *nonce = getenv("LINUXFS_ERASE_SPIKE_NONCE");
++    const char *hex = "0123456789abcdef";
++    char parent[32], path[40];
++    struct dry_fixture f;
++    if (argc != 9 || !nonce || strlen(nonce) != 64 || strspn(nonce, hex) != 64 ||
++        strncmp(argv[1], "disk", 4) || !argv[1][4] || strlen(argv[1]) > 12 ||
++        strspn(argv[1]+4, "0123456789") != strlen(argv[1]+4) ||
++        strcmp(argv[2], "1") ||
++        !parse_id(argv[3], &f.expected_whole) || !parse_id(argv[4], &f.expected_leaf) ||
++        !parse_id(argv[7], &f.whole) || !parse_id(argv[8], &f.leaf) ||
++        !parse_id(argv[5], &f.sibling) || f.whole == f.leaf || f.whole == f.sibling ||
++        f.leaf == f.sibling || strlen(argv[6]) != 64 ||
++        strspn(argv[6], hex) != 64 || !receipt(nonce)) return 2;
++    snprintf(parent, sizeof parent, "/dev/r%s", argv[1]);
++    snprintf(path, sizeof path, "%ss%s", parent, argv[2]);
++    f.parent = parent;
++    f.path = path;
++    f.length = 256 * MIB;
++    f.base = MIB;
++    f.sibling_base = f.base + f.length;
++    f.sibling_length = 64 * MIB;
++    f.parent_fd = open(parent, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
++    if (f.parent_fd < 0) { failure("parent"); return 5; }
++    unsigned char sector[512] __attribute__((aligned(4096)));
++    unsigned char marker[512] = {0};
++    snprintf((char *)marker, sizeof marker, "linuxfs-scratch:%s", nonce);
++    uint64_t id;
++    int status = 5;
++    if (inspect(f.parent_fd, 1, 0, 384 * MIB, &id) && id == f.whole &&
++        pread(f.parent_fd, sector, sizeof sector, 32768) == sizeof sector &&
++        !memcmp(sector, marker, sizeof sector) && whole_matches(f.parent_fd, argv[6], 384 * MIB) == 1 &&
++        alias_control(&f, 0) && marked_peer(&f, argv[1])) {
++        status = media_darwin_once(&f, check, scan, format_once);
++        if (!alias_control(&f, 0) || !marked_peer(&f, argv[1])) status = 5;
++    }
++    if (close(f.parent_fd)) return 5;
++    if (!status && shadow_export()) return 5;
++    printf("qualification %s status=%d\n", path, status);
++    return status;
++}
+--- /dev/null
++++ b/erase-spike/build-btrfs-once.sh
+@@ -0,0 +1,19 @@
++#!/bin/sh
++set -eu
++[ "$#" -eq 1 ] || exit 2
++root=$(cd "$(dirname "$0")/.." && pwd)
++. "$root/build/msc.sh"
++mkdir -p "$1"
++out=$(cd "$1" && pwd)
++cl=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$root/components/clang22")
++sdk=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")
++cd "$root/erase-spike"
++archive=$(mktemp)
++curl --fail --location --retry 3 -o "$archive" https://www.kernel.org/pub/linux/kernel/people/kdave/btrfs-progs/btrfs-progs-v6.14.tar.xz
++sh shadow/build.sh "$cl/bin" "$sdk" "$archive" "$out"
++"$cl/bin/llvm-otool" -L "$out/btrfs-once"
++"$cl/bin/llvm-nm" --undefined-only "$out/btrfs-once" > "$out/btrfs-once-imports.txt"
++if grep -E '_(write|p?writev|aio_write|sendfile|truncate|ftruncate|system|exec[a-z]*|mmap)([$].*)?$' "$out/btrfs-once-imports.txt"; then
++    echo 'unexpected mutation/process import in qualification probe' >&2
++    exit 1
++fi
+--- a/erase-spike/shadow/build.sh
++++ b/erase-spike/shadow/build.sh
+@@ -21,11 +21,11 @@
+ if grep -E '^_(p?writev?|syscall|dlopen|pread|ftruncate|fsync|ioctl|mmap)([$].*)?$' imports; then exit 1; fi
+ for symbol in dup pread pwrite fsync; do grep -Fx "_scout_$symbol" imports >/dev/null; done
+ $cc -std=gnu11 -Wall -Wextra -Werror -DBTRFS_DRY -c "$src/shadow/shadow.c" -o adapter.o
+-$cc -fuse-ld=lld -std=gnu11 -Wall -Wextra -Werror -DBTRFS_DRY "$src/btrfs-dry.c" \
++$cc -fuse-ld=lld -std=gnu11 -Wall -Wextra -Werror -DBTRFS_DRY "$src/btrfs-once.c" \
+     "$src/btrfs-device-content.c" "$src/media.c" "$src/media-darwin.c" "$src/media-gpt.c" \
+     adapter.o $objects -Wl,-dead_strip -Wl,-dead_strip_dylibs -lz -lpthread \
+-    -framework IOKit -framework CoreFoundation -o "$out/btrfs-dry"
+-"$bin/llvm-nm" -u "$out/btrfs-dry" > "$out/btrfs-dry-imports.txt"
+-"$bin/llvm-otool" -tvV "$out/btrfs-dry" | awk '/^[^0]/ && /:$/ { f=$0 } /symbol stub for: _(pread|pwrite|fsync|write|open|close|ftruncate|fcntl|ioctl|read|lseek|syscall|dlopen)$/ {print f,$0}' > "$out/calls.txt"
++    -framework IOKit -framework CoreFoundation -o "$out/btrfs-once"
++"$bin/llvm-nm" -u "$out/btrfs-once" > "$out/btrfs-once-imports.txt"
++"$bin/llvm-otool" -tvV "$out/btrfs-once" | awk '/^[^0]/ && /:$/ { f=$0 } /symbol stub for: _(pread|pwrite|fsync|write|open|close|ftruncate|fcntl|ioctl|read|lseek|syscall|dlopen)$/ {print f,$0}' > "$out/calls.txt"
+ awk '{print $1, $NF}' "$out/calls.txt" | LC_ALL=C sort > callers
+ diff -u "$src/shadow/callers" callers
+--- a/erase-spike/shadow/callers
++++ b/erase-spike/shadow/callers
+@@ -6,6 +6,7 @@
+ _alias_control: _open
+ _begin: _syscall
+ _btrfs_scout_check_image: _fcntl
++_claim_once: _open
+ _content_status: _fcntl
+ _delete_one: _syscall
+ _extent: _ioctl
+@@ -20,7 +21,7 @@
+ _main: _open
+ _main: _pread
+ _marked_peer: _open
+-_media_darwin_dry: _open
++_media_darwin_once: _open
+ _mount_extent: _open
+ _open_formatter: _open
+ _open_formatter: _open
+@@ -29,7 +30,11 @@
+ _receipt: _read
+ _scout_dup: _fcntl
+ _scout_dup: _fcntl
++_scout_fsync: _fsync
++_scout_pread: _pread
++_scout_pwrite: _pwrite
+ _shadow_format: _fcntl
++_shadow_format: _pread
+ _sibling_node: _open
+ _usable_gpt_slice: _ioctl
+ _usable_gpt_slice: _open
+--- a/erase-spike/shadow/shadow.c
++++ b/erase-spike/shadow/shadow.c
+@@ -1,4 +1,4 @@
+-/* One process, one blank slice, one memory image. No disk output mode. */
++/* Single-use guest-only writer. Mirror successful transfers for independent comparison. */
+ #include <CommonCrypto/CommonDigest.h>
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -11,6 +11,7 @@
+ 
+ enum { LENGTH = 256 * 1024 * 1024, PAGE_BYTES = 4096 };
+ static unsigned char *image;
++static unsigned char bounce[16384] __attribute__((aligned(4096)));
+ static int owner = -1, copy = -1, failed, active, complete;
+ static unsigned reads, writes, flushes;
+ static const struct dry_fixture *fixture;
+@@ -51,7 +52,7 @@
+ 
+ static int transfer(int fd, const void *buf, size_t n, off_t pos)
+ {
+-    if (!buf || !n || n % 512 || pos < 0 || pos % 512 || pos >= LENGTH ||
++    if (!buf || !n || n > sizeof bounce || n % 512 || pos < 0 || pos % 512 || pos >= LENGTH ||
+         n > (size_t)(LENGTH - pos)) return reject();
+     return btrfs_scout_check_image(fd);
+ }
+@@ -59,7 +60,15 @@
+ ssize_t scout_pread(int fd, void *buf, size_t n, off_t pos)
+ {
+     if (transfer(fd, buf, n, pos)) return -1;
+-    memcpy(buf, image + pos, n);
++    ssize_t got;
++    do {
++        got = pread(fd, bounce, n, pos);
++        if (got < 0 && errno == EINTR) {
++            if (btrfs_scout_check_image(fd)) return reject();
++        } else break;
++    } while (1);
++    if (got != (ssize_t)n || memcmp(bounce, image + pos, n)) return reject();
++    memcpy(buf, bounce, n);
+     reads++;
+     return n;
+ }
+@@ -67,7 +76,14 @@
+ ssize_t scout_pwrite(int fd, const void *buf, size_t n, off_t pos)
+ {
+     if (transfer(fd, buf, n, pos)) return -1;
+-    memcpy(image + pos, buf, n);
++    if (!writes) {
++        if (fd != owner || pos != 1048576 || n != 16384) return reject();
++        fprintf(stderr, "first seed write attempt offset=1048576 bytes=16384\n");
++    }
++    memcpy(bounce, buf, n);
++    /* A short or interrupted write terminates this experiment. */
++    if (pwrite(fd, bounce, n, pos) != (ssize_t)n) return reject();
++    memcpy(image + pos, bounce, n);
+     writes++;
+     return n;
+ }
+@@ -75,6 +91,7 @@
+ int scout_fsync(int fd)
+ {
+     if (btrfs_scout_check_image(fd)) return -1;
++    if (fsync(fd)) return reject();
+     flushes++;
+     return 0;
+ }
+@@ -83,7 +100,7 @@
+                   int (*check)(const struct dry_fixture *, int),
+                   int (*duplicate)(const struct dry_fixture *, int))
+ {
+-    if (image || fd < 3 || f->length != LENGTH || !(image = calloc(1, LENGTH))) return reject();
++    if (failed || image || fd < 3 || f->length != LENGTH || !(image = calloc(1, LENGTH))) return reject();
+     fixture = f;
+     owner = fd;
+     validate = check;
+@@ -94,9 +111,15 @@
+         fcntl(copy, F_GETFD) != -1 || errno != EBADF || scout_fsync(owner)))
+         result = reject();
+     active = 0;
+-    printf("memory mkfs result=%d reads=%u writes=%u flushes=%u\n", result, reads, writes, flushes);
++    printf("device mkfs result=%d reads=%u writes=%u flushes=%u\n", result, reads, writes, flushes);
+     if (result) return reject();
+     printf("closed duplicate=%d rechecking owner=%d\n", copy, fd);
++    for (off_t off = 0; off < LENGTH; off += sizeof bounce) {
++        ssize_t n;
++        do { n = pread(owner, bounce, sizeof bounce, off); } while (n < 0 && errno == EINTR);
++        if (n != sizeof bounce || memcmp(bounce, image + off, sizeof bounce)) return reject();
++    }
++    if (check(f, owner)) return reject();
+     complete = 1;
+     return 0;
+ }
+--- a/erase-spike/shadow/verify.py
++++ b/erase-spike/shadow/verify.py
+@@ -41,14 +41,15 @@
+     raise ValueError('missing digest')
+ 
+ 
+-def verify(path, log, run):
++def verify(path, log, run, name):
+     with tempfile.NamedTemporaryFile() as image, open(path, encoding='ascii') as stream:
+         expected = restore(stream, image)
+         with open(log) as evidence:
+             receipts = [line.strip() for line in evidence if line.startswith('memory receipt ')]
+         if receipts != ['memory receipt ' + run + ' ' + expected]:
+             raise ValueError('missing or stale guest receipt')
+-        name = image.name
++        if digest(name) != expected:
++            raise ValueError('effective slice differs from guest mirror')
+         probe = subprocess.check_output(['blkid', '-p', '-o', 'export', name], text=True)
+         if not {'TYPE=btrfs', 'LABEL=SPIKETEST'} <= set(probe.splitlines()):
+             raise ValueError(probe)
+@@ -60,7 +61,7 @@
+         subprocess.run(['btrfs', 'check', '--readonly', name], check=True)
+         if digest(name) != expected:
+             raise ValueError('checker changed image')
+-        print('Verified single-device SPIKETEST 256 MiB memory image sha256', expected)
++        print('Verified single-device SPIKETEST 256 MiB exported slice sha256', expected)
+ 
+ 
+ if __name__ == '__main__':
+--- a/erase-spike/btrfs-ahci-host.py
++++ b/erase-spike/btrfs-ahci-host.py
+@@ -50,7 +50,7 @@
+     return raw, top, digest
+ 
+ 
+-def verify(raw, top, digest, size=fixture.SIZE):
++def verify(raw, top, digest, size=fixture.SIZE, formatted=False):
+     base, overlay = ['/proc/self/fd/%d' % n for n in (raw, top)]
+     require(os.fstat(raw).st_size == size, 'raw length changed')
+     with open(base, 'rb') as stream:
+@@ -64,6 +64,8 @@
+             [(overlay, 'qcow2', size), (base, 'raw', size)] and
+             chain[0]['backing-filename'] == base and chain[0]['backing-filename-format'] == 'raw'
+             and not chain[0].get('snapshots'), 'unexpected backing chain or length')
++    if formatted:
++        return
+     subprocess.run(['qemu-img', 'compare', '-f', 'raw', '-F', 'qcow2', base, overlay],
+                    pass_fds=(raw, top), check=True)
+ 
+@@ -145,9 +147,9 @@
+                 break
+         require(vm.wait(timeout=60) == 0, 'QEMU exit failed')
+         print('guest shutdown and exit confirmed for pid', vm.pid)
+-        verify(raw, top, digest, size)
++        verify(raw, top, digest, size, formatted=large)
+         if large:
+-            window.verify_dry(raw, top, root)
++            window.verify_format(raw, top, root)
+     finally:
+         if vm.poll() is None:
+             vm.terminate()
+--- a/erase-spike/btrfs-window.py
++++ b/erase-spike/btrfs-window.py
+@@ -61,7 +61,7 @@
+     print('Linux cmp verified 268435456 zero bytes')
+ 
+ 
+-def verify_dry(raw, top, root):
++def verify_format(raw, top, root):
+     with tempfile.TemporaryFile(dir=root) as view, tempfile.TemporaryFile(dir=root) as out:
+         overlay = '/proc/self/fd/%d' % top
+         effective = '/proc/self/fd/%d' % view.fileno()
+@@ -71,4 +71,10 @@
+         subprocess.run(['qemu-img', 'compare', '-f', 'qcow2', '-F', 'raw', overlay, effective],
+                        pass_fds=fds, check=True)
+         extract(raw, view.fileno(), out.fileno())
+-        check_blank(out.fileno())
++        destination = os.path.join(root, 'formatted.img')
++        with open(destination, 'xb') as result:
++            for data in chunks(out.fileno(), 0, LENGTH):
++                if result.write(data) != len(data):
++                    raise ValueError('short transfer')
++            result.flush()
++            os.fsync(result.fileno())

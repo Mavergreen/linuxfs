@@ -1,0 +1,103 @@
+name: One-shot Btrfs qualification
+on:
+  push:
+    branches: [spike/erase-registration]
+    paths: ['.github/workflows/btrfs-once.yml']
+
+jobs:
+  observe:
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.ref == 'refs/heads/spike/erase-registration' && github.run_attempt == 1 && github.event.before == 'c573b5fcd2476b38d50f4e7ee7df3a130161e9f1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - uses: actions/checkout@v7
+        with:
+          repository: Mavergreen/mavericks-vm
+          ref: d8b1ff506d73022ca50640d247bb17824ea03672
+          path: .github/mvm-spike
+          persist-credentials: false
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Build the single-use Btrfs writer
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD^)" = c573b5fcd2476b38d50f4e7ee7df3a130161e9f1
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/btrfs-once.yml qualification/once.patch)"
+          echo '62c31c1496abad8512b632ec73354210e943e30750d6206e4ced46c1a4c0a0a8  qualification/once.patch' | sha256sum -c -
+          git apply qualification/once.patch
+          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
+          docker build --progress=plain -t linuxfs-gate0-host build/linux-host
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/build-btrfs-once.sh scout-bin
+          echo '86c4d34a1dc30d5cbe60df5968e8b3fa9269c63923dd1df78c3de8dd5d1663d8  scout-bin/btrfs-once' | sha256sum -c -
+      - name: Create one-time guest credential
+        id: credential
+        run: |
+          set -eu
+          nonce=$(openssl rand -hex 32)
+          echo "::add-mask::$nonce"
+          printf 'nonce=%s\n' "$nonce" >> "$GITHUB_OUTPUT"
+      - name: Install the AHCI supervisor for this boot
+        run: |
+          set -eu
+          command -v sfdisk >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y fdisk; }
+          python3 -B erase-spike/test-btrfs-window.py
+          python3 -B erase-spike/btrfs-ahci-host.py install-large .github/mvm-spike/scripts/boot.sh
+      - id: guest
+        uses: ./.github/mvm-spike
+        env:
+          LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
+          LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE'
+          cache-after-prepare: 'false'
+          prepare: |
+            sudo -n -E /usr/bin/python -B -E - <<'PY'
+            import os, re, sys
+            run = os.environ['LINUXFS_ERASE_SPIKE_RUN']
+            nonce = os.environ['LINUXFS_ERASE_SPIKE_NONCE']
+            if not re.match(r'^[0-9]+-[0-9]+\Z', run) or not re.match(r'^[0-9a-f]{64}\Z', nonce):
+                sys.exit('invalid CI guest credential')
+            fd = os.open('/var/db/linuxfs-erase-spike-' + run,
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0600)
+            with os.fdopen(fd, 'w') as stream:
+                stream.write(nonce)
+            PY
+          copyback: 'true'
+          run: |
+            set -eu
+            mkdir scout-out
+            /usr/bin/sw_vers > scout-out/mavericks.txt
+            sudo -n -E /usr/bin/python -B -E erase-spike/btrfs-once.py > scout-out/btrfs-once.txt 2>&1 || {
+              cat scout-out/btrfs-once.txt >&2
+              exit 1
+            }
+      - name: Shut down after copyback and verify both views of the launch disk
+        if: always() && steps.guest.outcome != 'skipped'
+        run: |
+          set -eu
+          mkdir -p scout-out
+          trap 'cp "$RUNNER_TEMP/ahci/host.log" scout-out/ahci-host.txt && cat scout-out/ahci-host.txt' EXIT
+          python3 "$RUNNER_TEMP/ahci/btrfs-ahci-host.py" finish
+          grep -Fx 'full readback matched and block alias excluded after duplicate close' scout-out/btrfs-once.txt
+          grep -Fx 'qualification passed stale IDs and one 256 MiB format' scout-out/btrfs-once.txt
+          test -f "$RUNNER_TEMP/ahci/formatted.img"
+      - name: Check the exported slice against the guest mirror on Linux
+        run: |
+          docker run --rm --network none -v "$RUNNER_TEMP/ahci/formatted.img:/slice:ro" -v "$PWD:/repo:ro" -w /repo linuxfs-gate0-host \
+            python3 erase-spike/shadow/verify.py scout-out/shadow.pages scout-out/btrfs-once.txt \
+            "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" /slice | tee scout-out/shadow-check.txt
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: btrfs-once
+          path: |
+            scout-out/*.txt
+            scout-bin/btrfs-once-imports.txt
+            scout-bin/calls.txt
+          if-no-files-found: warn
