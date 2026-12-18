@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/btrfs-dry.yml'
       - 'erase-spike/btrfs-dry.*'
+      - 'erase-spike/shadow/**'
       - 'erase-spike/btrfs-window.py'
       - 'erase-spike/test-btrfs-window.py'
       - 'erase-spike/build-btrfs-dry.sh'
@@ -33,7 +34,7 @@ jobs:
           path: .github/mvm-spike
           persist-credentials: false
       - uses: Mavergreen/shipyard/.github/actions/install@v1
-      - name: Build the dry admission probe only
+      - name: Build the memory-only Btrfs probe
         run: |
           set -eu
           export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
@@ -76,7 +77,7 @@ jobs:
           copyback: 'true'
           run: |
             set -eu
-            mkdir -p scout-out
+            mkdir scout-out
             /usr/bin/sw_vers > scout-out/mavericks.txt
             sudo -n -E /usr/bin/python -B -E erase-spike/btrfs-dry.py > scout-out/btrfs-dry.txt 2>&1 || {
               cat scout-out/btrfs-dry.txt >&2
@@ -92,6 +93,12 @@ jobs:
           grep -Fx 'owner blank and block alias excluded after duplicate close' scout-out/btrfs-dry.txt
           grep -Fx 'dry admission passed stale IDs and one blank 256 MiB target' scout-out/btrfs-dry.txt
           grep -Fx 'Linux cmp verified 268435456 zero bytes' "$RUNNER_TEMP/ahci/host.log"
+      - name: Check the separate memory image on Linux
+        run: |
+          docker run --rm --network none -v "$PWD:/repo:ro" -w /repo linuxfs-gate0-host \
+            python3 erase-spike/shadow/verify.py scout-out/shadow.pages scout-out/btrfs-dry.txt \
+            "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" | tee scout-out/shadow-check.txt
+        shell: bash
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -99,4 +106,5 @@ jobs:
           path: |
             scout-out/*.txt
             scout-bin/btrfs-dry-imports.txt
+            scout-bin/calls.txt
           if-no-files-found: warn

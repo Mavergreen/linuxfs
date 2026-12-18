@@ -1,6 +1,7 @@
-/* Guest-only dry observation. No formatter, fallback path or disk write. */
+/* Guest-only dry observation. All formatter I/O stays in memory. */
 #include "btrfs-ahci-read.h"
 #include "media-darwin.h"
+#include "shadow/shadow.h"
 
 static int receipt(const char *nonce)
 {
@@ -70,6 +71,12 @@ static int marked_peer(const struct dry_fixture *f, const char *disk)
     return 1;
 }
 
+static int duplicate_blank(const struct dry_fixture *f, int fd)
+{
+    return !alias_control(f, 1) || content_status(f, fd) ||
+        check(f, fd) || !alias_control(f, 1);
+}
+
 static int scan(const struct dry_fixture *f, int fd)
 {
     if (!alias_control(f, 1)) return 5;
@@ -77,19 +84,7 @@ static int scan(const struct dry_fixture *f, int fd)
     if (result) return result;
     if (check(f, fd) || !alias_control(f, 1)) return 5;
 
-    /* Exercise the tree's duplicate lifetime without linking the writer. */
-    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
-    if (copy < 0) { failure("tree duplicate"); return 5; }
-    int flags = fcntl(copy, F_GETFD);
-    result = 5;
-    if (flags >= 0 && (flags & FD_CLOEXEC) && !check(f, copy) && alias_control(f, 1)) {
-        printf("held owner=%d duplicate=%d CLOEXEC verified\n", fd, copy);
-        result = content_status(f, copy);
-        if (check(f, copy) || !alias_control(f, 1)) result = 5;
-    }
-    if (close(copy)) { failure("tree duplicate close"); return 5; }
-    if (result) return result;
-    printf("closed duplicate=%d rechecking owner=%d\n", copy, fd);
+    if (shadow_format(f, fd, check, duplicate_blank)) return 5;
     if (check(f, fd) || !alias_control(f, 1)) return 5;
     result = content_status(f, fd);
     if (result || check(f, fd) || !alias_control(f, 1)) return 5;
@@ -143,6 +138,7 @@ int main(int argc, char **argv)
         if (!alias_control(&f, 0) || !marked_peer(&f, argv[1])) status = 5;
     }
     if (close(f.parent_fd)) return 5;
+    if (!status && shadow_export()) return 5;
     printf("dry %s status=%d\n", path, status);
     return status;
 }
