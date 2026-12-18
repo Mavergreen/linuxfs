@@ -228,7 +228,7 @@ on checkConfirmation(parentPath, attemptID, modelName, expectedLabel, performCli
     my requireLiveIdentity(parentPath, attemptID, expectedLabel)
     my requireScratchSelection(modelName, expectedLabel, attemptID)
     set expectedPrompt to "Are you sure you want to erase the disk “" & modelName & "”?"
-    if expectedLabel starts with "disk" then set expectedPrompt to "Are you sure you want to erase the volume “" & expectedLabel & "”?"
+    if expectedLabel starts with "disk" then set expectedPrompt to "Are you sure you want to erase the partition “" & expectedLabel & "”?"
     tell application "System Events" to tell process "Disk Utility"
         if (count sheets of window 1) is not 1 then error "unexpected confirmation sheet count"
         set eraseSheet to sheet 1 of window 1

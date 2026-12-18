@@ -6,7 +6,7 @@ on:
 
 jobs:
   inspect:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == '7e5ae72802ff7c7a4a6d5945bbbf19357b1e9e79'
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == '344bedc414e4ea6b593711eeb1f56a59fcbae2e2'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
