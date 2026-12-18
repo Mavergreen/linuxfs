@@ -55,6 +55,12 @@ class Probe(unittest.TestCase):
     def test_good(self):
         self.assertEqual(self.probe(),1)
 
+    def test_cleared_prefix(self):
+        def cleared(offset,data):
+            if offset<5<<20:
+                data[:]=bytes(len(data))
+        self.assertEqual(self.probe(cleared),0)
+
     def test_geometry(self):
         for length in [0,268394496-4096,268394497,2**36+4096]:
             self.assertEqual(self.probe(length=length),0)

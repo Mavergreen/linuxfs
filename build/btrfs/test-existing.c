@@ -59,12 +59,13 @@ int main(void)
     if (!image || fread(image,1,SIZE,stdin)!=SIZE || getchar()!=EOF || ferror(stdin)) return 2;
     unsigned char old[16];
     memcpy(old,image+65536+32,16);
-    for (fault=1; fault<=9; ++fault) {
+    for (fault=1; fault<=10; ++fault) {
         pid_t pid=fork();
         assert(pid>=0);
         if (!pid) {
             if (fault==6) image[1080]=1;
             if (fault==7) image[67108864]^=1;
+            if (fault==10) memset(image,0,5U<<20);
             struct slice_io io={image,SIZE,current,read_at,write_at,flush};
             assert(btrfs_erase(&io,"Fresh") && !writes);
             if (fault>=6) assert(!resets && !flushes);
@@ -79,6 +80,6 @@ int main(void)
     struct slice_io io={image,SIZE,current,read_at,write_at,flush};
     if (btrfs_erase(&io,"Fresh") || !resets || !writes || !flushes ||
         !memcmp(image+65536+32,old,16) || memcmp(image+65536+299,"Fresh",6)) return 4;
-    fprintf(stderr,"9 refusal cases passed, cleared %u chunks and replayed %u writes\n",resets,writes);
+    fprintf(stderr,"10 refusal cases passed, cleared %u chunks and replayed %u writes\n",resets,writes);
     return fwrite(image,1,SIZE,stdout)!=SIZE || fflush(stdout) || ferror(stdout);
 }
