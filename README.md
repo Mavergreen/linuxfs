@@ -29,21 +29,25 @@ linuxfs help
 - xfs
 - f2fs
 
-### Erase as ext4, NTFS, F2FS or Btrfs
+### Erase as ext4, NTFS, F2FS, Btrfs or APFS
 
 **Back up the entire disk first.** Erase destroys data. Disk Utility can replace the
 partition map and clear data before the formatter checks the target. A refusal
 cannot undo those changes.
 
-In Disk Utility’s Erase format list, choose **Linux ext4 (linuxfs)**, **Windows NTFS (linuxfs)**,
-**Linux F2FS (linuxfs)** or **Linux btrfs (linuxfs)**. Use a short uppercase ASCII name
-such as `ARCHIVE`. Formatting as NTFS does not change which driver mounts NTFS volumes.
+Formatting requires directly attached AHCI storage with GPT. **APFS creation
+requires an all-zero partition** and creates one unencrypted volume.
+It leaves APFS mounts read-only by default. Btrfs accepts a blank partition or
+a supported single-device Btrfs volume. Formatting as NTFS leaves the choice of
+mount driver unchanged. See [Erase formatters](docs/DETAILS.md#erase-formatters)
+for the exact limits and tested configurations.
 
-**Use whole-disk Btrfs Erase only on blank media.** To replace a supported
-single-device Btrfs volume, select the indented partition under its disk and verify
-the partition in the confirmation dialog. Btrfs requires direct AHCI attachment,
-GPT and 512-byte logical and physical sectors. See [Btrfs Erase](docs/DETAILS.md#btrfs-erase)
-for size limits, supported layouts and command-line instructions.
+1. Check the disk and its size. To replace a volume, select the indented partition
+   under its disk. Use whole-disk Erase only on a blank disk.
+2. Choose **Erase** and select the format marked **(linuxfs)**. Use a short ASCII
+   name such as `ARCHIVE`.
+3. Check the target in the confirmation dialog. Cancel if it names the entire
+   disk when you intended to erase a partition.
 
 ### Encrypted APFS
 

@@ -37,21 +37,68 @@ is 65536. A volume's capacity and free space (`df`, Finder) are the filesystem's
 
 ## Erase formatters
 
-The ext4, NTFS, F2FS and Btrfs bundles ship separate formatter executables.
-XFS and APFS remain mount-only.
-Mavericks passes the Erase adapter a label and a raw BSD device path (`-v LABEL /dev/rdisk…`).
-The adapters constrain labels to 11 printable ASCII bytes; Mavericks also applies its own name validation.
-The NTFS adapter opens the corresponding block device for `mkntfs`, without forcing past its safety checks.
-The F2FS adapter invokes `mkfs.f2fs` on the raw device for a single-device filesystem with discard disabled.
-On GPT, ext4 and F2FS use Linux Filesystem Data; NTFS uses Microsoft Basic Data. Formatting does not turn on
-NTFS mount takeover or add Verify/Repair support.
+**Back up the entire disk before using Erase.** A failed format can leave a
+partially written filesystem. Disk Utility may also repartition the disk or
+clear data before linuxfs gets control. Erase provides no secure deletion guarantee.
 
-The native device writers admit only directly attached AHCI GPT partitions. They verify the live media identity,
-check the partition against the mount table, other live partitions and both GPT metadata areas, and keep the same
-exclusive descriptor through formatting. Unsupported topology or unresolvable mount data causes a refusal. This
-check is not a general-purpose disk lock: it does not prevent every read of the containing disk, and it cannot
-undo partitioning Disk Utility performs before it calls the formatter. The mount daemon does not use this writer
-policy.
+| Disk Utility format | GPT partition type | Advertised partition size |
+| --- | --- | --- |
+| Linux ext4 (linuxfs) | Linux Filesystem Data | 16 MiB to 16 TiB |
+| Windows NTFS (linuxfs) | Microsoft Basic Data | 16 MiB to 16 TiB |
+| Linux F2FS (linuxfs) | Linux Filesystem Data | 128 MiB to 64 GiB |
+| Linux btrfs (linuxfs) | Linux Filesystem Data | 268,394,496 bytes to 64 GiB |
+| APFS (linuxfs) | Apple APFS | 268,394,496 bytes to 64 GiB |
+
+The table gives the limits registered with Mavericks. Individual formatters may
+reject a device within those limits. Use 1–11 printable ASCII characters for the
+name, excluding slash and colon. Mavericks can impose additional restrictions.
+XFS remains mount-only. Erase adds no Verify or Repair support.
+
+The writers admit directly attached AHCI GPT partitions. The formatter adapters
+accept a single raw partition identifier. The native tools check the live media
+identity, mount table, neighboring partitions and both GPT metadata areas before
+writing. They hold an exclusive descriptor during formatting. The lock allows
+some reads of the containing disk. The mount daemon uses its own policy.
+
+If Erase reports “Resource busy”, stop and inspect the disk and its partitions.
+The formatter may have been unable to verify the target or obtain exclusive
+access. Never force the operation. Disk Utility may already have changed GPT.
+
+### ext4, NTFS and F2FS
+
+To replace a volume, select its partition under the disk and verify the name in
+the confirmation dialog. For the command line, the format identifiers are
+`ext4`, `NTFS-linuxfs` and `F2FS`. The NTFS adapter uses the block device and
+preserves the existing mount policy. F2FS uses one device with discard disabled.
+
+Mavericks VM qualification covered blank disks and replacement of a volume
+with the same filesystem on clean installs and upgrades. Tests used 256 MiB
+virtual SATA disks. They checked new volume identifiers, replacement of the
+previous directory contents, and writing and reading a file across remounts of
+an exported image. They did not cover every filesystem conversion or physical
+disk Erase.
+
+### APFS Erase
+
+Use **APFS (linuxfs)** only on blank media. The formatter requires an all-zero
+partition, 512-byte logical and physical sectors and a size divisible by 4096.
+It creates one container with one unencrypted volume. It cannot erase a volume
+inside an existing container, resize a container, or create encrypted or Fusion
+volumes. An existing APFS container can hold multiple volumes and snapshots.
+Do not use whole-disk Erase as a workaround for a refusal.
+
+The formatter constructs the metadata in memory and scans the entire target
+before writing. It flushes the metadata before writing the primary container
+superblock, flushes again and checks the entire partition against the generated
+image. Full scans can take time. Creating a volume leaves `APFSWrite` unchanged.
+The default mount is read-only.
+
+[APFS qualification on Mavericks](https://github.com/Mavergreen/linuxfs/actions/runs/50316167540)
+covered clean installs and upgrades on blank 256 MiB virtual SATA disks through
+Disk Utility and `diskutil`. Linux checked the exported images with `apfsck`.
+The nonblank tests invoked the formatter directly and verified unchanged bytes
+after refusal. They give no guarantee that Disk Utility preserves data before
+calling the formatter. We did not test Erase on physical disks.
 
 ### Btrfs Erase
 
@@ -93,9 +140,11 @@ held descriptor, and compares the entire slice with the generated image. Full sc
 can take time. This operation provides no secure deletion guarantee. Failure after writing
 begins can leave a partial filesystem.
 
-The native formatter sources and checksums are pinned under `components/` in the version files
-for e2fsprogs, ntfs-3g, f2fs-tools and btrfs-progs. `build/build-formatters.sh` builds them without the optional filesystem
-mount programs. Their upstream notices and license files are installed in the respective bundle resources.
+### Formatter sources
+
+The version files under `components/` pin the sources and checksums for e2fsprogs,
+ntfs-3g, f2fs-tools, btrfs-progs and apfsprogs. `build/build-formatters.sh` builds
+the formatters. Each filesystem bundle includes its upstream license and notices.
 
 ## Spotlight and fsevents
 
