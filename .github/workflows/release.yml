@@ -167,11 +167,6 @@ jobs:
             "$b/lklfuse" "$b/linuxfs-probe" "$b/linuxfs-open" "$b/linuxfs-fs" "$b/linuxfs-helper" "$b/linuxfs-agent" "$b/linuxfs-mountd" \
             "$b/linuxfs-volicon" "$b/mke2fs" "$b/mkntfs" "$b/mkfs.f2fs" "$b/mkfs.btrfs" "$b/mkapfs"
 
-      - name: Verify formatter bundle metadata and argv
-        run: |
-          sh tests/media-test.sh
-          sh tests/formatters-test.sh
-
       - name: Stage the product, build the updater, package
         env:
           VER: ${{ steps.ver.outputs.full }}

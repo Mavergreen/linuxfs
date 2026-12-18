@@ -21,7 +21,7 @@ Linux build container available and three absolute paths visible under /Users.
 The other commands use the usual project test prerequisites.
 
 1. `sh build/btrfs/test.sh "$CLANG_BIN" "$SDK" "$BTRFS_ARCHIVE"`
-2. `sh tests/media-test.sh`
+2. `sh tests/media-test.sh && sh tests/media-formatter-test.sh`
 3. `sh tests/formatters-test.sh`
 4. `sh tests/package-test.sh`
 

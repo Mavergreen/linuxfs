@@ -1,3 +1,4 @@
+# platform: macOS-only -- exercises Darwin formatter test binaries
 """Use the dedicated --test-faults build. A failed build must emit no bytes."""
 import os
 import subprocess

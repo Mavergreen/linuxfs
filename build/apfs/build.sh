@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build a single-device generator for the bundled writer. No upstream CLI.
+# platform: host-agnostic -- runs inside the Linux build container
 set -eu
 [ "$#" = 4 ] || exit 2
 bin=$1 sdk=$2 archive=$3 out=$4
@@ -11,8 +11,6 @@ tar xf "$archive" --strip-components=1 -C "$out/apfs-src"
 cd "$out/apfs-src"
 patch --fuzz=0 -p1 < "$here/generator.patch"
 printf '#define GIT_COMMIT "%.8s"\n' "$DIGEST" > mkapfs/version.h
-# The archive is private to this build. Only use the upstream constructors
-# and their checksum and geometry helpers.
 compile() {
     "$bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$sdk" \
         -std=gnu11 -O2 -fno-strict-aliasing -Wall -Wno-address-of-packed-member \

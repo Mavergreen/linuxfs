@@ -1,3 +1,4 @@
+# platform: macOS-only -- exercises Darwin formatter test binaries
 """Run the Darwin generator and validate its operation stream on Linux."""
 import io
 import pathlib

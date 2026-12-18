@@ -1,11 +1,12 @@
 #!/bin/sh
+# platform: host-agnostic -- runs inside the Linux build container
 set -eu
 bin=$1
 sdk=$2
 archive=$3
 out=$4
 src=$PWD
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/linuxfs-format.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 case ${5:-} in
     '') extra= ;;

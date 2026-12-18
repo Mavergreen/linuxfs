@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic
 """Narrow the pinned source to a single-device offline mkfs experiment."""
 from pathlib import Path
 import subprocess

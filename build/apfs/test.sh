@@ -1,10 +1,9 @@
 #!/bin/sh
-# Mavericks host, pinned Linux build container and absolute paths under /Users.
-# Never opens a device. All output goes to memory, pipes or regular files.
+# platform: macOS-only -- runs the Darwin writer test binaries
 set -eu
 [ "$#" = 3 ] || { echo 'usage: test.sh CLANG_BIN SDK APFS_ARCHIVE' >&2; exit 2; }
 cd "$(dirname "$0")"
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/linuxfs-format.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 docker run --rm --network none -v /Users:/Users:ro -w "$PWD" linuxfs-gate0-host \
     sh -ec 'sh build.sh "$@" /tmp >&2; cat /tmp/apfs.a' sh "$@" > "$work/apfs.a"

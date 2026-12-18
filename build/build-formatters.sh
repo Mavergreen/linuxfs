@@ -1,6 +1,5 @@
 #!/bin/sh
-# Build only the formatter executables and their bundled config/license files.
-# Usage (Linux build container): sh build/build-formatters.sh OUT
+# platform: host-agnostic -- runs inside the Linux build container
 set -eu
 [ "$#" -eq 1 ] || { echo 'usage: build-formatters.sh OUT' >&2; exit 2; }
 [ "$(uname -s)" = Linux ] || { echo 'build-formatters.sh: Linux host only' >&2; exit 77; }
@@ -12,7 +11,7 @@ CL=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/clang22")
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")
 CACHE=${MAVERICKS_SOURCE_CACHE:-$HOME/Library/Caches/mavericks-sources}
 mkdir -p "$CACHE"
-WORK=$(mktemp -d)
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/linuxfs-format.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 JOBS=${FORMATTER_JOBS:-4}
 TARGET=x86_64-apple-darwin13
@@ -51,8 +50,6 @@ EOF
 chmod 755 "$WORK/darwin-cc"
 export CC="$WORK/darwin-cc" AR="$CL/bin/llvm-ar" RANLIB="$CL/bin/llvm-ranlib"
 export NM="$CL/bin/llvm-nm" STRIP="$CL/bin/llvm-strip"
-# Keep the shared guard in-process: each formatter writes through the fd
-# it acquired, not through a second pathname open after a shell preflight.
 for unit in media media-gpt media-darwin; do
     "$CC" -O2 -std=c99 -Wall -Wextra -Werror -Wno-unused-command-line-argument \
         -c "$ROOT/tools/$unit.c" -o "$WORK/$unit.o"
@@ -60,18 +57,19 @@ for unit in media media-gpt media-darwin; do
 done
 export CFLAGS="-O2 -I$WORK -DLINUXFS_FORMATTER_MEDIA_GUARD"
 export LDFLAGS="$WORK/media.o $WORK/media-gpt.o $WORK/media-darwin.o -framework IOKit -framework CoreFoundation"
-# Find no host Linux libraries via pkg-config while cross-compiling.
 export PKG_CONFIG=/bin/false
 (
     cd "$WORK/e2"
     patch -p1 < "$ROOT/patches/formatters/e2fsprogs-media-guard.patch"
 )
+[ $? -eq 0 ] || exit 1
 (
     cd "$WORK/e2-build"
     "$WORK/e2/configure" --build="$BUILD" --host="$TARGET" --disable-nls --disable-fuse2fs --without-libarchive
     make -j "$JOBS" libs
     make -j "$JOBS" -C misc mke2fs
 )
+[ $? -eq 0 ] || exit 1
 (
     cd "$WORK/ntfs"
     patch -p1 < "$ROOT/patches/formatters/ntfs-3g-media-guard.patch"
@@ -80,6 +78,7 @@ export PKG_CONFIG=/bin/false
     make -j "$JOBS" -C libntfs-3g
     make -j "$JOBS" -C ntfsprogs mkntfs
 )
+[ $? -eq 0 ] || exit 1
 (
     cd "$WORK/f2fs"
     patch -p1 < "$ROOT/patches/formatters/f2fs-darwin.patch"
@@ -90,6 +89,7 @@ export PKG_CONFIG=/bin/false
     make -j "$JOBS" -C lib
     make -j "$JOBS" -C mkfs mkfs.f2fs
 )
+[ $? -eq 0 ] || exit 1
 install -m 755 "$WORK/e2-build/misc/mke2fs" "$WORK/ntfs/ntfsprogs/mkntfs" "$WORK/f2fs/mkfs/mkfs.f2fs" "$OUT/"
 install -m 644 "$WORK/f2fs/COPYING" "$OUT/f2fs-tools-COPYING"
 install -m 644 "$WORK/e2-build/misc/mke2fs.conf" "$OUT/mke2fs.conf"
@@ -108,6 +108,7 @@ archive=$(fetch "btrfs-progs-v$VERSION.tar.xz" "https://www.kernel.org/pub/linux
         -framework IOKit -framework CoreFoundation -lz -lpthread -o "$OUT/mkfs.btrfs"
     tar -xOf "$archive" "btrfs-progs-v$VERSION/COPYING" > "$OUT/btrfs-progs-COPYING"
 )
+[ $? -eq 0 ] || exit 1
 
 . "$ROOT/components/apfsprogs/version"
 archive=$(fetch "apfsprogs-$DIGEST.tar.gz" "https://codeload.github.com/linux-apfs/apfsprogs/tar.gz/$DIGEST" "$TARBALL_SHA256")
@@ -121,3 +122,4 @@ archive=$(fetch "apfsprogs-$DIGEST.tar.gz" "https://codeload.github.com/linux-ap
         -framework IOKit -framework CoreFoundation -o "$OUT/mkapfs"
     tar -xOf "$archive" "apfsprogs-$DIGEST/LICENSE" > "$OUT/apfsprogs-COPYING"
 )
+[ $? -eq 0 ] || exit 1

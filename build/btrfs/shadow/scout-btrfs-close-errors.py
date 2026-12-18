@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic
 """Emit the pinned close body for isolated fault tests, not a patched tree."""
 from pathlib import Path
 import sys

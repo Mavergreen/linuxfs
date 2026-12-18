@@ -339,7 +339,6 @@ for l in "lockdir=$LINUXFS_PKG_TEST_LOCKDIR" "lock_owner=$(id -u)" 'wait_s=${LIN
 done
 ! grep -q '/var/db/dev.mavergreen.linuxfs.locks' "$h" || { echo "FAIL: the test's pre-uninstall still names the real lock directory" >&2; exit 1; }
 printf '#!/bin/sh\necho "launchctl $*" >> "%s/launchctl.calls"\n' "$T" > "$T/bin/launchctl"; chmod 755 "$T/bin/launchctl"
-# The fixture supplies a console user independently of the test host's stat.
 printf '#!/bin/sh\n[ "$*" = "-f %%Su /dev/console" ] || exit 1\necho alice\n' > "$T/bin/stat"
 chmod 755 "$T/bin/stat"
 if PATH="$T/bin:$PATH" MAVERGREEN_ROOT=/ sh "$h" > "$T/u.out" 2>&1; then fail "pre-uninstall allows uninstall while lklfuse runs"

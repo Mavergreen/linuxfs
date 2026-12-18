@@ -12,7 +12,7 @@ SDK and archive accessible as absolute paths under `/Users`, run these commands
 from the repository root.
 
 1. `sh build/apfs/test.sh "$CLANG_BIN" "$SDK" "$APFS_ARCHIVE"`
-2. `sh tests/media-test.sh`
+2. `sh tests/media-test.sh && sh tests/media-formatter-test.sh`
 3. `sh tests/formatters-test.sh`
 4. `sh tests/package-test.sh`
 

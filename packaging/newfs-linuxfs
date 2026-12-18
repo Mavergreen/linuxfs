@@ -1,5 +1,5 @@
 #!/bin/sh
-# DiskManagement passes -v, the volume label, and a raw BSD device path.
+# platform: host-agnostic
 set -eu
 LC_ALL=C
 export LC_ALL

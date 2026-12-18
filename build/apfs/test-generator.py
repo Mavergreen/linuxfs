@@ -1,3 +1,4 @@
+# platform: macOS-only -- exercises Darwin formatter test binaries
 """Check every replay failure and verify generated images on Linux."""
 import io
 from pathlib import Path

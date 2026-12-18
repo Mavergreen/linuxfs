@@ -1,10 +1,9 @@
 #!/bin/sh
-# Run on Mavericks with the Linux build container and the pinned archive.
-# Only simulated writes and private regular files. Never launch newfs.
+# platform: macOS-only -- runs the Darwin writer test binaries
 set -eu
 [ "$#" = 3 ] || { echo 'usage: test.sh CLANG_BIN SDK BTRFS_ARCHIVE (absolute paths under /Users)' >&2; exit 2; }
 cd "$(dirname "$0")"
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/linuxfs-format.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 build_archive() {
     docker run --rm --network none -v /Users:/Users:ro -w "$PWD" linuxfs-gate0-host \

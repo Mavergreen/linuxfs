@@ -1,3 +1,4 @@
+# platform: macOS-only -- exercises Darwin formatter test binaries
 """Read-only probe against a generated image with simulated damaged reads."""
 import ctypes as c
 import errno

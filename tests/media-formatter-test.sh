@@ -1,10 +1,9 @@
 #!/bin/sh
-# Run the production admission code against a synthetic kernel on any host.
+# platform: host-agnostic
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/linuxfs-admission.XXXXXX")
 trap 'rm -f "$work/admission.h" "$work/test"; rmdir "$work"' EXIT
-# Only the functions below the admission boundary need Darwin headers.
 sed -n -e '/^enum { MOUNT_LIMIT/p' \
     -e '/^struct media_node {/,/^};/p' \
     -e '/^static const char \*disk_name(/,/^}/p' \

@@ -1,8 +1,8 @@
 #!/bin/sh
-# Verify product staging and the Mavericks formatter argv contract without touching any disk.
+# platform: host-agnostic
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-T=$(mktemp -d)
+T=$(mktemp -d "${TMPDIR:-/tmp}/linuxfs-format.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 umask 022
 mkdir "$T/built"
