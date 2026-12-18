@@ -11,6 +11,8 @@ on run
             set formatName to "Linux ext4 (linuxfs)"
         else if testMode is "ntfs" then
             set formatName to "Windows NTFS (linuxfs)"
+        else if testMode is "btrfs" then
+            set formatName to "Linux btrfs (linuxfs)"
         else if testMode is "f2fs" then
             set formatName to "Linux F2FS (linuxfs)"
         else

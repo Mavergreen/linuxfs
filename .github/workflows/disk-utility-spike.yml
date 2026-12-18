@@ -1,4 +1,4 @@
-name: Clean package and guarded NTFS Erase retest (spike)
+name: Guarded Btrfs Erase on fresh Mavericks VM disks (spike)
 on:
   push:
     branches: [spike/erase-registration]
@@ -6,6 +6,7 @@ on:
 
 jobs:
   package:
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == '120f1f69efb37d82df093bfbbd95749b55b6e41b'
     runs-on: ubuntu-latest
     timeout-minutes: 100
     permissions:
@@ -33,7 +34,7 @@ jobs:
           b="$RUNNER_TEMP/mm-build"
           export MAVERICKS_BUILD_ROOT="$b" LINUX_HOST_SHARE="$HOME"
           export MAVERICKS_SOURCE_CACHE="$HOME/Library/Caches/mavericks-sources"
-          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9004"
+          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9005"
           sh -x build/linux-host.sh sh build/build-lkl-darwin.sh "$b/built"
           sh build/linux-host.sh sh build/build-formatters.sh "$b/built"
           sh tests/media-test.sh
@@ -50,6 +51,7 @@ jobs:
           path: ${{ runner.temp }}/mm-build/dist/
           if-no-files-found: error
   inspect:
+    if: github.run_attempt == 1
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -57,7 +59,8 @@ jobs:
       fail-fast: false
       matrix:
         transport: [gui, cli]
-        format: [ntfs]
+        format: [btrfs]
+        install: [clean, upgrade]
     permissions:
       contents: read
       packages: write
@@ -81,6 +84,13 @@ jobs:
           shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
           rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
           sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
+      - name: Fetch checksum-pinned baseline for upgrade
+        if: matrix.install == 'upgrade'
+        run: |
+          set -eu
+          old=linuxfs-6.18.0.20261205-mavericks.8.pkg
+          curl --fail --location --retry 2 --output "dist/$old" "https://github.com/Mavergreen/linuxfs/releases/download/6.18.0.20261205-mavericks.8/$old"
+          printf '%s  %s\n' df56935b84a3e7b38a8ee9e0ecc27f39be079499b0242336990a2b68efafa93e "dist/$old" | sha256sum -c
       - name: Create one-time guest credential
         id: credential
         run: |
@@ -96,20 +106,22 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq gdisk
           scratch="$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
-          python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$scratch" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$scratch" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --gpt-gap
           test -f "$scratch" && test ! -L "$scratch" || exit 1
           sgdisk --clear "$scratch"
           sgdisk --verify "$scratch"
+          python3 erase-spike/check-empty-gpt.py "$scratch"
       - uses: ./.github/mvm-spike
         env:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
           LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
           LINUXFS_GUI_ERASE_MODE: '${{ matrix.format }}'
           LINUXFS_ERASE_TRANSPORT: '${{ matrix.transport }}'
+          LINUXFS_INSTALL_MODE: '${{ matrix.install }}'
           LINUXFS_GUI_PACKAGE_VERSION: '${{ needs.package.outputs.version }}'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
-          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_GUI_ERASE_MODE LINUXFS_GUI_PACKAGE_VERSION LINUXFS_ERASE_TRANSPORT'
+          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_GUI_ERASE_MODE LINUXFS_GUI_PACKAGE_VERSION LINUXFS_ERASE_TRANSPORT LINUXFS_INSTALL_MODE'
           cache-after-prepare: 'false'
           prepare: |
             sudo -n -E /usr/bin/python -B -E - <<'PY'
@@ -158,10 +170,15 @@ jobs:
             }
             cat "erase-spike-out/$variant-check.txt"
           done
+          original=$(blkid -p -s UUID -o value erase-spike-out/btrfs.linux-check.img)
+          restored=$(blkid -p -s UUID -o value erase-spike-out/btrfs-roundtrip.linux-check.img)
+          test -n "$original"
+          test "$original" = "$restored"
+          printf '%s\n' "$original" > erase-spike-out/uuid.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ${{ matrix.format }}-guarded-erase-${{ matrix.transport }}
+          name: ${{ matrix.format }}-${{ matrix.install }}-guarded-erase-${{ matrix.transport }}
           path: |
             erase-spike-out/*.txt
             erase-spike-out/*.png

@@ -3,7 +3,7 @@
 set -eu
 out="$PWD/erase-spike-out"
 mode=${LINUXFS_GUI_ERASE_MODE:?missing test format}
-case "$mode" in ext4|ntfs|f2fs) ;; *) exit 2 ;; esac
+case "$mode" in ext4|ntfs|f2fs|btrfs) ;; *) exit 2 ;; esac
 img="$out/$mode-roundtrip.img"
 [ -f "$out/$mode.img.gz" ] && [ ! -e "$img" ] && [ ! -L "$img" ]
 /usr/bin/gzip -dc "$out/$mode.img.gz" > "$img"

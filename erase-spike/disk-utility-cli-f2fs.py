@@ -11,18 +11,18 @@ controls = __import__('test-boot-writer')
 
 
 def run(receipt_path):
-    personalities = {'ext4': 'ext4', 'ntfs': 'NTFS-linuxfs', 'f2fs': 'F2FS'}
+    personalities = {'ext4': 'ext4', 'ntfs': 'NTFS-linuxfs', 'f2fs': 'F2FS', 'btrfs': 'btrfs'}
     personality = personalities[os.environ['LINUXFS_GUI_ERASE_MODE']]
 
     def checked_writer(expected, callback):
-        return writer.authorize(expected, callback, marker_offset=32768)
+        return writer.authorize(expected, callback, marker_offset=18432)
 
     before = binding.identity()
     match = re.match(r'^scratch=(disk[0-9]+) registry=(0x[0-9a-f]+) ', before)
     if not match:
         sys.exit('invalid scratch identity')
     expected = match.groups()
-    controls.exercise(checked_writer, marker_offset=32768)
+    controls.exercise(checked_writer, marker_offset=18432)
     if binding.identity() != before:
         sys.exit('fixed scratch changed during recorder controls')
     with open(receipt_path, 'w') as receipt:

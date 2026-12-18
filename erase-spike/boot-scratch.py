@@ -5,11 +5,12 @@ from pathlib import Path
 import re
 import sys
 
-if len(sys.argv) not in (3, 4):
-    sys.exit('usage: boot-scratch.py BOOT_SCRIPT NEW_IMAGE [RUN-ATTEMPT]')
+gap = len(sys.argv) == 5 and sys.argv[4] == '--gpt-gap'
+if not gap and len(sys.argv) not in (3, 4):
+    sys.exit('usage: boot-scratch.py BOOT_SCRIPT NEW_IMAGE [RUN-ATTEMPT [--gpt-gap]]')
 boot, scratch = map(Path, sys.argv[1:3])
 model = ''
-if len(sys.argv) == 4:
+if len(sys.argv) >= 4:
     run = sys.argv[3]
     if not re.fullmatch(r'[0-9]{1,14}-[0-9]{1,4}', run):
         sys.exit('bad scratch model suffix')
@@ -25,7 +26,8 @@ if not re.fullmatch(r'[-/._a-zA-Z0-9]+', str(scratch)) or not scratch.is_absolut
     sys.exit('unexpected scratch path')
 with scratch.open('xb') as image:
     image.truncate(256 * 1024 * 1024)
-    image.seek(32768 if model else 4096)
+    # Sector 36 is outside both the 128-entry GPT and the slice starting at 40.
+    image.seek(18432 if gap else 32768 if model else 4096)
     image.write(('linuxfs-scratch:' + nonce).encode('ascii'))
 boot.write_text(text.replace(anchor, anchor +
     '  -drive "id=linuxfsscratch,if=none,format=raw,file=%s" \\\n' % scratch +

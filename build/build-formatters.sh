@@ -96,3 +96,15 @@ install -m 644 "$WORK/e2-build/misc/mke2fs.conf" "$OUT/mke2fs.conf"
 install -m 644 "$WORK/e2/NOTICE" "$OUT/e2fsprogs-COPYING"
 install -m 644 "$WORK/ntfs/COPYING" "$OUT/ntfs-3g-COPYING"
 install -m 644 "$WORK/ntfs/COPYING.LIB" "$OUT/ntfs-3g-COPYING.LIB"
+
+. "$ROOT/components/btrfs-progs/version"
+archive=$(fetch "btrfs-progs-v$VERSION.tar.xz" "https://www.kernel.org/pub/linux/kernel/people/kdave/btrfs-progs/btrfs-progs-v$VERSION.tar.xz" "$TARBALL_SHA256")
+(
+    cd "$ROOT/build/btrfs"
+    sh shadow/build.sh "$CL/bin" "$SDK" "$archive" "$WORK"
+    "$CC" -O2 -std=gnu11 -Wall -Wextra -Werror -I"$WORK" -Wl,-dead_strip \
+        format.c writer.c newfs.c "-Wl,-force_load,$WORK/writer.a" \
+        "$WORK/media.o" "$WORK/media-gpt.o" "$WORK/media-darwin.o" \
+        -framework IOKit -framework CoreFoundation -lz -lpthread -o "$OUT/mkfs.btrfs"
+    tar -xOf "$archive" "btrfs-progs-v$VERSION/COPYING" > "$OUT/btrfs-progs-COPYING"
+)

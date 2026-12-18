@@ -1,0 +1,325 @@
+--- a/common/path-utils.h
++++ b/common/path-utils.h
+@@ -18,7 +18,11 @@
+ #define __BTRFS_PATH_UTILS_H__
+ 
+ #include <sys/types.h>
++#ifdef __APPLE__
++#include <limits.h>
++#else
+ #include <linux/limits.h>
++#endif
+ 
+ char *path_canonicalize_dm_name(const char *ptname);
+ char *path_canonicalize(const char *path);
+--- a/common/utils.c
++++ b/common/utils.c
+@@ -20,7 +20,12 @@
+ #include "kerncompat.h"
+ #include <sys/ioctl.h>
+ #include <sys/time.h>
++#ifdef __APPLE__
++#include <sys/types.h>
++#include <sys/sysctl.h>
++#else
+ #include <sys/sysinfo.h>
++#endif
+ #include <sys/select.h>
+ #include <sys/stat.h>
+ #include <dirent.h>
+@@ -1049,6 +1054,17 @@
+ /* Returns total size of main memory in bytes, -1UL if error. */
+ unsigned long total_memory(void)
+ {
++#ifdef __APPLE__
++        uint64_t bytes;
++        size_t length = sizeof(bytes);
++
++        if (sysctlbyname("hw.memsize", &bytes, &length, NULL, 0) < 0 ||
++            length != sizeof(bytes) || bytes == 0 || bytes > ULONG_MAX) {
++                error("can't determine memory size");
++                return -1UL;
++        }
++        return (unsigned long)bytes;
++#else
+         struct sysinfo si;
+ 
+         if (sysinfo(&si) < 0) {
+@@ -1056,6 +1072,7 @@
+                 return -1UL;
+         }
+         return si.totalram * si.mem_unit;       /* bytes */
++#endif
+ }
+ 
+ void print_device_info(struct btrfs_device *device, char *prefix)
+--- a/include/kerncompat.h
++++ b/include/kerncompat.h
+@@ -28,16 +28,28 @@
+ #include <stdlib.h>
+ #include <errno.h>
+ #include <string.h>
++#ifdef __APPLE__
++#include "btrfs-darwin-abi.h"
++#else
+ #include <endian.h>
++#endif
++#ifndef __APPLE__
+ #include <byteswap.h>
++#endif
+ #include <assert.h>
+ #include <stddef.h>
++#ifndef __APPLE__
+ #include <linux/types.h>
++#endif
++#ifndef __APPLE__
+ #include <linux/const.h>
++#endif
+ #include <stdint.h>
+ #include <stdbool.h>
+ #include <stdarg.h>
++#ifndef __APPLE__
+ #include <features.h>
++#endif
+ 
+ /*
+  * Glibc supports backtrace, some other libc implementations don't but need to
+@@ -190,7 +202,9 @@
+  * to use.
+  */
+ #define __KERNEL__
++#ifndef __APPLE__
+ #include <asm/types.h>
++#endif
+ typedef __u32 u32;
+ typedef __u64 u64;
+ typedef __u16 u16;
+--- a/kernel-lib/bitops.h
++++ b/kernel-lib/bitops.h
+@@ -2,7 +2,11 @@
+ #define _PERF_LINUX_BITOPS_H_
+ 
+ #include "kerncompat.h"
++#ifdef __APPLE__
++#include "btrfs-darwin-abi.h"
++#else
+ #include <endian.h>
++#endif
+ #include "common/internal.h"
+ 
+ #ifndef DIV_ROUND_UP
+--- a/kernel-shared/dir-item.c
++++ b/kernel-shared/dir-item.c
+@@ -17,7 +17,12 @@
+  */
+ 
+ #include "kerncompat.h"
++#ifdef __APPLE__
++/* Btrfs on-disk limit, not the Darwin host limit. */
++#define XATTR_NAME_MAX 255
++#else
+ #include <linux/limits.h>
++#endif
+ #include <stdio.h>
+ #include <string.h>
+ #include <errno.h>
+--- a/kernel-shared/disk-io.c
++++ b/kernel-shared/disk-io.c
+@@ -18,7 +18,9 @@
+ 
+ #include "kerncompat.h"
+ #include <sys/stat.h>
++#ifndef __APPLE__
+ #include <linux/fs.h>
++#endif
+ #include <stdbool.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -266,8 +268,14 @@
+ 			     NULL)) {
+ 		device = multi->stripes[0].dev;
+ 		device->total_ios++;
++#ifdef __APPLE__
++		struct radvisory advice = { .ra_offset = multi->stripes[0].physical,
++					     .ra_count = fs_info->nodesize };
++		(void)fcntl(device->fd, F_RDADVISE, &advice);
++#else
+ 		readahead(device->fd, multi->stripes[0].physical,
+ 				fs_info->nodesize);
++#endif
+ 	}
+ 
+ 	free_extent_buffer(eb);
+@@ -1503,8 +1511,10 @@
+ 		sb_bytenr = BTRFS_SUPER_INFO_OFFSET;
+ 
+ 	/* try to drop all the caches */
++#ifndef __APPLE__
+ 	if (posix_fadvise(fp, 0, 0, POSIX_FADV_DONTNEED))
+ 		fprintf(stderr, "Warning, could not drop caches\n");
++#endif
+ 
+ 	fs_info = btrfs_new_fs_info(flags & OPEN_CTREE_WRITES, sb_bytenr);
+ 	if (!fs_info) {
+@@ -1609,8 +1619,10 @@
+ 	 * causing EINVAL when the file is opened with O_DIRECT. Temporarily
+ 	 * set zoned = 1 in that case.
+ 	 */
++#ifndef __APPLE__
+ 	if (fcntl(fp, F_GETFL) & O_DIRECT)
+ 		fs_info->zoned = 1;
++#endif
+ 
+ 	ret = btrfs_setup_chunk_tree_and_device_map(fs_info, oca->chunk_tree_bytenr);
+ 	if (ret)
+@@ -1682,8 +1694,14 @@
+ 	if (!(oca->flags & OPEN_CTREE_WRITES))
+ 		oflags = O_RDONLY;
+ 
+-	if ((oflags & O_RDWR) && zoned_model(oca->filename) == ZONED_HOST_MANAGED)
++	if ((oflags & O_RDWR) && zoned_model(oca->filename) == ZONED_HOST_MANAGED) {
++#ifdef __APPLE__
++		error("host-managed zones are unsupported in the Darwin scout");
++		return NULL;
++#else
+ 		oflags |= O_DIRECT;
++#endif
++	}
+ 
+ 	fp = open(oca->filename, oflags);
+ 	if (fp < 0) {
+--- a/kernel-shared/file-item.h
++++ b/kernel-shared/file-item.h
+@@ -102,8 +102,13 @@
+  */
+ static inline u32 btrfs_symlink_max_size(struct btrfs_fs_info *fs_info)
+ {
++#ifdef __APPLE__
++	/* Preserve the validated Linux on-disk symlink size limit. */
++	return min_t(u32, BTRFS_MAX_INLINE_DATA_SIZE(fs_info), 4096 - 1);
++#else
+ 	return min_t(u32, BTRFS_MAX_INLINE_DATA_SIZE(fs_info),
+ 		     PATH_MAX - 1);
++#endif
+ }
+ 
+ static inline u32 btrfs_data_inline_max_size(struct btrfs_fs_info *fs_info)
+--- a/kernel-shared/tree-checker.c
++++ b/kernel-shared/tree-checker.c
+@@ -17,7 +17,12 @@
+ 
+ #include "kerncompat.h"
+ #include <sys/stat.h>
++#ifdef __APPLE__
++/* Btrfs on-disk limit, not the Darwin host limit. */
++#define XATTR_NAME_MAX 255
++#else
+ #include <linux/limits.h>
++#endif
+ #include <errno.h>
+ #include <limits.h>
+ #include <stdarg.h>
+--- a/kernel-shared/uapi/btrfs.h
++++ b/kernel-shared/uapi/btrfs.h
+@@ -24,9 +24,13 @@
+ extern "C" {
+ #endif
+ 
++#ifdef __APPLE__
++#include "btrfs-darwin-abi.h"
++#else
+ #include <linux/types.h>
+ #include <linux/ioctl.h>
+ #include <linux/fs.h>
++#endif
+ 
+ #ifdef DEBUG_BUILD_CHECKS
+ #ifndef _static_assert
+@@ -1203,6 +1207,7 @@
+ 	BTRFS_ERROR_DEV_RAID1C4_MIN_NOT_MET,
+ };
+ 
++#ifndef __APPLE__
+ #define BTRFS_IOC_SNAP_CREATE _IOW(BTRFS_IOCTL_MAGIC, 1, \
+ 				   struct btrfs_ioctl_vol_args)
+ #define BTRFS_IOC_DEFRAG _IOW(BTRFS_IOCTL_MAGIC, 2, \
+@@ -1345,6 +1350,8 @@
+ #define BTRFS_IOC_SUBVOL_SYNC_WAIT _IOW(BTRFS_IOCTL_MAGIC, 65, \
+ 					struct btrfs_ioctl_subvol_wait)
+ 
++#endif /* Linux ioctl encodings */
++
+ #ifdef __cplusplus
+ }
+ #endif
+--- a/kernel-shared/uapi/btrfs_tree.h
++++ b/kernel-shared/uapi/btrfs_tree.h
+@@ -3,7 +3,9 @@
+ #define _BTRFS_CTREE_H_
+ 
+ #include "kernel-shared/uapi/btrfs.h"
++#ifndef __APPLE__
+ #include <linux/types.h>
++#endif
+ #ifdef __KERNEL__
+ #include <linux/stddef.h>
+ #else
+--- a/kernel-shared/uuid-tree.c
++++ b/kernel-shared/uuid-tree.c
+@@ -43,6 +43,7 @@
+ 	put_unaligned_64(tmp, &key->offset);
+ }
+ 
++#ifndef __APPLE__
+ /*
+  * Search uuid tree - mounted
+  *
+@@ -117,6 +118,8 @@
+ 					  subvol_id);
+ }
+ 
++#endif /* mounted Linux Btrfs ioctl */
++
+ int btrfs_uuid_tree_remove(struct btrfs_trans_handle *trans, u8 *uuid, u8 type,
+ 			u64 subid)
+ {
+--- a/kernel-shared/volumes.c
++++ b/kernel-shared/volumes.c
+@@ -636,8 +636,10 @@
+ 					device->devid);
+ 				ret = -errno;
+ 			}
++#ifndef __APPLE__
+ 			if (posix_fadvise(device->fd, 0, 0, POSIX_FADV_DONTNEED))
+ 				fprintf(stderr, "Warning, could not drop caches\n");
++#endif
+ 			close(device->fd);
+ 			device->fd = -1;
+ 		}
+@@ -695,8 +697,14 @@
+ 			continue;
+ 		}
+ 
+-		if ((flags & O_RDWR) && zoned_model(device->name) == ZONED_HOST_MANAGED)
++		if ((flags & O_RDWR) && zoned_model(device->name) == ZONED_HOST_MANAGED) {
++#ifdef __APPLE__
++			ret = -ENOTSUP;
++			goto fail;
++#else
+ 			flags |= O_DIRECT;
++#endif
++		}
+ 
+ 		fd = open(device->name, flags);
+ 		if (fd < 0) {
+@@ -705,8 +713,10 @@
+ 			goto fail;
+ 		}
+ 
++#ifndef __APPLE__
+ 		if (posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED))
+ 			fprintf(stderr, "Warning, could not drop caches\n");
++#endif
+ 
+ 		if (device->devid == fs_devices->latest_devid)
+ 			fs_devices->latest_bdev = fd;

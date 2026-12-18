@@ -12,6 +12,7 @@ probe = scratch.probe
 FORMATS = {
     'ext4': '0FC63DAF-8483-4772-8E79-3D69D8477DE4',
     'ntfs': 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7',
+    'btrfs': '0FC63DAF-8483-4772-8E79-3D69D8477DE4',
     'f2fs': '0FC63DAF-8483-4772-8E79-3D69D8477DE4',
 }
 
@@ -62,6 +63,9 @@ def export(fs, receipt):
     require_same_disk()
     if any(probe.layout(whole, 'after GUI Erase')):
         sys.exit('after-layout capture failed')
+    if fs == 'btrfs' and (device != whole+'s1' or len([row for row in rows if 'GPT part -' in row]) != 1 or
+            not any(re.match(r'^\s*40\s+524208\s+1\s+GPT part - '+guid+r'\s*$', row) for row in rows)):
+        sys.exit('unexpected Btrfs partition layout')
     dest = os.path.join('erase-spike-out', fs + '.img')
     source_fd = os.open('/dev/r' + device[5:], os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(source_fd, 'rb') as source:
@@ -69,6 +73,9 @@ def export(fs, receipt):
         with os.fdopen(out_fd, 'wb') as out:
             shutil.copyfileobj(source, out, 1024 * 1024)
             os.fchown(out.fileno(), int(os.environ['SUDO_UID']), int(os.environ['SUDO_GID']))
+    require_same_disk()
+    if fs == 'btrfs' and os.stat(dest).st_size != 268394496:
+        sys.exit('short or oversized Btrfs export')
     print('exported matching GUI Erase slice: %s (%s, SPIKETEST)' % (device, guid))
 
 

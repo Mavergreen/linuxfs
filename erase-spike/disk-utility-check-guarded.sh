@@ -17,6 +17,15 @@ case "$mode" in
         if [ "$phase" = after ]; then
             [ "$(ntfscat "$img" /erase-check)" = LINUXFS-ERASE ]
         fi ;;
+    btrfs)
+        [ "$(stat -c %s "$img")" = 268394496 ]
+        btrfs check --readonly "$img"
+        btrfs check --readonly --super 1 "$img"
+        if [ "$phase" = after ]; then
+            dst=$(mktemp -d)
+            btrfs restore "$img" "$dst"
+            printf '%s\n' LINUXFS-ERASE | cmp - "$dst/erase-check"
+        fi ;;
     f2fs)
         sh erase-spike/disk-utility-check-f2fs.sh "$img" ;;
     *) exit 2 ;;

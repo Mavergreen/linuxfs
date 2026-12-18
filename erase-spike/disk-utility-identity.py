@@ -8,7 +8,7 @@ scratch = __import__('check-boot-scratch')
 
 def identity():
     scratch.probe.require_guest()
-    name, info = scratch.identify(scratch.marker(), marker_offset=32768)
+    name, info = scratch.identify(scratch.marker(), marker_offset=18432)
     expected_media = 'QEMU HARDDISK LFS' + os.environ['LINUXFS_ERASE_SPIKE_RUN'] + ' Media'
     if info['MediaName'] != expected_media or info.get('Content') != 'GUID_partition_scheme':
         sys.exit('scratch does not have the expected unique model and GPT scheme')
