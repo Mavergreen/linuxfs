@@ -6,7 +6,7 @@ on:
 
 jobs:
   package:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'bfb343c7dc67473cf105fcb17f91797482516046'
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'a6177ea96be0a59c95eca62ea8ddcfca38eeff53'
     runs-on: ubuntu-latest
     timeout-minutes: 100
     permissions:
@@ -34,7 +34,7 @@ jobs:
           b="$RUNNER_TEMP/mm-build"
           export MAVERICKS_BUILD_ROOT="$b" LINUX_HOST_SHARE="$HOME"
           export MAVERICKS_SOURCE_CACHE="$HOME/Library/Caches/mavericks-sources"
-          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9006"
+          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9007"
           sh -x build/linux-host.sh sh build/build-lkl-darwin.sh "$b/built"
           sh build/linux-host.sh sh build/build-formatters.sh "$b/built"
           sh tests/media-test.sh
@@ -63,8 +63,8 @@ jobs:
         install: [clean, upgrade]
         source: [blank]
         include:
-          - {format: btrfs, transport: cli, install: clean, source: previous}
-          - {format: btrfs, transport: gui, install: clean, source: previous}
+          - {format: btrfs, transport: direct, install: clean, source: previous}
+          - {format: btrfs, transport: direct, install: upgrade, source: previous}
     permissions:
       contents: read
       packages: write
@@ -138,7 +138,11 @@ jobs:
             *) exit 1 ;;
           esac
           test -f "$scratch" && test ! -L "$scratch" || exit 1
-          sgdisk --clear "$scratch"
+          if [ "$#" = 1 ]; then
+            sgdisk --clear --set-alignment=1 --new=1:40:524247 --typecode=1:8300 --change-name=1:PREVIOUS "$scratch"
+          else
+            sgdisk --clear "$scratch"
+          fi
           sgdisk --verify "$scratch"
           python3 erase-spike/check-empty-gpt.py "$scratch" "$@"
       - uses: ./.github/mvm-spike
@@ -176,7 +180,7 @@ jobs:
             sh erase-spike/disk-utility-install.sh >erase-spike-out/clean-install.txt 2>&1 || { cat erase-spike-out/clean-install.txt; exit 1; }
             case "$LINUXFS_ERASE_TRANSPORT" in
               gui) sh erase-spike/disk-utility-access.sh ;;
-              cli)
+              cli|direct)
                 sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-cli-f2fs.py erase-spike-out/ui-scratch.txt > erase-spike-out/cli-erase.txt 2>&1 || { cat erase-spike-out/cli-erase.txt; exit 1; }
                 sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-export.py "$LINUXFS_GUI_ERASE_MODE" erase-spike-out/ui-scratch.txt > erase-spike-out/ui-export.txt 2>&1 || { cat erase-spike-out/ui-export.txt; exit 1; }
                 /usr/bin/gzip "erase-spike-out/$LINUXFS_GUI_ERASE_MODE.img" ;;

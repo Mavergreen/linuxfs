@@ -38,6 +38,7 @@ def export(fs, receipt):
                 or info.get('Ejectable') is not False):
             sys.exit('scratch geometry or topology changed during GUI Erase')
 
+    direct = fs == 'btrfs' and os.environ.get('LINUXFS_ERASE_TRANSPORT') == 'direct'
     for _ in range(45):
         require_same_disk()
         try:
@@ -47,7 +48,7 @@ def export(fs, receipt):
             if len(matches) == 1:
                 device = whole + 's' + matches[0]
                 info = probe.plist(['/usr/sbin/diskutil', 'info', '-plist', device])
-                if (info.get('ParentWholeDisk') == name and info.get('VolumeName') == 'SPIKETEST'
+                if (info.get('ParentWholeDisk') == name and (direct or info.get('VolumeName') == 'SPIKETEST')
                         and info.get('DeviceNode') == device):
                     break
         except subprocess.CalledProcessError as error:
@@ -61,7 +62,7 @@ def export(fs, receipt):
     if info.get('MountPoint'):
         subprocess.check_call(['/usr/sbin/diskutil', 'unmount', device])
     require_same_disk()
-    if any(probe.layout(whole, 'after GUI Erase')):
+    if any(probe.layout(whole, 'after direct Erase' if direct else 'after GUI Erase')):
         sys.exit('after-layout capture failed')
     if fs == 'btrfs' and (device != whole+'s1' or len([row for row in rows if 'GPT part -' in row]) != 1 or
             not any(re.match(r'^\s*40\s+524208\s+1\s+GPT part - '+guid+r'\s*$', row) for row in rows)):
@@ -69,6 +70,13 @@ def export(fs, receipt):
     dest = os.path.join('erase-spike-out', fs + '.img')
     source_fd = os.open('/dev/r' + device[5:], os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(source_fd, 'rb') as source:
+        if direct:
+            for pos in (65536, 67108864):
+                source.seek(pos)
+                block = source.read(4096)
+                if len(block) != 4096 or block[64:72] != '_BHRfS_M' or block[299:309] != 'SPIKETEST\0':
+                    sys.exit('replacement label missing')
+            source.seek(0)
         out_fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0644)
         with os.fdopen(out_fd, 'wb') as out:
             shutil.copyfileobj(source, out, 1024 * 1024)
@@ -76,7 +84,7 @@ def export(fs, receipt):
     require_same_disk()
     if fs == 'btrfs' and os.stat(dest).st_size != 268394496:
         sys.exit('short or oversized Btrfs export')
-    print('exported matching GUI Erase slice: %s (%s, SPIKETEST)' % (device, guid))
+    print('exported matching %s Erase slice: %s (%s, SPIKETEST)' % ('direct' if direct else 'GUI', device, guid))
 
 
 if __name__ == '__main__':
