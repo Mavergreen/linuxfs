@@ -1,0 +1,97 @@
+name: Btrfs AHCI dry admission (exclusive open, no writes)
+on:
+  push:
+    branches: [spike/erase-registration]
+    paths:
+      - '.github/workflows/btrfs-dry.yml'
+      - 'erase-spike/btrfs-dry.*'
+      - 'erase-spike/build-btrfs-dry.sh'
+      - 'erase-spike/btrfs-ahci*.py'
+      - 'erase-spike/btrfs-ahci-read.h'
+      - 'erase-spike/btrfs-content-fixture.py'
+      - 'erase-spike/btrfs-device-content.*'
+      - 'erase-spike/check-boot-scratch.py'
+      - 'erase-spike/image-device.py'
+      - 'erase-spike/media*.[ch]'
+
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v7
+        with:
+          repository: Mavergreen/mavericks-vm
+          ref: d8b1ff506d73022ca50640d247bb17824ea03672
+          path: .github/mvm-spike
+          persist-credentials: false
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Build the dry admission probe only
+        run: |
+          set -eu
+          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
+          docker build --progress=plain -t linuxfs-gate0-host build/linux-host
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/build-btrfs-dry.sh scout-bin
+      - name: Create one-time guest credential
+        id: credential
+        run: |
+          set -eu
+          nonce=$(openssl rand -hex 32)
+          echo "::add-mask::$nonce"
+          printf 'nonce=%s\n' "$nonce" >> "$GITHUB_OUTPUT"
+      - name: Install the AHCI supervisor for this boot
+        run: |
+          set -eu
+          command -v sfdisk >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y fdisk; }
+          python3 -B erase-spike/btrfs-ahci-host.py install .github/mvm-spike/scripts/boot.sh
+      - id: guest
+        uses: ./.github/mvm-spike
+        env:
+          LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
+          LINUXFS_ERASE_SPIKE_NONCE: '${{ steps.credential.outputs.nonce }}'
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE'
+          cache-after-prepare: 'false'
+          prepare: |
+            sudo -n -E /usr/bin/python -B -E - <<'PY'
+            import os, re, sys
+            run = os.environ['LINUXFS_ERASE_SPIKE_RUN']
+            nonce = os.environ['LINUXFS_ERASE_SPIKE_NONCE']
+            if not re.match(r'^[0-9]+-[0-9]+\Z', run) or not re.match(r'^[0-9a-f]{64}\Z', nonce):
+                sys.exit('invalid CI guest credential')
+            fd = os.open('/var/db/linuxfs-erase-spike-' + run,
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0600)
+            with os.fdopen(fd, 'w') as stream:
+                stream.write(nonce)
+            PY
+          copyback: 'true'
+          run: |
+            set -eu
+            mkdir -p scout-out
+            /usr/bin/sw_vers > scout-out/mavericks.txt
+            sudo -n -E /usr/bin/python -B -E erase-spike/btrfs-dry.py > scout-out/btrfs-dry.txt 2>&1 || {
+              cat scout-out/btrfs-dry.txt >&2
+              exit 1
+            }
+      - name: Shut down after copyback and verify both views of the launch disk
+        if: always() && steps.guest.outcome != 'skipped'
+        run: |
+          set -eu
+          mkdir -p scout-out
+          trap 'cp "$RUNNER_TEMP/ahci/host.log" scout-out/ahci-host.txt && cat scout-out/ahci-host.txt' EXIT
+          python3 "$RUNNER_TEMP/ahci/btrfs-ahci-host.py" finish
+          grep -Fx 'dry admission passed stale-ID, blank and exact nonblank controls' scout-out/btrfs-dry.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: btrfs-dry
+          path: |
+            scout-out/*.txt
+            scout-bin/btrfs-dry-imports.txt
+          if-no-files-found: warn

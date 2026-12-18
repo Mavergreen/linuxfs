@@ -383,7 +383,7 @@ out:
  * (Mavericks run 50127992745). A live external HFS journal uses a writable
  * block open; an intersecting sibling is independently ruled out by layout.
  * This is not an exclusion of all future uses of the parent. */
-int media_darwin_open_formatter(const char *path)
+static int open_formatter(const char *path, const struct media_node *expected)
 {
 	struct media_node before, held;
 	int fd;
@@ -394,12 +394,16 @@ int media_darwin_open_formatter(const char *path)
 	}
 	fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
 	if (fd < 0) return -1;
-	if (!extent(fd, path, &before) || !before.leaf || !before.scheme) {
+	if (!extent(fd, path, &before) || !before.leaf || !before.scheme ||
+	    (expected && !same_node(before, *expected))) {
 		close(fd);
 		errno = ENOTSUP;
 		return -1;
 	}
-	close(fd);
+	if (close(fd) < 0) return -1;
+#ifdef BTRFS_DRY
+	printf("exclusive open attempt %s\n", path);
+#endif
 	fd = open(path, O_RDWR | O_EXLOCK | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0) return -1;
 	if (!extent(fd, path, &held) || !same_node(before, held) ||
@@ -415,6 +419,66 @@ busy:
 	close(fd);
 	errno = EBUSY;
 	return -1;
+}
+
+#ifdef BTRFS_DRY
+struct dry_snapshot {
+	struct media_node parent, target, peer;
+};
+
+static int snapshot(const struct dry_fixture *f, int fd, struct dry_snapshot *out)
+{
+	struct media_node peers[MOUNT_LIMIT];
+	size_t count;
+	if (!extent(f->parent_fd, f->parent, &out->parent) || out->parent.scheme ||
+	    out->parent.id != f->whole || !extent(fd, f->path, &out->target) ||
+	    out->target.id != f->leaf || out->target.whole != f->whole ||
+	    !out->target.leaf || !out->target.scheme ||
+	    out->target.extent.backing != out->parent.extent.backing ||
+	    out->target.extent.offset != f->base || out->target.extent.length != f->length ||
+	    !slice_inventory(out->target, f->path, peers, &count) || count != 1) return 0;
+	out->peer = peers[0];
+	return out->peer.id == f->sibling && out->peer.leaf &&
+	    out->peer.extent.backing == out->target.extent.backing &&
+	    out->peer.extent.offset == f->sibling_base && out->peer.extent.length == f->length;
+}
+
+static int unchanged(const struct dry_fixture *f, int fd, const struct dry_snapshot *before)
+{
+	struct dry_snapshot now;
+	return snapshot(f, fd, &now) && same_node(before->parent, now.parent) &&
+	    same_node(before->target, now.target) && same_node(before->peer, now.peer);
+}
+
+int media_darwin_dry(const struct dry_fixture *f,
+    int (*check)(const struct dry_fixture *, int), int (*scan)(const struct dry_fixture *, int))
+{
+	struct dry_snapshot before;
+	int fd, status;
+
+	if (!disk_name(f->path, 1)) return 5;
+	fd = open(f->path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0) return 5;
+	status = check(f, fd);
+	if (!status && !snapshot(f, fd, &before)) status = 5;
+	if (close(fd) < 0) return 5;
+	if (status) return status;
+
+	fd = open_formatter(f->path, &before.target);
+	if (fd < 0) { perror("exclusive admission"); return 5; }
+	status = 5;
+	if (check(f, fd) == 0 && unchanged(f, fd, &before)) {
+		status = scan(f, fd);
+		if (slice_layout(fd, f->path, &before.target) != MEDIA_DISJOINT ||
+		    mount_overlap(fd, f->path, 0) != MEDIA_DISJOINT || !usable_gpt_slice(before.target) ||
+		    !unchanged(f, fd, &before) || check(f, fd) != 0) status = 5;
+	}
+	return close(fd) < 0 ? 5 : status;
+}
+#else
+int media_darwin_open_formatter(const char *path)
+{
+	return open_formatter(path, NULL);
 }
 
 int media_darwin_formatter_file(const char *path, int flags, mode_t mode)
@@ -453,3 +517,4 @@ int media_darwin_formatter_file(const char *path, int flags, mode_t mode)
 	errno = error;
 	return -1;
 }
+#endif
