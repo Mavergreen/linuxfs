@@ -4,7 +4,7 @@ set -eu
 run=${LINUXFS_ERASE_SPIKE_RUN:?missing workflow run ID}
 [ "$#" -eq 1 ] || exit 2
 fs=$1
-case "$fs" in ext4|ntfs|f2fs|apfs) ;; *) exit 2 ;; esac
+case "$fs" in ext4|ntfs|f2fs|apfs|btrfs) ;; *) exit 2 ;; esac
 sudo -n -E /usr/bin/python -B -E erase-spike/image-device.py --check-guest
 out="$PWD/erase-spike-out"
 mkdir -p "$out"
@@ -31,7 +31,7 @@ work=$(mktemp -d /var/tmp/erase-invoke.XXXXXX)
 sh erase-spike/stage.sh build/fs-bundles.sh "$work/bundles" "$fs"
 pb=/usr/libexec/PlistBuddy
 case "$fs" in
-        ext4|f2fs) guid=0FC63DAF-8483-4772-8E79-3D69D8477DE4 ;;
+        ext4|f2fs|btrfs) guid=0FC63DAF-8483-4772-8E79-3D69D8477DE4 ;;
         ntfs) guid=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7 ;;
         apfs) guid=7C3457EF-0000-11AA-AA11-00306543ECAC ;;
     esac
