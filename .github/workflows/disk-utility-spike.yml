@@ -6,16 +6,16 @@ on:
 
 jobs:
   inspect:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == '387420df152fec56cef8b2739004d1568f744001'
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'd1d7a4d75af6e1f0d402fcddd089ff2c33883626'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         transport: [gui, cli]
-        format: [ntfs]
+        format: [ext4, ntfs, f2fs]
         install: [clean, upgrade]
-        source: [previous]
+        source: [blank, previous]
     permissions:
       actions: read
       contents: read
@@ -35,11 +35,11 @@ jobs:
           name: linuxfs-clean-package
           path: dist
           github-token: ${{ github.token }}
-          run-id: 50296816682
+          run-id: 50316167540
       - name: Require the exact tested package
         run: |
           cd dist
-          echo "ef814d9fce4708ff9755749611a6a17be73349d41a8812c06335de278045bff4  linuxfs-6.18.0.20261205-mavericks.9007.pkg" | sha256sum -c
+          echo "1e0e688456f5275851ca10884a6f3ffbc99d8c080bcb52bcceaf1a01ba02a36a  linuxfs-6.18.0.20261205-mavericks.9008.pkg" | sha256sum -c
       - name: Fetch only the pinned macFUSE and Recaulk prerequisites
         run: |
           set -eu
@@ -110,7 +110,7 @@ jobs:
           LINUXFS_ERASE_TRANSPORT: ${{ matrix.source == 'blank' && matrix.transport || (matrix.transport == 'gui' && 'gui-volume' || 'volume') }}
           LINUXFS_PRIOR_HASH: '${{ env.PRIOR_HASH }}'
           LINUXFS_INSTALL_MODE: '${{ matrix.install }}'
-          LINUXFS_GUI_PACKAGE_VERSION: '6.18.0.20261205-mavericks.9007'
+          LINUXFS_GUI_PACKAGE_VERSION: '6.18.0.20261205-mavericks.9008'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
           envs: 'LINUXFS_PRIOR_HASH LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_GUI_ERASE_MODE LINUXFS_GUI_PACKAGE_VERSION LINUXFS_ERASE_TRANSPORT LINUXFS_INSTALL_MODE'
@@ -143,7 +143,10 @@ jobs:
             mkdir -p erase-spike-out
             sh deps/install.sh >erase-spike-out/prerequisites.txt 2>&1 || { cat erase-spike-out/prerequisites.txt; exit 1; }
             sh erase-spike/disk-utility-install.sh >erase-spike-out/clean-install.txt 2>&1 || { cat erase-spike-out/clean-install.txt; exit 1; }
-            sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-identity.py "$LINUXFS_ERASE_SPIKE_RUN" measure > erase-spike-out/geometry.txt 2>&1 || { cat erase-spike-out/geometry.txt; exit 1; }
+            case "$LINUXFS_ERASE_TRANSPORT" in
+              volume|gui-volume)
+                sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-identity.py "$LINUXFS_ERASE_SPIKE_RUN" measure > erase-spike-out/geometry.txt 2>&1 || { cat erase-spike-out/geometry.txt; exit 1; } ;;
+            esac
             case "$LINUXFS_ERASE_TRANSPORT" in
               gui|gui-volume) sh erase-spike/disk-utility-access.sh ;;
               cli|volume)
@@ -168,7 +171,7 @@ jobs:
               cat "erase-spike-out/$variant-check.txt" >&2
               exit 1
             }
-            LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/ci-check-prior.sh "$ERASE_FORMAT" "erase-spike-out/$variant.linux-check.img" "$phase"
+            LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/ci-check-prior.sh "$ERASE_FORMAT" "erase-spike-out/$variant.linux-check.img" "$phase" >> "erase-spike-out/$variant-check.txt"
             cat "erase-spike-out/$variant-check.txt"
           done
           original=$(blkid -p -s UUID -o value erase-spike-out/$ERASE_FORMAT.linux-check.img)
