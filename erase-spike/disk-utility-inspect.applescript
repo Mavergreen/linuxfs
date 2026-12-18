@@ -11,7 +11,7 @@ on run
             set formatName to "Linux ext4 (linuxfs)"
         else if testMode is "ntfs" then
             set formatName to "Windows NTFS (linuxfs)"
-        else if testMode is "btrfs" then
+        else if testMode is "btrfs" or testMode is "btrfs-volume" then
             set formatName to "Linux btrfs (linuxfs)"
         else if testMode is "f2fs" then
             set formatName to "Linux F2FS (linuxfs)"
@@ -20,6 +20,10 @@ on run
         end if
         set modelName to "QEMU HARDDISK LFS" & attemptID & " Media"
         set expectedLabel to "268.4 MB " & modelName
+        if testMode is "btrfs-volume" then
+            set expectedLabel to "PREVIOUS"
+            set modelName to "PREVIOUS"
+        end if
         with timeout of 110 seconds
             tell application "System Events"
                 tell process "Disk Utility"
@@ -162,27 +166,43 @@ on inspectFormatOptions(diskWindow, formatName)
     return reportText
 end inspectFormatOptions
 
-on requireLiveIdentity(parentPath, attemptID)
+on requireLiveIdentity(parentPath, attemptID, expectedLabel)
     set guardPath to parentPath & "/../erase-spike/disk-utility-identity.py"
     set beforeIdentity to do shell script "/bin/cat " & quoted form of (parentPath & "/ui-scratch.txt")
-    set liveIdentity to do shell script "/usr/bin/sudo -n /usr/bin/python -B -E " & quoted form of guardPath & " " & quoted form of attemptID
+    set extraArg to ""
+    if expectedLabel is "PREVIOUS" then set extraArg to " volume"
+    set liveIdentity to do shell script "/usr/bin/sudo -n /usr/bin/python -B -E " & quoted form of guardPath & " " & quoted form of attemptID & extraArg
     if not my exactText(liveIdentity, beforeIdentity) then error "scratch identity changed before a GUI action"
 end requireLiveIdentity
 
-on requireScratchSelection(modelName, expectedLabel)
+on requireScratchSelection(modelName, expectedLabel, attemptID)
     tell application "System Events" to tell process "Disk Utility"
         if (count windows) is not 1 then error "unexpected Disk Utility window count"
-        if not my exactText(name of window 1, modelName) then error "unexpected Disk Utility title before a GUI action"
+        if not my exactText(name of window 1, modelName) then error "unexpected Disk Utility title " & (name of window 1)
         set diskOutline to outline 1 of scroll area 1 of splitter group 1 of window 1
         set selectedRows to (get rows of diskOutline whose selected is true)
         if (count selectedRows) is not 1 then error "expected only one selected row"
         if not my exactText(value of static text 1 of item 1 of selectedRows, expectedLabel) then error "wrong disk selected before a GUI action"
+        if expectedLabel is "PREVIOUS" then
+            set parentLabel to "268.4 MB QEMU HARDDISK LFS" & attemptID & " Media"
+            set volumeCount to 0
+            repeat with i from 1 to (count rows of diskOutline)
+                if exists static text 1 of row i of diskOutline then
+                    if my exactText(value of static text 1 of row i of diskOutline, expectedLabel) then
+                        set volumeCount to volumeCount + 1
+                        if i < 2 then error "missing scratch parent"
+                        if not my exactText(value of static text 1 of row (i - 1) of diskOutline, parentLabel) then error "wrong scratch parent"
+                    end if
+                end if
+            end repeat
+            if volumeCount is not 1 then error "ambiguous scratch volume"
+        end if
     end tell
 end requireScratchSelection
 
 on requestConfirmation(parentPath, attemptID, modelName, expectedLabel, formatName)
-    my requireLiveIdentity(parentPath, attemptID)
-    my requireScratchSelection(modelName, expectedLabel)
+    my requireLiveIdentity(parentPath, attemptID, expectedLabel)
+    my requireScratchSelection(modelName, expectedLabel, attemptID)
     tell application "System Events" to tell process "Disk Utility"
         if exists sheet 1 of window 1 then error "unexpected pre-existing Disk Utility sheet"
         set eraseGroup to tab group 1 of splitter group 1 of window 1
@@ -197,9 +217,10 @@ on requestConfirmation(parentPath, attemptID, modelName, expectedLabel, formatNa
 end requestConfirmation
 
 on checkConfirmation(parentPath, attemptID, modelName, expectedLabel, performClick)
-    my requireLiveIdentity(parentPath, attemptID)
-    my requireScratchSelection(modelName, expectedLabel)
+    my requireLiveIdentity(parentPath, attemptID, expectedLabel)
+    my requireScratchSelection(modelName, expectedLabel, attemptID)
     set expectedPrompt to "Are you sure you want to erase the disk “" & modelName & "”?"
+    if expectedLabel is "PREVIOUS" then set expectedPrompt to "Are you sure you want to erase the volume “PREVIOUS”?"
     tell application "System Events" to tell process "Disk Utility"
         if (count sheets of window 1) is not 1 then error "unexpected confirmation sheet count"
         set eraseSheet to sheet 1 of window 1
@@ -207,7 +228,7 @@ on checkConfirmation(parentPath, attemptID, modelName, expectedLabel, performCli
         repeat with textElement in (get static texts of eraseSheet)
             if my exactText(value of textElement, expectedPrompt) then set promptMatches to promptMatches + 1
         end repeat
-        if promptMatches is not 1 then error "confirmation does not name the exact scratch disk"
+        if promptMatches is not 1 then error "unexpected confirmation " & my describeChildren(eraseSheet, 0)
         set confirmButtons to {}
         repeat with sheetButton in (get buttons of eraseSheet)
             if (enabled of sheetButton is true) and my exactText(name of sheetButton, "Erase") then set end of confirmButtons to contents of sheetButton

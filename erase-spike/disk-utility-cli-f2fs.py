@@ -44,6 +44,9 @@ def replace(name, before):
                 sys.exit('prior Btrfs headers missing')
     if verify():
         sys.exit('prior slice remounted')
+    if os.environ['LINUXFS_ERASE_TRANSPORT'] == 'volume':
+        return subprocess.call(['/usr/sbin/diskutil', 'eraseVolume', 'btrfs', 'SPIKETEST', device],
+                               stdin=open('/dev/null'), close_fds=True)
     adapter = '/System/Library/Filesystems/macfuse_btrfs.fs/Contents/Resources/newfs_linuxfs_btrfs'
     subprocess.check_call([adapter, '-v', 'SPIKETEST', raw], stdin=open('/dev/null'), close_fds=True)
     verify()
@@ -73,7 +76,7 @@ def run(receipt_path):
         if binding.identity() != before:
             sys.exit('fixed scratch changed immediately before CLI Erase')
         transport = os.environ['LINUXFS_ERASE_TRANSPORT']
-        if transport == 'direct':
+        if transport in ('direct','volume'):
             return replace(name, before)
         if transport != 'cli':
             sys.exit('unexpected CLI transport')

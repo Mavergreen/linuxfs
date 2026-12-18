@@ -14,7 +14,13 @@ scratch_identity "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-app-identity.txt"
 printf '%s' "$LINUXFS_ERASE_SPIKE_RUN" > "$out/ui-run.txt"
 mode=${LINUXFS_GUI_ERASE_MODE:?missing test format}
 case "$mode" in ext4|ntfs|f2fs|btrfs) ;; *) exit 2 ;; esac
-printf '%s' "$mode" > "$out/ui-mode.txt"
+case "${LINUXFS_ERASE_TRANSPORT:?}" in
+    gui-volume)
+        [ "$mode" = btrfs ]
+        printf '%s' btrfs-volume > "$out/ui-mode.txt" ;;
+    gui) printf '%s' "$mode" > "$out/ui-mode.txt" ;;
+    *) exit 2 ;;
+esac
 # Read the installed formatter tools. Do not replace any package payload.
 fsroot=/System/Library/Filesystems
 "$fsroot/macfuse_ext4.fs/Contents/Resources/mke2fs" -V > "$out/ui-formatter-versions.txt" 2>&1

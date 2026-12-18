@@ -5,67 +5,19 @@ on:
     paths: ['.github/workflows/disk-utility-spike.yml', 'erase-spike/disk-utility-*', 'tests/package-test.sh']
 
 jobs:
-  package:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'a6177ea96be0a59c95eca62ea8ddcfca38eeff53'
-    runs-on: ubuntu-latest
-    timeout-minutes: 100
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.package.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: Mavergreen/shipyard/.github/actions/install@v1
-      - uses: actions/cache@v6
-        with:
-          path: ~/Library/Caches/mavericks-sources/linux-*.tar.gz
-          key: lkl-source-${{ hashFiles('components/lkl/version') }}
-      - name: Build the public Linux container without runner registry credentials
-        run: |
-          set -eu
-          cfg=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
-          DOCKER_CONFIG="$cfg" docker build --progress=plain -t linuxfs-gate0-host build/linux-host
-          printf 'DOCKER_CONFIG=%s\n' "$cfg" >> "$GITHUB_ENV"
-      - name: Build and package the full product without publishing
-        id: package
-        run: |
-          set -eu
-          b="$RUNNER_TEMP/mm-build"
-          export MAVERICKS_BUILD_ROOT="$b" LINUX_HOST_SHARE="$HOME"
-          export MAVERICKS_SOURCE_CACHE="$HOME/Library/Caches/mavericks-sources"
-          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9007"
-          sh -x build/linux-host.sh sh build/build-lkl-darwin.sh "$b/built"
-          sh build/linux-host.sh sh build/build-formatters.sh "$b/built"
-          sh tests/media-test.sh
-          sh tests/formatters-test.sh
-          sh tests/package-test.sh
-          sh build/stage.sh --built "$b/built" --out "$b/stage" --version "$version"
-          sh build/build-updater.sh "$version" "$b/updater/linuxfs-updater.app"
-          sh build/package.sh --stage "$b/stage" --updater-app "$b/updater/linuxfs-updater.app" --version "$version" --out "$b/dist"
-          (cd "$b/dist"; sha256sum "linuxfs-$version.pkg" > SHA256SUMS)
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: linuxfs-clean-package
-          path: ${{ runner.temp }}/mm-build/dist/
-          if-no-files-found: error
   inspect:
-    if: github.run_attempt == 1
-    needs: package
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'dbf4107e1104eadebb893d739501c6980e28a657'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        transport: [gui, cli]
+        transport: [volume, gui-volume]
         format: [btrfs]
         install: [clean, upgrade]
-        source: [blank]
-        include:
-          - {format: btrfs, transport: direct, install: clean, source: previous}
-          - {format: btrfs, transport: direct, install: upgrade, source: previous}
+        source: [previous]
     permissions:
+      actions: read
       contents: read
       packages: write
     steps:
@@ -79,7 +31,15 @@ jobs:
           persist-credentials: false
       - uses: Mavergreen/shipyard/.github/actions/install@v1
       - uses: actions/download-artifact@v8
-        with: { name: linuxfs-clean-package, path: dist }
+        with:
+          name: linuxfs-clean-package
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: 50296816682
+      - name: Require the exact tested package
+        run: |
+          cd dist
+          echo "ef814d9fce4708ff9755749611a6a17be73349d41a8812c06335de278045bff4  linuxfs-6.18.0.20261205-mavericks.9007.pkg" | sha256sum -c
       - name: Fetch only the pinned macFUSE and Recaulk prerequisites
         run: |
           set -eu
@@ -152,7 +112,7 @@ jobs:
           LINUXFS_GUI_ERASE_MODE: '${{ matrix.format }}'
           LINUXFS_ERASE_TRANSPORT: '${{ matrix.transport }}'
           LINUXFS_INSTALL_MODE: '${{ matrix.install }}'
-          LINUXFS_GUI_PACKAGE_VERSION: '${{ needs.package.outputs.version }}'
+          LINUXFS_GUI_PACKAGE_VERSION: '6.18.0.20261205-mavericks.9007'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
           envs: 'LINUXFS_ERASE_SPIKE_RUN LINUXFS_ERASE_SPIKE_NONCE LINUXFS_GUI_ERASE_MODE LINUXFS_GUI_PACKAGE_VERSION LINUXFS_ERASE_TRANSPORT LINUXFS_INSTALL_MODE'
@@ -179,8 +139,8 @@ jobs:
             sh deps/install.sh >erase-spike-out/prerequisites.txt 2>&1 || { cat erase-spike-out/prerequisites.txt; exit 1; }
             sh erase-spike/disk-utility-install.sh >erase-spike-out/clean-install.txt 2>&1 || { cat erase-spike-out/clean-install.txt; exit 1; }
             case "$LINUXFS_ERASE_TRANSPORT" in
-              gui) sh erase-spike/disk-utility-access.sh ;;
-              cli|direct)
+              gui-volume) sh erase-spike/disk-utility-access.sh ;;
+              volume)
                 sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-cli-f2fs.py erase-spike-out/ui-scratch.txt > erase-spike-out/cli-erase.txt 2>&1 || { cat erase-spike-out/cli-erase.txt; exit 1; }
                 sudo -n -E /usr/bin/python -B -E erase-spike/disk-utility-export.py "$LINUXFS_GUI_ERASE_MODE" erase-spike-out/ui-scratch.txt > erase-spike-out/ui-export.txt 2>&1 || { cat erase-spike-out/ui-export.txt; exit 1; }
                 /usr/bin/gzip "erase-spike-out/$LINUXFS_GUI_ERASE_MODE.img" ;;
