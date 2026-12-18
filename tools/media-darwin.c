@@ -417,6 +417,55 @@ busy:
 	return -1;
 }
 
+/* Resolve the held descriptor independently of the BSD name. The
+ * 10.9.5 lock observation in run 50288384590 matched these registry IDs. */
+static int unique_path(const char *path, io_registry_entry_t resolved)
+{
+    io_iterator_t iter;
+    io_service_t media;
+    int matches = 0, found = 0;
+    if (IOServiceGetMatchingServices(kIOMasterPortDefault, IOServiceMatching("IOMedia"),
+                                     &iter) != KERN_SUCCESS)
+        return 0;
+    while ((media = IOIteratorNext(iter))) {
+        io_string_t candidate;
+        if (IORegistryEntryInPlane(media, kIODeviceTreePlane)) {
+            kern_return_t rc = IORegistryEntryGetPath(media, kIODeviceTreePlane, candidate);
+            if (rc != KERN_SUCCESS) {
+                fprintf(stderr, "device-tree path query failed kr=%d\n", rc);
+                IOObjectRelease(media);
+                IOObjectRelease(iter);
+                return 0;
+            }
+            if (!strcmp(path, candidate)) {
+                matches++;
+                found |= IOObjectIsEqualTo(media, resolved);
+            }
+        }
+        IOObjectRelease(media);
+    }
+    int valid = IOIteratorIsValid(iter);
+    IOObjectRelease(iter);
+    return valid && matches == 1 && found;
+}
+
+static int firmware_matches(int fd, uint64_t expected)
+{
+    dk_firmware_path_t fw;
+    char path[sizeof fw.path + 20];
+    uint64_t id;
+    memset(&fw, 0, sizeof fw);
+    if (ioctl(fd, DKIOCGETFIRMWAREPATH, &fw) ||
+        !memchr(fw.path,0,sizeof fw.path) || fw.path[0]!='/' || !fw.path[1]) return 0;
+    snprintf(path,sizeof path,"IODeviceTree:%s",fw.path);
+    io_registry_entry_t entry = IORegistryEntryFromPath(kIOMasterPortDefault,path);
+    if (!entry) return 0;
+    int ok = IOObjectConformsTo(entry,"IOMedia") && unique_path(path,entry) &&
+        IORegistryEntryGetRegistryEntryID(entry,&id)==KERN_SUCCESS && id && id==expected;
+    IOObjectRelease(entry);
+    return ok;
+}
+
 int media_darwin_bind(int fd, const char *path, struct media_binding *binding)
 {
     struct media_node node;
@@ -427,6 +476,7 @@ int media_darwin_bind(int fd, const char *path, struct media_binding *binding)
         !extent(fd, path, &node) || !node.scheme || !node.leaf ||
         ioctl(fd, DKIOCGETBLOCKSIZE, &logical) || logical != 512 ||
         ioctl(fd, DKIOCGETPHYSICALBLOCKSIZE, &physical) || physical != 512 ||
+        !firmware_matches(fd,node.id) ||
         slice_layout(fd, path, &node) != MEDIA_DISJOINT ||
         mount_overlap(fd, path, 0) != MEDIA_DISJOINT || !usable_gpt_slice(node)) return 0;
     *binding = (struct media_binding){node.extent,node.id,node.whole,node.scheme,node.rdev};

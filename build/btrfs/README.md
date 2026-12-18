@@ -10,6 +10,14 @@ most recent overlapping writes in a bounded in-memory log. Generation must finis
 close its duplicate before the caller can replay any operations. The generator accepts
 one invocation per process. The dry test binary exports to a pipe only.
 
+For a nonblank input, source.c checks both superblocks, both copies of the chunk and
+root leaves, and the paired top-level nodes for extent, device, filesystem and checksum
+trees. device-extents.h requires a one-to-one match with the chunk stripes. Erase
+requires an exclusive held descriptor in addition to these checks. All reads used for
+recognition match the initial SHA-256 scan. Only fixed, sequential slice-relative
+addresses are used for clearing. Never pass untrusted metadata offsets to a write.
+This single-process formatter is serialized and its static buffers are non-reentrant.
+
 Run these checks from the repository root. The first command runs on Mavericks with the
 Linux build container available and three absolute paths visible under /Users.
 The other commands use the usual project test prerequisites.

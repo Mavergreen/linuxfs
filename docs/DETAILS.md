@@ -54,13 +54,21 @@ check is not a general-purpose disk lock: it does not prevent every read of the 
 undo partitioning Disk Utility performs before it calls the formatter. The mount daemon does not use this writer
 policy.
 
-The Btrfs candidate requests Linux Filesystem Data and accepts only a completely zero-filled
-partition with 512-byte logical and physical sectors. The size must be a multiple of 4096 bytes
-from 268,394,496 bytes through 64 GiB. It builds a fresh single-device filesystem in memory,
-replays the ordered writes and flushes on the held raw descriptor, and compares the complete
-slice with the generated image. Failure after writing begins can leave a partial filesystem.
-**A formatter refusal cannot undo GPT changes made before the formatter ran.** Existing-data
-Erase, clean and upgrade installs, and Disk Utility behavior still require qualification.
+The Btrfs candidate requests Linux Filesystem Data. The raw slice needs 512-byte logical
+and physical sectors, a unique firmware identity, and a size divisible by 4096 bytes
+from 268,394,496 bytes through 64 GiB. It accepts a completely blank slice or a restricted
+single-device Btrfs layout. Existing Btrfs requires matching CRC32C superblocks, a
+single-leaf chunk tree with local data and duplicated metadata, consistent device extents,
+and matching root blocks. These checks can reject healthy volumes with other layouts.
+They do not check every file. Other source filesystems are unsupported.
+
+The formatter generates the filesystem in memory before changing the slice. It hashes
+the current contents, verifies source metadata and rechecks each affected chunk before
+clearing it. It then verifies blankness, replays the ordered writes and flushes on the
+held descriptor, and compares the entire slice with the generated image. Full scans
+can take time. This operation provides no secure deletion guarantee. Failure after writing
+begins can leave a partial filesystem. **A refusal cannot undo GPT changes made before
+the formatter ran.**
 
 The native formatter sources and checksums are pinned under `components/` in the version files
 for e2fsprogs, ntfs-3g, f2fs-tools and btrfs-progs. `build/build-formatters.sh` builds them without the optional filesystem

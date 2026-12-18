@@ -12,5 +12,6 @@ struct slice_io {
     ssize_t (*write)(void *, const void *, size_t, off_t);
     int (*flush)(void *);
 };
-int btrfs_write_blank(const struct slice_io *io, const char *label);
+int btrfs_single_source(const struct slice_io *io);
+int btrfs_erase(const struct slice_io *io, const char *label);
 #endif
