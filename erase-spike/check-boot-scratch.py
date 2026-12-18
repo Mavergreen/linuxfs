@@ -49,7 +49,7 @@ def identify(marker, marker_offset=4096, read_size=512):
 
 def registry_id(name):
     output = subprocess.check_output(['/usr/sbin/ioreg', '-r', '-c', 'IOMedia', '-d', '1', '-l', '-w', '0'])
-    entries = re.split(r'(?m)(?=^\+-o )', output)
+    entries = re.split(r'(?m)^\+-o ', output)
     matches = [re.search(r'<class IOMedia, id (0x[0-9a-f]+),', entry) for entry in entries
                if re.search(r'^\s*"BSD Name" = "%s"\s*$' % name, entry, re.M)]
     if len(matches) != 1 or not matches[0]:
