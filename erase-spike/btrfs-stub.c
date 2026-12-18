@@ -1,5 +1,5 @@
-/* Read-only observer called by the refusing stub, never a formatter. */
-#include "stub-extent.inc"
+/* Dry exclusive probe called by the refusing stub, never a formatter. */
+#include "media-darwin.c"
 #include "btrfs-ahci-read.h"
 #include "btrfs-stub-scan.h"
 #include <zlib.h>
@@ -68,18 +68,43 @@ static int identify(int fd, const char *path, uint64_t base, uint64_t size,
         (base ? node->scheme && node->leaf && id!=whole : !node->scheme && id==whole);
 }
 
+static int alias_control(const char *block, uint64_t expected, int held)
+{
+    uint64_t id;
+    int fd=open(block,READ_FLAGS);
+    if (fd<0) return held && errno==EBUSY;
+    int ok=!held && inspect(fd,0,START,LENGTH,&id) && id==expected;
+    return !close(fd) && ok;
+}
+
+static int admitted(int disk, const char *parent, struct media_node whole,
+                    int fd, const char *leaf, struct media_node child,
+                    const char *block, unsigned char *edges)
+{
+    struct media_node now, peers[MOUNT_LIMIT];
+    size_t count;
+    int flags=fcntl(fd,F_GETFL);
+    return flags>=0 && (flags&O_ACCMODE)==O_RDWR &&
+        identify(disk,parent,0,DISK_BYTES,whole.id,&now) && same_node(whole,now) &&
+        identify(fd,leaf,START,LENGTH,whole.id,&now) && same_node(child,now) &&
+        slice_inventory(child,leaf,peers,&count) && !count &&
+        mount_overlap(fd,leaf,0)==MEDIA_DISJOINT && gpt(disk,edges,1) &&
+        alias_control(block,child.id,1);
+}
+
 int main(int argc, char **argv)
 {
-    char name[13], parent[32], leaf[40];
+    char name[13], parent[32], leaf[40], block[40];
     uint64_t id;
     if (argc!=5 || strcmp(argv[2],"-v") || strcmp(argv[3],"SPIKETEST") ||
         !target(argv[1],name,&id)) return 2;
     snprintf(parent,sizeof parent,"/dev/r%s",name);
     snprintf(leaf,sizeof leaf,"%ss1",parent);
+    snprintf(block,sizeof block,"/dev/%ss1",name);
     if (strcmp(leaf,argv[4])) return 2;
     int disk=open(parent,READ_FLAGS);
     if (disk<0) return 3;
-    struct media_node whole, child, after;
+    struct media_node whole, child;
     struct observation o;
     static unsigned char edges[START*2];
     int status=0, slice=-1;
@@ -88,18 +113,22 @@ int main(int argc, char **argv)
     else if ((slice=open(leaf,READ_FLAGS))<0) status=6;
     else if (!identify(slice,leaf,START,LENGTH,id,&child) ||
              child.extent.backing!=whole.extent.backing) status=7;
-    else if (!compare_views(disk,slice,&o)) status=8;
-    else if (!identify(slice,leaf,START,LENGTH,id,&after) ||
-             !same_node(child,after)) status=9;
-    else if (!gpt(disk,edges,1)) status=10;
-    else if (!identify(disk,parent,0,DISK_BYTES,id,&after) ||
-             !same_node(whole,after)) status=11;
-    if (slice>=0 && close(slice) && !status) status=12;
-    if (close(disk) && !status) status=13;
+    if (slice>=0 && close(slice)) status=8;
+    if (!status && !alias_control(block,child.id,0)) status=9;
+    if (!status) {
+        slice=open_formatter(leaf,&child);
+        if (slice<0) status=10;
+        else if (!admitted(disk,parent,whole,slice,leaf,child,block,edges)) status=11;
+        else if (!compare_views(disk,slice,&o) || o.nonzero) status=12;
+        else if (!admitted(disk,parent,whole,slice,leaf,child,block,edges)) status=13;
+        if (slice>=0 && close(slice)) status=14;
+        if (!status && !alias_control(block,child.id,0)) status=15;
+    }
+    if (close(disk)) status=16;
     if (status) return status;
-    printf("slice-observation %s %s %#" PRIx64 " %#" PRIx64 " %d %d %u %d %d ",
+    printf("locked-blank %s %s %#" PRIx64 " %#" PRIx64 " %d %d %u %d %d ",
            argv[1],leaf,id,child.id,START,LENGTH,o.nonzero,o.first,o.last);
     for (size_t i=0;i<sizeof o.hash;++i) printf("%02x",o.hash[i]);
     puts("");
-    return fflush(stdout) || ferror(stdout) ? 14 : 0;
+    return fflush(stdout) || ferror(stdout) ? 17 : 0;
 }

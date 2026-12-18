@@ -1,4 +1,4 @@
-name: Btrfs slice identity and content at formatter entry (refusing stub)
+name: Btrfs dry exclusive admission at formatter entry (refusing stub)
 on:
   push:
     branches: [spike/erase-registration]
@@ -6,7 +6,7 @@ on:
 
 jobs:
   measure:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'd64ab57a3cf74604aee510296a4e403234a8700d'
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == '534dcbe2375a00dc24385b60c0149fdd14aec22b'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -22,10 +22,11 @@ jobs:
           path: .github/mvm-spike
           persist-credentials: false
       - uses: Mavergreen/shipyard/.github/actions/install@v1
-      - name: Build the read-only observer
+      - name: Build the dry exclusive observer
         run: |
           set -eu
           export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
+          python3 -B erase-spike/test-btrfs-lock.py
           docker build --progress=plain -t linuxfs-gate0-host build/linux-host
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh erase-spike/build-btrfs-stub.sh scout-bin
       - name: Create one-time guest credential

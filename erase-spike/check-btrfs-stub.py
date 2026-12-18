@@ -1,4 +1,4 @@
-"""Verify a read-only formatter-time observation against independent guest records."""
+"""Verify a dry exclusive formatter-time observation against independent guest records."""
 import hashlib
 from pathlib import Path
 import sys
@@ -16,9 +16,9 @@ def check(run, guard, log, receipt):
     after = one(r'^after identity (disk[0-9]+) (0x[0-9a-f]+) (0x[0-9a-f]+)$', log)
     if (name, parent) != after[:2] or leaf != name+'s1':
         raise ValueError('changed parent')
-    if receipt.count('slice-observation ') != 1 or 'observer failed' in receipt:
+    if receipt.count('locked-blank ') != 1 or 'observer failed' in receipt:
         raise ValueError('missing, failed or duplicate observation')
-    fields = one(r'slice-observation (.+)$', receipt).split()
+    fields = one(r'locked-blank (.+)$', receipt).split()
     if len(fields) != 10 or fields[:2] != [run, '/dev/r'+leaf]:
         raise ValueError('stale or misdirected observation')
     ids = [int(i,16) for i in fields[2:4]]
@@ -34,13 +34,8 @@ def check(run, guard, log, receipt):
     chunk = bytes(1 << 20)
     for offset in range(0,LENGTH,len(chunk)):
         zero.update(chunk[:LENGTH-offset])
-    if (count==0) != (digest==zero.hexdigest()):
-        raise ValueError('digest and blank observation disagree')
-    if count==0:
-        if (first,last)!=(-1,-1):
-            raise ValueError('inconsistent blank result')
-    elif not (0<=first<=last<LENGTH and 1<=count<=last-first+1 and (count==1)==(first==last)):
-        raise ValueError('invalid nonzero range')
+    if (count, first, last) != (0, -1, -1) or digest != zero.hexdigest():
+        raise ValueError('held slice was not verified blank')
     return leaf, count, first, last, digest
 
 
