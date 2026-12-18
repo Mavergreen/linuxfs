@@ -6,7 +6,7 @@ on:
 
 jobs:
   package:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == '120f1f69efb37d82df093bfbbd95749b55b6e41b'
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'bfb343c7dc67473cf105fcb17f91797482516046'
     runs-on: ubuntu-latest
     timeout-minutes: 100
     permissions:
@@ -34,7 +34,7 @@ jobs:
           b="$RUNNER_TEMP/mm-build"
           export MAVERICKS_BUILD_ROOT="$b" LINUX_HOST_SHARE="$HOME"
           export MAVERICKS_SOURCE_CACHE="$HOME/Library/Caches/mavericks-sources"
-          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9005"
+          version="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.9006"
           sh -x build/linux-host.sh sh build/build-lkl-darwin.sh "$b/built"
           sh build/linux-host.sh sh build/build-formatters.sh "$b/built"
           sh tests/media-test.sh
@@ -61,6 +61,10 @@ jobs:
         transport: [gui, cli]
         format: [btrfs]
         install: [clean, upgrade]
+        source: [blank]
+        include:
+          - {format: btrfs, transport: cli, install: clean, source: previous}
+          - {format: btrfs, transport: gui, install: clean, source: previous}
     permissions:
       contents: read
       packages: write
@@ -91,6 +95,22 @@ jobs:
           old=linuxfs-6.18.0.20261205-mavericks.8.pkg
           curl --fail --location --retry 2 --output "dist/$old" "https://github.com/Mavergreen/linuxfs/releases/download/6.18.0.20261205-mavericks.8/$old"
           printf '%s  %s\n' df56935b84a3e7b38a8ee9e0ecc27f39be079499b0242336990a2b68efafa93e "dist/$old" | sha256sum -c
+      - name: Generate an independent populated Btrfs fixture
+        if: matrix.source == 'previous'
+        run: |
+          set -eu
+          export DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/linuxfs-docker.XXXXXX")
+          docker build --progress=plain -t linuxfs-gate0-host build/linux-host
+          docker run --rm --network none linuxfs-gate0-host sh -ec '
+            cd /tmp
+            mkdir payload
+            echo PREVIOUS-BTRFS-VOLUME >payload/previous.txt
+            truncate -s 268394496 prior.img
+            mkfs.btrfs -q -L PREVIOUS -m dup -d single --rootdir payload prior.img >&2
+            btrfs check --readonly prior.img >&2
+            cat prior.img' > "$RUNNER_TEMP/prior.img"
+          test "$(blkid -p -s LABEL -o value "$RUNNER_TEMP/prior.img")" = PREVIOUS
+          LC_ALL=C grep -aFq PREVIOUS-BTRFS-VOLUME "$RUNNER_TEMP/prior.img"
       - name: Create one-time guest credential
         id: credential
         run: |
@@ -106,11 +126,21 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq gdisk
           scratch="$RUNNER_TEMP/linuxfs-fixed-scratch.raw"
-          python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$scratch" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --gpt-gap
+          set -- .github/mvm-spike/scripts/boot.sh "$scratch" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          case '${{ matrix.source }}' in
+            previous)
+              digest=$(sha256sum "$RUNNER_TEMP/prior.img")
+              python3 erase-spike/boot-scratch.py "$@" --previous-btrfs < "$RUNNER_TEMP/prior.img"
+              set -- "${digest%% *}" ;;
+            blank)
+              python3 erase-spike/boot-scratch.py "$@" --gpt-gap
+              set -- ;;
+            *) exit 1 ;;
+          esac
           test -f "$scratch" && test ! -L "$scratch" || exit 1
           sgdisk --clear "$scratch"
           sgdisk --verify "$scratch"
-          python3 erase-spike/check-empty-gpt.py "$scratch"
+          python3 erase-spike/check-empty-gpt.py "$scratch" "$@"
       - uses: ./.github/mvm-spike
         env:
           LINUXFS_ERASE_SPIKE_RUN: '${{ github.run_id }}-${{ github.run_attempt }}'
@@ -174,11 +204,23 @@ jobs:
           restored=$(blkid -p -s UUID -o value erase-spike-out/btrfs-roundtrip.linux-check.img)
           test -n "$original"
           test "$original" = "$restored"
+          if [ '${{ matrix.source }}' = previous ]; then
+            old=$(blkid -p -s UUID -o value "$RUNNER_TEMP/prior.img")
+            test -n "$old"
+            test "$old" != "$original"
+            printf '%s\n' "$old" > erase-spike-out/previous-uuid.txt
+            python3 - <<'PY'
+          from pathlib import Path
+          for image in Path("erase-spike-out").glob("*.linux-check.img"):
+              if b"PREVIOUS-BTRFS-VOLUME" in image.read_bytes():
+                  raise SystemExit("prior payload survived")
+          PY
+          fi
           printf '%s\n' "$original" > erase-spike-out/uuid.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ${{ matrix.format }}-${{ matrix.install }}-guarded-erase-${{ matrix.transport }}
+          name: ${{ matrix.format }}-${{ matrix.source }}-${{ matrix.install }}-guarded-erase-${{ matrix.transport }}
           path: |
             erase-spike-out/*.txt
             erase-spike-out/*.png

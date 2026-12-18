@@ -38,7 +38,7 @@ int media_darwin_recheck(int fd, const char *path, const struct media_binding *b
     (void)fd; (void)path; (void)binding;
     abort();
 }
-int btrfs_write_blank(const struct slice_io *io, const char *label)
+int btrfs_erase(const struct slice_io *io, const char *label)
 {
     (void)io; (void)label;
     ++attempts;

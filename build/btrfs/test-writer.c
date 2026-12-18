@@ -42,6 +42,10 @@ static void bounded(void *ctx, const void *buf, size_t n, off_t pos)
 static ssize_t read_at(void *ctx, void *buf, size_t n, off_t pos)
 {
     bounded(ctx,buf,n,pos);
+    if (sim.fault == LAST_BYTE && sim.seen>=SIZE) {
+        memcpy(buf,sim.bytes+pos,n);
+        return n;
+    }
     assert(sim.seen%SIZE==(uint64_t)pos);
     if (sim.fault == INTERRUPT_READ && sim.checks==1) {
         errno=EINTR;
@@ -81,7 +85,7 @@ static void run(enum fault fault)
     if (fault==LAST_BYTE) sim.bytes[SIZE-1]=1;
     struct slice_io io={&sim,SIZE,check,read_at,write_at,flush};
     if (fault==INVALID_SIZE) io.length-=512;
-    int rc=btrfs_write_blank(&io,fault==INVALID_LABEL ? "a/b" : "Test");
+    int rc=btrfs_erase(&io,fault==INVALID_LABEL ? "a/b" : "Test");
     switch (fault) {
     case NONE: case INTERRUPT_READ:
         assert(!rc && sim.seen==SIZE*2 && sim.writes && sim.flushes);

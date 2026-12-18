@@ -53,10 +53,10 @@ int main(int argc, char **argv)
     if (media_darwin_bind(target.fd,target.path,&target.binding)) {
         const struct slice_io io = {&target,target.binding.range.length,
                                     current,read_at,write_at,flush};
-        result = btrfs_write_blank(&io,argv[2]);
+        result = btrfs_erase(&io,argv[2]);
     }
     if (close(target.fd) || result) {
-        fputs("Btrfs format failed. Requires a blank supported GPT slice. Check media before reuse.\n",stderr);
+        fputs("Btrfs format failed. Requires a supported blank or single-device Btrfs GPT slice. Check media before reuse.\n",stderr);
         return 1;
     }
     return 0;
