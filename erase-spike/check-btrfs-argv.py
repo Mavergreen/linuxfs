@@ -17,10 +17,14 @@ def check(guard, log, receipt):
     before, after = log.split('=== after diskutil list ===')
     if one(r'^/dev/(disk[0-9]+)$', before) != name or one(r'^/dev/(disk[0-9]+)$', after) != name:
         raise ValueError('diskutil list target mismatch')
-    if one(r'^Started erase on (disk[0-9]+)$', before) != name:
+    if 'observing eraseVolume' in before:
+        one(r'^observing eraseVolume on /dev/'+name+r's1$', before)
+        one(r'^diskutil eraseVolume exit: [1-9][0-9]*$', before)
+    elif one(r'^Started erase on (disk[0-9]+)$', before) != name:
         raise ValueError('erase target mismatch')
     one(r'^Erase Spike: stub refused to format$', before)
-    one(r'^diskutil eraseDisk exit: [1-9][0-9]*$', before)
+    if 'observing eraseVolume' not in before:
+        one(r'^diskutil eraseDisk exit: [1-9][0-9]*$', before)
     layout = after.split('=== after GPT ===')
     if len(layout) != 2 or not layout[1].endswith('after GPT exit: 0\n'):
         raise ValueError('incomplete after-layout')

@@ -6,7 +6,7 @@ on:
 
 jobs:
   measure:
-    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'eb47401df0b976078f69d809bc69c64a644175c3'
+    if: github.repository == 'Mavergreen/linuxfs' && github.event.forced == false && github.run_attempt == 1 && github.event.before == 'f916c063a5cef47772727e449df3ae5bbd2ec73b'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -58,7 +58,7 @@ jobs:
           digest=$(sha256sum "$RUNNER_TEMP/prior.img")
           python3 erase-spike/boot-scratch.py .github/mvm-spike/scripts/boot.sh "$scratch" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --previous-btrfs < "$RUNNER_TEMP/prior.img"
           test -f "$scratch" && test ! -L "$scratch" || exit 1
-          sgdisk --clear "$scratch"
+          sgdisk --clear --set-alignment=1 --new=1:40:524247 --typecode=1:8300 --change-name=1:PREVIOUS "$scratch"
           sgdisk --verify "$scratch"
           python3 erase-spike/check-empty-gpt.py "$scratch" "${digest%% *}"
       - uses: ./.github/mvm-spike
