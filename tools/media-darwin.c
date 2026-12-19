@@ -1,5 +1,6 @@
 #include "media-darwin.h"
 #include "media-gpt.h"
+#include "wipe.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -829,11 +830,59 @@ int media_darwin_recheck(int fd, const char *path, const struct media_binding *b
         now.range.offset == binding->range.offset && now.range.length == binding->range.length;
 }
 
+struct formatter_wipe {
+	int fd;
+	const char *path;
+	struct media_binding binding;
+};
+
+static int formatter_wipe_check(void *context)
+{
+	struct formatter_wipe *w = context;
+	return media_darwin_recheck(w->fd, w->path, &w->binding);
+}
+
+static ssize_t formatter_wipe_write(void *context, const void *buf, size_t n, off_t pos)
+{
+	return pwrite(((struct formatter_wipe *)context)->fd, buf, n, pos);
+}
+
+static int formatter_wipe_flush(void *context)
+{
+	return fsync(((struct formatter_wipe *)context)->fd);
+}
+
+/* mkntfs -Q and mkfs.f2fs leave a Btrfs primary superblock at 64 KiB, which
+ * the probe tries before NTFS and F2FS: Mavericks run 50494595041 remounted the
+ * old Btrfs volume after both reformats. Clear the same ranges the Btrfs and
+ * APFS writers clear, through the admitted descriptor, before any write. */
+static int formatter_wipe(int fd, const char *path)
+{
+	struct formatter_wipe w;
+	struct wipe_io io;
+
+	memset(&w, 0, sizeof(w));
+	w.fd = fd;
+	w.path = path;
+	if (!media_darwin_bind(fd, path, &w.binding)) return -1;
+	io.context = &w;
+	io.length = w.binding.range.length;
+	io.block_size = w.binding.physical_block > w.binding.logical_block
+	    ? w.binding.physical_block : w.binding.logical_block;
+	io.check = formatter_wipe_check;
+	io.write = formatter_wipe_write;
+	io.flush = formatter_wipe_flush;
+	return media_wipe_signatures(&io);
+}
+
 int media_darwin_formatter_file(const char *path, int flags, mode_t mode)
 {
 	/* mke2fs measures geometry on a read descriptor before opening its write
 	 * descriptor. Keep the first observed instance fixed for this process. */
 	static struct media_node expected;
+	/* Wipe once, on the first admitted writer: a later writer open in the
+	 * same process may follow the formatter's own writes. */
+	static int wiped;
 	struct media_node observed;
 	struct stat st;
 	int fd, error;
@@ -864,6 +913,15 @@ int media_darwin_formatter_file(const char *path, int flags, mode_t mode)
 			return -1;
 		}
 		expected = observed;
+		if ((flags & O_ACCMODE) == O_RDWR && !wiped) {
+			if (formatter_wipe(fd, path)) {
+				fprintf(stderr, "linuxfs formatter: refusing to erase %s: cannot clear stale filesystem signatures\n", path);
+				close(fd);
+				errno = EIO;
+				return -1;
+			}
+			wiped = 1;
+		}
 		return fd;
 	}
 	if ((flags & O_ACCMODE) == O_RDONLY) return open(path, flags, mode);

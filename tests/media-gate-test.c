@@ -2,6 +2,7 @@
 #include "media.h"
 #include "media-gpt.h"
 #include "media-darwin.h"
+#include "wipe.h"
 
 #include <assert.h>
 #include <errno.h>
@@ -555,6 +556,25 @@ static int fake_nanosleep(const struct timespec *req, struct timespec *rem)
 }
 
 static int fake_ftruncate(int fd, off_t len) { (void)fd; (void)len; return 0; }
+static int pwrite_fd, pwrite_calls, fsync_calls;
+static uint64_t pwrite_bytes, pwrite_end;
+static ssize_t fake_pwrite(int fd, const void *buf, size_t n, off_t off)
+{
+	size_t i;
+	assert(fd >= 3 && fd < MAX_FDS && fds[fd].used && (fds[fd].flags & O_ACCMODE) == O_RDWR);
+	for (i = 0; i < n; i++) assert(((const unsigned char *)buf)[i] == 0);
+	pwrite_fd = fd;
+	pwrite_calls++;
+	pwrite_bytes += n;
+	if ((uint64_t)off + n > pwrite_end) pwrite_end = (uint64_t)off + n;
+	return (ssize_t)n;
+}
+static int fake_fsync(int fd)
+{
+	assert(fd == pwrite_fd);
+	fsync_calls++;
+	return 0;
+}
 static int fake_gpt_usable = 1;
 static int fake_media_gpt_slice_usable(const unsigned char *h, const unsigned char *t,
     uint32_t s, uint64_t sectors, uint64_t off, uint64_t len)
@@ -574,6 +594,8 @@ static int fake_media_gpt_slice_usable(const unsigned char *h, const unsigned ch
 #define getfsstat fake_getfsstat
 #define nanosleep fake_nanosleep
 #define ftruncate fake_ftruncate
+#define pwrite fake_pwrite
+#define fsync fake_fsync
 #define media_gpt_slice_usable fake_media_gpt_slice_usable
 #ifdef stderr
 #undef stderr
@@ -591,6 +613,8 @@ static int fake_media_gpt_slice_usable(const unsigned char *h, const unsigned ch
 #undef getfsstat
 #undef nanosleep
 #undef ftruncate
+#undef pwrite
+#undef fsync
 #undef media_gpt_slice_usable
 #undef stderr
 
@@ -1093,6 +1117,33 @@ static void test_exlock_transient_retry(void)
 	assert(strstr(err, "busy") != NULL);
 }
 
+/* The ext4/NTFS/F2FS seam zeroes stale signatures once, through the admitted
+ * writer, clamped to the slice: here the 2 MiB head covers the whole
+ * 800-sector slice. */
+static void test_formatter_file_wipes_first_writer_once(void)
+{
+	int fd;
+
+	reset_world();
+	setup_boot_disk();
+	add_disk_with_slice("IOSCSIPeripheralDeviceType00", "IOFDiskPartitionScheme", "disk1", "disk1s1", 2, 512, 512);
+	pwrite_calls = fsync_calls = 0;
+	pwrite_bytes = pwrite_end = 0;
+
+	fd = media_darwin_formatter_file("/dev/disk1s1", O_RDONLY, 0);
+	assert(fd >= 3 && !pwrite_calls && !fsync_calls);
+	fake_close(fd);
+
+	fd = media_darwin_formatter_file("/dev/disk1s1", O_RDWR, 0);
+	assert(fd >= 3 && fd == pwrite_fd);
+	assert(pwrite_bytes == 800 * 512 && pwrite_end == 800 * 512 && fsync_calls == 1);
+	fake_close(fd);
+
+	fd = media_darwin_formatter_file("/dev/disk1s1", O_RDWR, 0);
+	assert(fd >= 3 && pwrite_bytes == 800 * 512 && fsync_calls == 1);
+	fake_close(fd);
+}
+
 int main(void)
 {
 	test_admits_usb_and_dmg_transports();
@@ -1101,8 +1152,9 @@ int main(void)
 	test_refuses_root_allows_sibling_data_partition();
 	test_mount_overlap_ignores_virtual_protects_corestorage();
 	test_exlock_transient_retry();
+	test_formatter_file_wipes_first_writer_once();
 	assert_no_iter_leaks();
 	fclose(fake_stderr);
-	puts("6 expanded media gate integration tests passed");
+	puts("7 expanded media gate integration tests passed");
 	return 0;
 }

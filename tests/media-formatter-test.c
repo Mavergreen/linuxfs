@@ -20,6 +20,7 @@ static enum media_overlap root_overlap(struct media_node, const char *);
 static enum media_overlap slice_layout(int, const char *, const struct media_node *);
 static enum media_overlap mount_overlap(int, const char *, int);
 static int usable_gpt_slice(struct media_node);
+static int formatter_wipe(int, const char *);
 static int fake_open(const char *, int, ...);
 static int fake_close(int);
 static int fake_lstat(const char *, struct stat *);
@@ -54,7 +55,7 @@ enum { READER = 10, WRITER, FILE_FD };
 static const char raw[] = "/dev/rdisk999999s1", block[] = "/dev/disk999999s1";
 static enum fault fault;
 static int live, opens, observations, root_checks, layouts, mounted_checks, gpt_checks, stats, truncations, sleeps;
-static int retry_eagain, non_gpt, partitionless;
+static int retry_eagain, non_gpt, partitionless, wipes, wipe_fails;
 static const char *target;
 
 static void reset_stderr(void)
@@ -214,6 +215,14 @@ static int usable_gpt_slice(struct media_node n)
 	return fault != BAD_GPT;
 }
 
+static int formatter_wipe(int fd, const char *path)
+{
+	assert(fd == WRITER && live == fd && !strcmp(path, target));
+	assert(observations == 3 && layouts == 2);
+	wipes++;
+	return wipe_fails ? -1 : 0;
+}
+
 static int fake_lstat(const char *path, struct stat *st)
 {
 	assert(!strcmp(path, target) && !opens);
@@ -303,9 +312,28 @@ int main(void)
 		setup(raw, NONE);
 		assert(media_darwin_formatter_file(raw, invalid[i], 0) == -1 && !opens);
 	}
+	assert(!wipes);
+	setup(block, NONE);
+	wipe_fails = 1;
+	errno = 0;
+	assert(media_darwin_formatter_file(block, O_RDWR, 0) == -1);
+	assert(errno == EIO && !live && wipes == 1);
+	read_stderr(err, sizeof(err));
+	assert(strstr(err, "stale filesystem signatures") != NULL);
+	wipe_fails = 0;
 	setup(block, NONE);
 	fd = media_darwin_formatter_file(block, O_RDWR, 0);
 	assert(fd == WRITER && live == fd && observations == 3 && layouts == 2 && gpt_checks == 1);
+	assert(wipes == 2);
+	close(fd);
+	/* only the first admitted writer of the process wipes */
+	setup(block, NONE);
+	fd = media_darwin_formatter_file(block, O_RDWR, 0);
+	assert(fd == WRITER && live == fd && wipes == 2);
+	close(fd);
+	setup(raw, NONE);
+	fd = media_darwin_formatter_file(raw, O_RDONLY, 0);
+	assert(fd == READER && wipes == 2);
 	close(fd);
 	setup(block, NONE);
 	non_gpt = 1;
@@ -329,6 +357,6 @@ int main(void)
 	assert(fd == FILE_FD && truncations == 1);
 	close(fd);
 	fclose(fake_stderr);
-	puts("formatter lock, identity, layout, mount, root, retry, GPT and file fault tests passed");
+	puts("formatter lock, identity, layout, mount, root, retry, GPT, wipe and file fault tests passed");
 	return 0;
 }

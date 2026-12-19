@@ -17,5 +17,5 @@ sed -n -e '/^enum { MOUNT_LIMIT/p' \
 "$work/test"
 sed '/^#include /d' "$root/tools/media-darwin.c" > "$work/media-darwin-body.h"
 "${CC:-cc}" -std=gnu99 -Wall -Wextra -Werror -I"$root/tools" -I"$work" \
-    "$root/tests/media-gate-test.c" "$root/tools/media.c" -o "$work/gate-test"
+    "$root/tests/media-gate-test.c" "$root/tools/media.c" "$root/tools/wipe.c" -o "$work/gate-test"
 "$work/gate-test"

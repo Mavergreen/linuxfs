@@ -50,13 +50,13 @@ EOF
 chmod 755 "$WORK/darwin-cc"
 export CC="$WORK/darwin-cc" AR="$CL/bin/llvm-ar" RANLIB="$CL/bin/llvm-ranlib"
 export NM="$CL/bin/llvm-nm" STRIP="$CL/bin/llvm-strip"
-for unit in media media-gpt media-darwin; do
+for unit in media media-gpt media-darwin wipe; do
     "$CC" -O2 -std=c99 -Wall -Wextra -Werror -Wno-unused-command-line-argument \
         -c "$ROOT/tools/$unit.c" -o "$WORK/$unit.o"
     cp "$ROOT/tools/$unit.h" "$WORK/"
 done
 export CFLAGS="-O2 -I$WORK -DLINUXFS_FORMATTER_MEDIA_GUARD"
-export LDFLAGS="$WORK/media.o $WORK/media-gpt.o $WORK/media-darwin.o -framework IOKit -framework CoreFoundation"
+export LDFLAGS="$WORK/media.o $WORK/media-gpt.o $WORK/media-darwin.o $WORK/wipe.o -framework IOKit -framework CoreFoundation"
 export PKG_CONFIG=/bin/false
 (
     cd "$WORK/e2"
