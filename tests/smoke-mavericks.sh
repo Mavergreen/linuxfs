@@ -45,7 +45,8 @@
 #          check-names.py, the names to find on da-ext4 (census-ext4) and da-ext4-names), the screenshots, and the
 #          census's records in OUT/parity (tests/lib/parity.sh). Run as the guest's user over ssh, not root and not in
 #          the console session: the steps that need it go through /usr/local/bin/guest-macosx-aqua.
-#          Exits 77 where it cannot run (not 10.9, product not installed, wrong arguments); the job treats 77 as failure.
+#          Exits 77 where it cannot run (not 10.9, LINUXFS_DISPOSABLE_GUEST=1 unset, product not installed, wrong arguments); the
+#          job sets LINUXFS_DISPOSABLE_GUEST=1 and treats 77 as failure, so shipyard's run-repo-tests.sh on a 10.9 developer Mac skips it.
 #          LINUXFS_SMOKE_PART picks what runs (the split guest job runs one part a guest, side by side): all (unset or empty), all of the above
 #          in order; smoke, all of it but the census; census-a, the installed product's checks, then the census's part a
 #          (tests/lib/parity.sh parity_census_part: item 3, and items 1, 4 and 5); census-b, the same with part b (items 6 and 7, and Later). A
@@ -66,6 +67,7 @@ PARITY_T0=$(date +%s)
 # spec: tests/lib/parity.sh syslog_since -- system.log is returned from here on (syslog_since)
 LOG0=$(wc -l < /var/log/system.log 2> /dev/null | tr -d ' ') LOGHEAD=$(head -n 1 /var/log/system.log 2> /dev/null)
 case "$(sw_vers -productVersion 2>/dev/null)" in 10.9*) ;; *) echo "not Mac OS X 10.9 -- skipping"; exit 77 ;; esac
+[ "${LINUXFS_DISPOSABLE_GUEST:-0}" = 1 ] || { echo "makes and deletes a user, edits /etc/fstab and ends the console session: runs only where LINUXFS_DISPOSABLE_GUEST=1 says this Mac is a throwaway guest -- skipping"; exit 77; }
 [ $# -eq 3 ] || { echo "usage: smoke-mavericks.sh VERSION IN OUT -- skipping"; exit 77; }
 P=/usr/local/mavergreen/linuxfs
 [ -f "$P/mavergreen.plist" ] || { echo "Linux Filesystems for Mavericks is not installed -- skipping"; exit 77; }

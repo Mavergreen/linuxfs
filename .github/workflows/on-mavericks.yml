@@ -10,7 +10,9 @@ name: on-mavericks
 #       NFC on ext4 and on Apple's FAT32), and the Mac xattrs it wrote, each in its file's scheme (tests/lib/check-xattrs.sh).
 #       Any panic, hang, skip (77), failed fsck, wrong name or misplaced xattr fails. The on-mavericks job is three guests side by side, one
 #       a part of the smoke (tests/smoke-mavericks.sh LINUXFS_SMOKE_PART): smoke, all but the census; census-a and census-b, the census's two
-#       halves (tests/lib/parity.sh parity_census_part); the fsck job checks what all three returned.
+#       halves (tests/lib/parity.sh parity_census_part); the on-mavericks-erase job (tests/erase-mavericks.sh) qualifies Erase on disk
+#       images, optional virtual USB, GPT/MBR/APM/partitionless, cross-FS reformatting, Disk Utility + MIP, and safety refusals; the fsck job
+#       checks what all four returned.
 #       release.yml calls it, and its publish job needs it.
 on:
   workflow_call:
@@ -93,6 +95,111 @@ jobs:
           if-no-files-found: error
           path: ${{ runner.temp }}/up/*.img.gz
 
+  on-mavericks-erase:
+    name: Erase matrix and Disk Utility + MIP on Mac OS X 10.9 (mavericks-vm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # platform: GitHub withholds organization secrets from a fork's pull request, so its run cannot reach the VM.
+      #           That cannot verify the change, which is a failure (never a pass), but it fails first and says why.
+      - name: The 10.9 VM key
+        env:
+          HAS_KEY: ${{ secrets.MAVERICKS_VM_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::error::No MAVERICKS_VM_KEY: GitHub gives a fork's pull request no organization secrets, so this run cannot reach the 10.9 VM and cannot verify the change. A maintainer pushes the branch to this repository to run it here."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with: { name: "${{ inputs.artifact }}", path: dist }
+      - name: The pinned Mavergreen macFUSE and its Recaulk
+        run: |
+          set -eu
+          mf="$(tr -d '[:space:]' < components/macfuse/version)"
+          . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+          shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
+          rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
+      # spec: Mavergreen/mavericksforever-mirror mip-2026.11.25-7c5fc4cfb073 -- mirrored MIP.dmg (matching Wowfunhappy/MIP commit
+      #       81cedfbc20caafd7315ef3fd52355a475caf30a6; upstream has no releases or tags) so the guest installs MIP cleanly without Xcode.
+      - name: The pinned MIP.dmg for Disk Utility bundle naming
+        run: |
+          set -eu
+          . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+          shipyard_curl "https://github.com/Mavergreen/mavericksforever-mirror/releases/download/mip-2026.11.25-7c5fc4cfb073/MIP.dmg" deps/MIP.dmg
+          echo "7c5fc4cfb073b1f47e0ffdcbbebec76c56a87145f3bda6b895b3585a450bce7a  deps/MIP.dmg" | sha256sum -c -
+      # spec: tests/erase-mavericks.sh detect_usb_disk -- usb-disk-mb attaches a throwaway 640 MiB usb-storage disk (serial MVM-SCRATCH-USB, beside
+      #       the OpenCore usb-storage image); LINUXFS_ERASE_REQUIRE_USB=1 makes its absence a failure, not a skipped USB matrix.
+      - uses: Mavergreen/mavericks-vm@v1
+        env:
+          LINUXFS_VERSION: ${{ inputs.version }}
+          LINUXFS_ERASE_REQUIRE_MIP: '1'
+          LINUXFS_ERASE_REQUIRE_USB: '1'
+          LINUXFS_DISPOSABLE_GUEST: '1'
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          usb-disk-mb: '640'
+          aqua-session: 'true'
+          copyback: 'true'
+          debug-on-error: true
+          envs: 'LINUXFS_VERSION LINUXFS_ERASE_REQUIRE_MIP LINUXFS_ERASE_REQUIRE_USB LINUXFS_DISPOSABLE_GUEST'
+          run: |
+            sw_vers
+            sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
+            sh deps/install.sh || exit 1
+            mip_mnt=/private/tmp/mip-mnt
+            rm -rf "$mip_mnt" && mkdir -p "$mip_mnt"
+            mip_rc=0
+            if hdiutil attach -nobrowse -readonly -mountpoint "$mip_mnt" deps/MIP.dmg; then
+              sudo installer -pkg "$mip_mnt/MIP.pkg" -target / || mip_rc=$?
+              hdiutil detach "$mip_mnt" || hdiutil detach -force "$mip_mnt" || true
+            else
+              mip_rc=$?
+            fi
+            rmdir "$mip_mnt" 2>/dev/null || true
+            [ "$mip_rc" -eq 0 ] || { echo "MIP.pkg installation failed ($mip_rc)"; exit 1; }
+            sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
+            test -f /usr/share/mip/loader.dylib || { echo "MIP loader missing at /usr/share/mip/loader.dylib"; exit 1; }
+            test -f /usr/share/mip/Bundles/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility || { echo "LinuxFSDiskUtility.bundle missing from /usr/share/mip/Bundles"; exit 1; }
+            # platform: 10.9 grants assistive access per client in the system TCC.db (no .AccessibilityAPIEnabled); run 50494595041
+            #           failed with "UI elements enabled is false". Schema and admin version 7 MEASURED on a local 10.9.5 Mac.
+            #           Which client 10.9 checks for osascript under launchctl bsexec is UNVERIFIED, so both are allowed.
+            tcc="/Library/Application Support/com.apple.TCC"
+            sudo mkdir -p "$tcc"
+            sudo sqlite3 "$tcc/TCC.db" "CREATE TABLE IF NOT EXISTS admin (key TEXT PRIMARY KEY NOT NULL, value INTEGER NOT NULL);
+              CREATE TABLE IF NOT EXISTS access (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, allowed INTEGER NOT NULL, prompt_count INTEGER NOT NULL, csreq BLOB, CONSTRAINT key PRIMARY KEY (service, client, client_type));
+              CREATE TABLE IF NOT EXISTS access_times (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, last_used_time INTEGER NOT NULL, CONSTRAINT key PRIMARY KEY (service, client, client_type));
+              CREATE TABLE IF NOT EXISTS access_overrides (service TEXT PRIMARY KEY NOT NULL);
+              INSERT OR IGNORE INTO admin VALUES ('version', 7);
+              INSERT OR REPLACE INTO access VALUES ('kTCCServiceAccessibility', '/usr/bin/osascript', 1, 1, 1, NULL);
+              INSERT OR REPLACE INTO access VALUES ('kTCCServiceAccessibility', 'com.apple.systemevents', 0, 1, 1, NULL);" \
+              || echo "::warning::LINUXFS-TCC-GRANT-FAILED: sqlite3 could not grant assistive access in $tcc/TCC.db; Disk Utility GUI checks will fail on AX"
+            # platform: tccd caches decisions; drop it and System Events so the new rows are read (UNVERIFIED on 10.9)
+            sudo killall tccd "System Events" 2> /dev/null || true
+            status=0; sh tests/erase-mavericks.sh "$LINUXFS_VERSION" images-after || status=$?
+            [ "$status" -eq 0 ] || { echo "tests/erase-mavericks.sh exited $status (77 is a skip, a failure here)"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linuxfs-guest-out-erase
+          if-no-files-found: warn
+          path: |
+            images-after/*.png
+            images-after/*.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linuxfs-images-after-erase
+          if-no-files-found: warn
+          path: |
+            images-after/*.img.gz
+
   on-mavericks:
     name: Mount, write, read back and automount on Mac OS X 10.9 (mavericks-vm, ${{ matrix.part }})
     needs: [images]
@@ -155,12 +262,13 @@ jobs:
         env:
           LINUXFS_VERSION: ${{ inputs.version }}
           LINUXFS_SMOKE_PART: ${{ matrix.part }}
+          LINUXFS_DISPOSABLE_GUEST: '1'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
           aqua-session: 'true'
           copyback: 'true'
           debug-on-error: true
-          envs: 'LINUXFS_VERSION LINUXFS_SMOKE_PART'
+          envs: 'LINUXFS_VERSION LINUXFS_SMOKE_PART LINUXFS_DISPOSABLE_GUEST'
           run: |
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
@@ -193,7 +301,7 @@ jobs:
 
   fsck:
     name: Linux's own fsck on every image the guest wrote
-    needs: [on-mavericks]
+    needs: [on-mavericks, on-mavericks-erase]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -239,13 +347,16 @@ jobs:
             echo "::error::check-names.py could not read the FAT32 control (exit $rc, above): no answer on the form msdosfs writes"
           fi
           exit $rc
-      - name: e2fsck -fn, btrfs check, xfs_repair -n, ntfsfix -n, fsck.exfat -n and fsck.f2fs --dry-run, and ext4's names, in the build container
+      - name: e2fsck -fn, btrfs check, xfs_repair -n, ntfsfix -n, fsck.exfat -n, fsck.f2fs --dry-run and apfsck, and ext4's names, in the build container
         # platform: a step's default if: is success(), false once a step before it failed (the FAT32 one above): !cancelled() still checks every image
         if: ${{ !cancelled() }}
         run: |
           set -eu
           d="$RUNNER_TEMP/after"
-          for z in "$d"/*.img.gz; do gunzip "$z"; done
+          for z in "$d"/*.img.gz; do
+            case ${z##*/} in erase-*.img.gz) continue ;; esac
+            gunzip "$z"
+          done
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh -c '
             rc=0
             for c in ext4:ext4 btrfs:btrfs xfs:xfs ntfs:ntfs exfat:exfat f2fs:f2fs ext4:da-ext4 btrfs:da-btrfs xfs:da-xfs ntfs:da-ntfs f2fs:da-f2fs ext4:da-ext4-noauto ntfs:da-ntfs-noauto ext4:da-ext4-ro ext4:login-ext4 ext4:census-ext4 ext4:da-ext4-names ext4:ext4-xa-ours ext4:ext4-xa-netatalk ext4:ext4-xa-fruit ext4:ext4-xa-mixed; do
@@ -253,6 +364,22 @@ jobs:
               if [ ! -f "$img" ]; then echo "not ok - $img: the guest returned no such image"; rc=1
               elif sh tests/lib/check-fs.sh "$fs" "$img"; then echo "ok - $img is clean ($fs)"
               else echo "not ok - $img is not clean ($fs)"; rc=1; fi
+            done
+            for name in erase-gpt-ext4 erase-gpt-ntfs erase-gpt-f2fs erase-gpt-btrfs erase-gpt-apfs erase-mbr-ext4 erase-mbr-ntfs erase-mbr-f2fs erase-mbr-btrfs erase-apm-ext4 erase-apm-ntfs erase-apm-f2fs erase-apm-btrfs erase-whole-ext4 erase-whole-ntfs erase-whole-f2fs erase-whole-btrfs erase-reformat-hfs-ext4 erase-reformat-hfs-ntfs erase-reformat-hfs-f2fs erase-reformat-hfs-btrfs erase-reformat-hfs-apfs erase-reformat-fat32-ext4 erase-reformat-fat32-ntfs erase-reformat-fat32-f2fs erase-reformat-fat32-btrfs erase-reformat-fat32-apfs erase-reformat-btrfs-ext4 erase-reformat-btrfs-ntfs erase-reformat-btrfs-f2fs; do
+              fs=${name##*-} gz=$1/$name.img.gz img=$1/$name.img
+              if [ ! -f "$gz" ]; then echo "not ok - $gz: the guest returned no such image"; rc=1; continue; fi
+              if ! gzip -dc "$gz" > "$img"; then echo "not ok - $gz: decompression failed"; rm -f "$img"; rc=1; continue; fi
+              if sh tests/lib/check-fs.sh "$fs" "$img"; then echo "ok - $img is clean ($fs)"
+              else echo "not ok - $img is not clean ($fs)"; rc=1; fi
+              rm -f "$img"
+            done
+            for gz in "$1"/erase-usb-*.img.gz; do
+              [ -f "$gz" ] || continue
+              base=${gz##*/}; name=${base%.img.gz}; fs=${name##*-}; img=$1/$name.img
+              if ! gzip -dc "$gz" > "$img"; then echo "not ok - $gz: decompression failed"; rm -f "$img"; rc=1; continue; fi
+              if sh tests/lib/check-fs.sh "$fs" "$img"; then echo "ok - $img is clean ($fs)"
+              else echo "not ok - $img is not clean ($fs)"; rc=1; fi
+              rm -f "$img"
             done
             # spec: tests/lib/parity.sh census_unicode -- item 1 on disk: each name the census wrote on census-ext4 (the image census-a has to itself,
             #       PARITY_UNICODE_EXT4) is NFC bytes, and da-ext4-names keeps its Linux-made forms (--kept); the census lists them in IMG.names

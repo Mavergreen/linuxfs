@@ -3081,7 +3081,7 @@ for p in smoke census-a census-b; do expect "workflow_part_$p" has "$g" "^      
 expect workflow_part_three test "$(printf '%s\n' "$g" | grep -c '^          - { part: ')" -eq 3
 expect workflow_part_timeout has "$g" '^    timeout-minutes: \${{ matrix.timeout }}$'
 expect workflow_part_env has "$g" '^          LINUXFS_SMOKE_PART: \${{ matrix.part }}$'
-expect workflow_part_envs has "$g" "^          envs: 'LINUXFS_VERSION LINUXFS_SMOKE_PART'$"
+expect workflow_part_envs has "$g" "^          envs: 'LINUXFS_VERSION LINUXFS_SMOKE_PART LINUXFS_DISPOSABLE_GUEST'$"
 expect workflow_guest_out_per_part has "$g" '^          name: linuxfs-guest-out-\${{ matrix.part }}$'
 expect workflow_images_after_per_part has "$g" '^          name: linuxfs-images-after-\${{ matrix.part }}$'
 fk=$(awk '/^  fsck:/ { f = 1 } f' "$wf")
