@@ -12,7 +12,10 @@ def generate(binary):
     for size, label in [(268394496-4096, b'small'), (268394495, b'tiny'),
                         (268394496+512, b'unaligned'), (2**28, b''),
                         (2**28, b'a:b'), (2**28, b'a/b'), (2**28, b'a\n'),
-                        (2**28, b'x' * 256), (2**28, b'\xff'), (2**28, b'\xc3')]:
+                        (2**28, b'x' * 256), (2**28, b'\xff'), (2**28, b'\xc3'),
+                        (2**28, b'\xe0'), (2**28, b'\xe0\xa0'),
+                        (2**28, b'\xf0'), (2**28, b'\xf0\x90'),
+                        (2**28, b'\xf0\x90\x80')]:
         run = subprocess.run([binary, str(size), label], stdout=subprocess.PIPE)
         if run.returncode != 3 or run.stdout:
             raise ValueError('invalid invocation produced output')

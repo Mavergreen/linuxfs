@@ -65,14 +65,13 @@ static int valid_label(const char *label, size_t max_bytes)
             if ((p[1] & 0xc0) != 0x80) return 0;
             seq = 2;
         } else if (c >= 0xe0 && c <= 0xef) {
-            unsigned char c1 = p[1], c2 = p[2];
-            if ((c1 & 0xc0) != 0x80 || (c2 & 0xc0) != 0x80) return 0;
-            if ((c == 0xe0 && c1 < 0xa0) || (c == 0xed && c1 > 0x9f)) return 0;
+            if ((p[1] & 0xc0) != 0x80 || (p[2] & 0xc0) != 0x80) return 0;
+            if ((c == 0xe0 && p[1] < 0xa0) || (c == 0xed && p[1] > 0x9f)) return 0;
             seq = 3;
         } else if (c >= 0xf0 && c <= 0xf4) {
-            unsigned char c1 = p[1], c2 = p[2], c3 = p[3];
-            if ((c1 & 0xc0) != 0x80 || (c2 & 0xc0) != 0x80 || (c3 & 0xc0) != 0x80) return 0;
-            if ((c == 0xf0 && c1 < 0x90) || (c == 0xf4 && c1 > 0x8f)) return 0;
+            if ((p[1] & 0xc0) != 0x80 || (p[2] & 0xc0) != 0x80 ||
+                (p[3] & 0xc0) != 0x80) return 0;
+            if ((c == 0xf0 && p[1] < 0x90) || (c == 0xf4 && p[1] > 0x8f)) return 0;
             seq = 4;
         } else {
             return 0;
