@@ -12,7 +12,7 @@ compile() {
 }
 compile test-admission.c -o "$work/admit"
 "$work/admit"
-compile test-writer.c writer.c "$work/apfs.a" -o "$work/writer"
+compile test-writer.c writer.c ../../tools/wipe.c "$work/apfs.a" -o "$work/writer"
 "$work/writer"
 compile test-generator-faults.c "$work/apfs.a" -o "$work/faults"
 "$work/faults"

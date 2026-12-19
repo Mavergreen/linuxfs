@@ -103,8 +103,8 @@ archive=$(fetch "btrfs-progs-v$VERSION.tar.xz" "https://www.kernel.org/pub/linux
     cd "$ROOT/build/btrfs"
     sh shadow/build.sh "$CL/bin" "$SDK" "$archive" "$WORK"
     "$CC" -O2 -std=gnu11 -Wall -Wextra -Werror -I"$WORK" -Wl,-dead_strip \
-        format.c writer.c source.c newfs.c "-Wl,-force_load,$WORK/writer.a" \
-        "$WORK/media.o" "$WORK/media-gpt.o" "$WORK/media-darwin.o" \
+        format.c writer.c newfs.c "-Wl,-force_load,$WORK/writer.a" \
+        "$WORK/media.o" "$WORK/media-gpt.o" "$WORK/media-darwin.o" "$WORK/wipe.o" \
         -framework IOKit -framework CoreFoundation -lz -lpthread -o "$OUT/mkfs.btrfs"
     tar -xOf "$archive" "btrfs-progs-v$VERSION/COPYING" > "$OUT/btrfs-progs-COPYING"
 )
@@ -118,7 +118,7 @@ archive=$(fetch "apfsprogs-$DIGEST.tar.gz" "https://codeload.github.com/linux-ap
     sh build.sh "$CL/bin" "$SDK" "$archive" "$WORK/apfs"
     "$CC" -O2 -std=gnu11 -Wall -Wextra -Werror -I"$WORK" -Wl,-dead_strip \
         writer.c newfs.c "-Wl,-force_load,$WORK/apfs/apfs.a" \
-        "$WORK/media.o" "$WORK/media-gpt.o" "$WORK/media-darwin.o" \
+        "$WORK/media.o" "$WORK/media-gpt.o" "$WORK/media-darwin.o" "$WORK/wipe.o" \
         -framework IOKit -framework CoreFoundation -o "$OUT/mkapfs"
     tar -xOf "$archive" "apfsprogs-$DIGEST/LICENSE" > "$OUT/apfsprogs-COPYING"
 )

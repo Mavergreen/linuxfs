@@ -11,19 +11,32 @@ import uuid
 
 def exercise(binary):
     mode = str(2**64-1)
-    for size, label in [(268394496-4096, 'small'), (268394496+512, 'alignment'),
-                        (2**36+4096, 'large'), (2**28, ''), (2**28, 'a:b'),
-                        (2**28, 'a/b'), (2**28, 'a\n'), (2**28, '0123456789ab')]:
+    for size, label in [(268394496-4096, b'small'), (268394496+512, b'alignment'),
+                        (2**28, b''), (2**28, b'a:b'),
+                        (2**28, b'a/b'), (2**28, b'a\n'),
+                        (2**28, b'x' * 256), (2**28, b'\xff'), (2**28, b'\xc3')]:
         if subprocess.check_output([binary, str(size), label, mode]):
             raise ValueError('invalid generation emitted bytes')
     ids = set()
-    for size, label in [(268394496, 'SPIKETEST'), (2**28, 'Hello World'),
-                        (2**29, 'X'), (2**30, '-L'), (2**32, 'Data'),
-                        (2**36-40960, 'My Disk'), (2**36, 'Max')]:
+    cases = [
+        (268394496, b'SPIKETEST'),
+        (2**28, b'Hello World'),
+        (2**28, b'a' * 255),
+        (2**29, b'X'),
+        (2**30, b'-L'),
+        (2**30, b'0123456789ab'),
+        (2**32, b'Data'),
+        (2**36-40960, b'My Disk'),
+        (2**36, b'Max'),
+        (2**37, b'My Backup Drive'),
+        (2**37+4096, 'Caf\u00e9'.encode('utf-8')),
+    ]
+    for size, label in cases:
         stream = subprocess.check_output([binary, str(size), label, '0'])
         cmd = ['docker', 'run', '--rm', '-i', '--network', 'none',
                '-v', str(Path(__file__).resolve().parent)+':/src:ro',
-               'linuxfs-gate0-host', 'python3', '/src/test-generator.py', str(size), label]
+               'linuxfs-gate0-host', 'python3', '/src/test-generator.py',
+               str(size), label.hex()]
         container, volume, count = subprocess.check_output(cmd, input=stream).decode().split()
         for ident in (container, volume):
             if not uuid.UUID(ident).int or ident in ids:
@@ -34,10 +47,11 @@ def exercise(binary):
                 if subprocess.check_output([binary, str(size), label, str(fail)]):
                     raise ValueError('fault test emitted bytes')
             print(int(count)+2, 'replay refusal cases passed', flush=True)
-        print(size, label, container, volume, flush=True)
+        print(size, label.decode('utf-8'), container, volume, flush=True)
 
 
-def verify(size, label):
+def verify(size, label_hex):
+    label = bytes.fromhex(label_hex)
     stream = io.BytesIO(sys.stdin.buffer.read())
     with tempfile.NamedTemporaryFile() as image:
         image.truncate(size)
@@ -54,7 +68,7 @@ def verify(size, label):
             if image.write(block) != 4096:
                 raise ValueError('short transfer')
             if block[32:36] == b'APSB':
-                if volume or block[704:960].split(b'\0')[0] != label.encode():
+                if volume or block[704:960].split(b'\0')[0] != label:
                     raise ValueError('incorrect APFS volume')
                 volume = uuid.UUID(bytes=block[240:256])
             count += 1

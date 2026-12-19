@@ -16,7 +16,7 @@ static int output(void *context, off_t offset, const void *data, size_t size)
 int main(int argc, char **argv)
 {
     struct stat st;
-    if (argc!=3 || !*argv[1] || strlen(argv[1])>12 ||
+    if (argc!=3 || !*argv[1] || strlen(argv[1])>19 ||
         strspn(argv[1],"0123456789")!=strlen(argv[1]) ||
         fstat(1,&st) || !S_ISFIFO(st.st_mode)) return 2;
     if (btrfs_build(strtoull(argv[1],NULL,10),argv[2])) return 3;
