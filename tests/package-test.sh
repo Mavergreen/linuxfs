@@ -26,8 +26,17 @@ P=".$LINUXFS_PREFIX"
 mkdir -p "$T/built"
 for f in lklfuse linuxfs-probe linuxfs-open linuxfs-fs linuxfs-helper linuxfs-agent linuxfs-volicon linuxfs-mountd mke2fs mkntfs mkfs.f2fs mkfs.btrfs mkapfs; do printf '#!/bin/sh\n' > "$T/built/$f"; chmod 775 "$T/built/$f"; done
 for f in mke2fs.conf e2fsprogs-COPYING ntfs-3g-COPYING ntfs-3g-COPYING.LIB f2fs-tools-COPYING btrfs-progs-COPYING apfsprogs-COPYING; do printf 'formatter fixture\n' > "$T/built/$f"; done
+mkdir -p "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS"
+cp "$REPO_ROOT/tools/mip-diskutility/Info.plist" "$T/built/LinuxFSDiskUtility.bundle/Contents/Info.plist"
+printf '#!/bin/sh\n' > "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility"
+chmod 775 "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility"
 sh "$REPO_ROOT/build/stage.sh" --built "$T/built" --out "$T/stage" --version "$V" > "$T/log" 2>&1 ||
   { cat "$T/log" >&2; echo "FAIL: stage.sh refused the fixtures" >&2; exit 1; }
+mv "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility" "$T/mip-bin"
+if sh "$REPO_ROOT/build/stage.sh" --built "$T/built" --out "$T/stage-incomplete-mip" --version "$V" > "$T/log" 2>&1; then
+  fail "stage.sh stages an incomplete LinuxFSDiskUtility.bundle"
+fi
+mv "$T/mip-bin" "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility"
 sh "$REPO_ROOT/build/package.sh" --stage "$T/stage" --version "$V" --out "$T/dist" > "$T/log" 2>&1 ||
   { cat "$T/log" >&2; echo "FAIL: package.sh refused the stage" >&2; exit 1; }
 if sh "$REPO_ROOT/build/stage.sh" --built "$T/built" --out "$T/stage-nover" > "$T/log" 2>&1; then fail "stage.sh stages linuxfs-fs without --version"
@@ -141,6 +150,25 @@ grep -qxF "$S/macfuse_btrfs.fs/Contents/Resources/btrfs-progs-COPYING	100644	0/0
 grep -qxF "$S/macfuse_f2fs.fs/Contents/Resources/f2fs-tools-COPYING	100644	0/0" "$T/list" || fail 'F2FS license missing from the payload'
 [ "$(grep -o "^$S/[^/]*\.fs/" "$T/list" | sort -u | tr '\n' ' ')" = "$(printf '%s\n' "$names" | cut -f3 | sort | sed "s|^|$S/|; s|\$|.fs/|" | tr '\n' ' ')" ] ||
   fail "the payload's bundles are not exactly the six macfuse_<fs>.fs"
+# spec: tools/mip-diskutility, build/stage.sh -- Disk Utility MIP bundle under /usr/share/mip/Bundles, root:wheel
+MIP=./usr/share/mip/Bundles/LinuxFSDiskUtility.bundle/Contents
+for e in "$MIP/Info.plist	100644	0/0" "$MIP/MacOS/LinuxFSDiskUtility	100755	0/0"; do
+  grep -qxF "$e" "$T/list" || fail "the payload lacks: $e"
+done
+mkdir -p "$T/mip"; (cd "$T/mip" && gzip -dc < "$comp/Payload" | cpio -id --quiet "$MIP/Info.plist" 2>/dev/null) || fail "cannot extract $MIP/Info.plist from the payload"
+python3 -I - "$T/mip/$MIP/Info.plist" <<'PY' || fail "LinuxFSDiskUtility.bundle Info.plist is wrong"
+import plistlib, sys
+d = plistlib.load(open(sys.argv[1], "rb"))
+def need(c, m):
+    if not c: print(m, file=sys.stderr); sys.exit(1)
+need(d["CFBundleIdentifier"] == "dev.mavergreen.linuxfs.mip.diskutility", "CFBundleIdentifier")
+need(d["CFBundlePackageType"] == "BNDL", "CFBundlePackageType")
+need(d["NSPrincipalClass"] == "LinuxFSDiskUtility", "NSPrincipalClass")
+need(d["CFBundleExecutable"] == "LinuxFSDiskUtility", "CFBundleExecutable")
+need(d["MIPBundleNames"] == ["com.apple.DiskUtility"], "MIPBundleNames %r" % d["MIPBundleNames"])
+PY
+# platform: guarded macOS-only call -- command -v plutil: Linux has none, so the lint runs on a Mac alone
+if command -v plutil > /dev/null 2>&1; then plutil -lint "$T/mip/$MIP/Info.plist" > /dev/null || fail "plutil -lint refuses LinuxFSDiskUtility.bundle Info.plist"; fi
 # spec: build/package.sh -- the fs-bundles test hook must not leak into a shipping build
 if LINUXFS_TEST_EXTRA_FSTYPENAME=ext2 sh "$REPO_ROOT/build/package.sh" --stage "$T/stage" --version "$V" --out "$T/dist-hook" > "$T/hook.out" 2>&1; then
   fail "package.sh builds with LINUXFS_TEST_EXTRA_FSTYPENAME set"
@@ -246,7 +274,8 @@ run_post() {  # users groups-file-lines gid-or-empty user-exists(1/0)
   [ -z "$3" ] || echo "$3" > "$T/ds/gid"
   [ "$4" != 1 ] || : > "$T/ds/user"
   sed -e "s|/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.helper|$T/pbin/helper|g" \
-    -e "s|/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d/linuxfs-volicon|$T/pbin/volicon|g" "$REPO_ROOT/packaging/postinstall-hook" > "$T/post.sh"
+    -e "s|/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d/linuxfs-volicon|$T/pbin/volicon|g" \
+    -e "s|/usr/share/mip/loader.dylib|$T/mip-loader.dylib|g" "$REPO_ROOT/packaging/postinstall-hook" > "$T/post.sh"
   PH_DIR="$T" PATH="$T/pbin:$PATH" sh "$T/post.sh" > "$T/post.out" 2>&1
 }
 want() { grep -qxF "$1" "$T/calls" || fail "postinstall: $2 (no '$1')"; }
@@ -306,6 +335,12 @@ grep -q 'sudo -u' "$T/calls" && fail "postinstall ran defaults as root for the u
 EXT=/System/Library/Extensions/IOStorageFamily.kext/Contents/Resources/External.icns
 TUXP=/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d/tux.png
 run_post "root 0" "wheel 0" 250 1 || fail "postinstall failed making the volume icons"
+grep -q 'mavericksforever\.com' "$T/post.out" || fail "postinstall does not mention mavericksforever.com when MIP loader.dylib is absent: $(cat "$T/post.out")"
+: > "$T/mip-loader.dylib"
+run_post "root 0" "wheel 0" 250 1 || fail "postinstall failed with MIP loader.dylib present"
+! grep -q 'mavericksforever\.com' "$T/post.out" || fail "postinstall warns about missing MIP when loader.dylib exists: $(cat "$T/post.out")"
+rm -f "$T/mip-loader.dylib"
+run_post "root 0" "wheel 0" 250 1 || fail "postinstall failed making the volume icons"
 while IFS='	' read -r fs ptype bundle rest; do
   want "volicon $EXT $TUXP /System/Library/Filesystems/$bundle.fs/Contents/Resources/linuxfs.icns" "the volume icon for $bundle"
 done < "$T/names"
@@ -321,8 +356,9 @@ mkdir -p "$T/bin"
 # spec: packaging/pre-uninstall -- it deletes _linuxfs and its home: dscl and rm are stubs that only log, so this never touches the machine it runs on
 printf '#!/bin/sh\necho "dscl $*" >> "%s/acct.calls"\n' "$T" > "$T/bin/dscl"
 printf '#!/bin/sh\necho "rm $*" >> "%s/acct.calls"\n' "$T" > "$T/bin/rm"
+printf '#!/bin/sh\necho "rmdir $*" >> "%s/acct.calls"\n' "$T" > "$T/bin/rmdir"
 printf '#!/bin/sh\n[ -f "%s/created-group" ]\n' "$T" > "$T/bin/ls"
-chmod 755 "$T/bin/dscl" "$T/bin/rm" "$T/bin/ls"; : > "$T/acct.calls"
+chmod 755 "$T/bin/dscl" "$T/bin/rm" "$T/bin/rmdir" "$T/bin/ls"; : > "$T/acct.calls"
 printf '#!/bin/sh\nprintf "%%s\\n" "  PID COMMAND" "  412 %s/libexec/lklfuse -f -o type=ext4 /dev/fd/3 /Volumes/data"\n' "$LINUXFS_PREFIX" > "$T/bin/ps"
 chmod 755 "$T/bin/ps"
 # spec: packaging/pre-uninstall -- the helper's --noauto-remove-all is a stub that logs (the real one would edit this machine's /etc/fstab)
@@ -364,7 +400,7 @@ grep -q 'dev.mavergreen.linuxfs.helper --noauto-remove-all' "$REPO_ROOT/packagin
 printf '#!/bin/sh\ncase "$*" in "-u _linuxfs") exit 0 ;; esac\necho 77\n' > "$T/bin/pgrep"; chmod 755 "$T/bin/pgrep"; : > "$T/launchctl.calls"; : > "$T/acct.calls"
 PATH="$T/bin:$PATH" MAVERGREEN_ROOT=/ sh "$h" > "$T/u.out" 2>&1 || fail "pre-uninstall refuses with only _linuxfs processes"
 grep -q '_linuxfs' "$T/u.out" || fail "pre-uninstall says nothing when a _linuxfs process keeps the account"
-! grep -v 'linuxfs\.icns$' "$T/acct.calls" | grep -q . || fail "pre-uninstall deleted _linuxfs while a process runs as it: $(cat "$T/acct.calls")"
+! grep -vE 'linuxfs\.icns$|^rm -rf /usr/share/mip/Bundles/LinuxFSDiskUtility\.bundle$|^rmdir /usr/share/mip(/Bundles)?$' "$T/acct.calls" | grep -q . || fail "pre-uninstall deleted _linuxfs while a process runs as it: $(cat "$T/acct.calls")"
 printf '#!/bin/sh\ncase "$*" in "-u _linuxfs") exit 1 ;; esac\necho 77\n' > "$T/bin/pgrep"; : > "$T/acct.calls"
 PATH="$T/bin:$PATH" MAVERGREEN_ROOT=/ sh "$h" > /dev/null 2>&1 || fail "pre-uninstall refuses with nothing running as _linuxfs"
 for c in "dscl . -delete /Users/_linuxfs" "rm -rf /private/var/db/linuxfs"; do
@@ -375,6 +411,9 @@ while IFS='	' read -r fs ptype bundle rest; do
   grep -qxF "rm -f /System/Library/Filesystems/$bundle.fs/Contents/Resources/linuxfs.icns" "$T/acct.calls" ||
     fail "pre-uninstall does not remove $bundle.fs's linuxfs.icns"
 done < "$T/names"
+for c in "rm -rf /usr/share/mip/Bundles/LinuxFSDiskUtility.bundle" "rmdir /usr/share/mip/Bundles" "rmdir /usr/share/mip"; do
+  grep -qxF "$c" "$T/acct.calls" || fail "pre-uninstall did not run: $c"
+done
 ! grep -q 'Groups/_linuxfs' "$T/acct.calls" || fail "pre-uninstall deleted a _linuxfs group the postinstall did not make"
 : > "$T/created-group"; : > "$T/acct.calls"
 PATH="$T/bin:$PATH" MAVERGREEN_ROOT=/ sh "$h" > /dev/null 2>&1 || fail "pre-uninstall refuses with the group marker"

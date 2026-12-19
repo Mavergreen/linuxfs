@@ -37,6 +37,9 @@ if [ -n "$formats" ]; then
   for p in $formatter_inputs; do
     [ -f "$built/$p" ] || { echo "stage.sh: incomplete formatter build (missing $p)" >&2; exit 1; }
   done
+  [ -f "$built/LinuxFSDiskUtility.bundle/Contents/Info.plist" ] && \
+    [ -f "$built/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility" ] ||
+    { echo 'stage.sh: incomplete formatter build (missing LinuxFSDiskUtility.bundle)' >&2; exit 1; }
 fi
 rm -rf "$out"
 t="$out$LINUXFS_PREFIX"
@@ -110,6 +113,16 @@ if [ -f "$built/linuxfs-volicon" ]; then
   put "$REPO_ROOT/art/tux.png" "$pd/tux.png" 644
   # spec: art/README -- Tux's copyright notice, which its terms say must go with it (Simon Budig's README, in art/README)
   put "$REPO_ROOT/art/README" "$pd/tux.README" 644
+fi
+# spec: tools/mip-diskutility -- optional MIP bundle for Disk Utility volume naming (loaded only when MIP is installed)
+if [ -d "$built/LinuxFSDiskUtility.bundle" ]; then
+  mb="$built/LinuxFSDiskUtility.bundle/Contents"
+  [ -f "$mb/Info.plist" ] && [ -f "$mb/MacOS/LinuxFSDiskUtility" ] ||
+    { echo 'stage.sh: incomplete LinuxFSDiskUtility.bundle' >&2; exit 1; }
+  md="$out/usr/share/mip/Bundles/LinuxFSDiskUtility.bundle/Contents"
+  mkdir -p "$md/MacOS"
+  put "$mb/Info.plist" "$md/Info.plist" 644
+  put "$mb/MacOS/LinuxFSDiskUtility" "$md/MacOS/LinuxFSDiskUtility" 755
 fi
 rmdir "$t/bin" 2>/dev/null || :
 find "$out" -type d -exec chmod 755 {} +

@@ -123,3 +123,5 @@ archive=$(fetch "apfsprogs-$DIGEST.tar.gz" "https://codeload.github.com/linux-ap
     tar -xOf "$archive" "apfsprogs-$DIGEST/LICENSE" > "$OUT/apfsprogs-COPYING"
 )
 [ $? -eq 0 ] || exit 1
+
+sh "$ROOT/build/build-mip.sh" "$OUT/LinuxFSDiskUtility.bundle"

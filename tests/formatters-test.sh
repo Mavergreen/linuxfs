@@ -44,6 +44,10 @@ printf '[defaults]\n' > "$T/built/mke2fs.conf"
 printf 'fixture notice\n' > "$T/built/e2fsprogs-COPYING"
 printf 'fixture notice\n' > "$T/built/ntfs-3g-COPYING"
 printf 'fixture notice\n' > "$T/built/ntfs-3g-COPYING.LIB"
+mkdir -p "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS"
+cp "$ROOT/tools/mip-diskutility/Info.plist" "$T/built/LinuxFSDiskUtility.bundle/Contents/Info.plist"
+printf '#!/bin/sh\n' > "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility"
+chmod 755 "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility"
 sh "$ROOT/build/fs-bundles.sh" --version 1 --out "$T/mount-only"
 sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/stage" --version 1
 base="$T/stage/System/Library/Filesystems"
@@ -181,13 +185,14 @@ expect_bad "$apfs" "$s254$eacute" /dev/rdisk42s1
 expect_bad "$apfs" 'a:b' /dev/rdisk42s1
 expect_bad "$apfs" SPIKETEST /dev/rdisk2
 expect_bad "$apfs" SPIKETEST /dev/rdisk42
-for file in mkapfs apfsprogs-COPYING; do
-    mv "$T/built/$file" "$T/$file"
-    if sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/partial-$file" --version 1 2>/dev/null; then
+for file in mkapfs apfsprogs-COPYING LinuxFSDiskUtility.bundle LinuxFSDiskUtility.bundle/Contents/Info.plist LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility; do
+    name=$(echo "$file" | tr / -)
+    mv "$T/built/$file" "$T/$name"
+    if sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/partial-$name" --version 1 2>/dev/null; then
         echo "staged formatters without $file" >&2
         exit 1
     fi
-    mv "$T/$file" "$T/built/$file"
+    mv "$T/$name" "$T/built/$file"
 done
 rm "$T/built/f2fs-tools-COPYING"
 if sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/incomplete" --version 1 2>/dev/null; then

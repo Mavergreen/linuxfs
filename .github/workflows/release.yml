@@ -157,15 +157,16 @@ jobs:
           } >> "$GITHUB_ENV"
 
       # spec: mavergreen-conventions SKILL.md "Build equivalence" -- the compat guard over every Mach-O the pkg ships, since
-      #       no 10.9 runner builds them; the strict Objective-C analyzer is not asked for: these are C programs with no
-      #       Objective-C sends to measure (the agent calls DiskArbitration and CoreFoundation through their C APIs)
+      #       no 10.9 runner builds them; the strict Objective-C analyzer is not asked for (the tools are C programs, and
+      #       LinuxFSDiskUtility.bundle is checked by the compat guard for 10.9 floor, SDK, and imports)
       - name: Compat guard on every shipped binary
         run: |
           set -eu
           b="$MAVERICKS_BUILD_ROOT/built"
           sh "$SHIPYARD_SCRIPTS/assert_binary_compatible.sh" \
             "$b/lklfuse" "$b/linuxfs-probe" "$b/linuxfs-open" "$b/linuxfs-fs" "$b/linuxfs-helper" "$b/linuxfs-agent" "$b/linuxfs-mountd" \
-            "$b/linuxfs-volicon" "$b/mke2fs" "$b/mkntfs" "$b/mkfs.f2fs" "$b/mkfs.btrfs" "$b/mkapfs"
+            "$b/linuxfs-volicon" "$b/mke2fs" "$b/mkntfs" "$b/mkfs.f2fs" "$b/mkfs.btrfs" "$b/mkapfs" \
+            "$b/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility"
 
       - name: Stage the product, build the updater, package
         env:

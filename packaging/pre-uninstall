@@ -99,6 +99,9 @@ if [ -z "$running" ]; then
   user=$(stat -f %Su /dev/console 2>/dev/null); lw=$(pgrep -x -u "$user" loginwindow 2>/dev/null | head -n 1)
   [ -z "$lw" ] || launchctl bsexec "$lw" sudo -u "$user" launchctl unload -S Aqua /Library/LaunchAgents/dev.mavergreen.linuxfs.agent.plist 2>/dev/null || :
   for fs in ext4 ntfs btrfs xfs f2fs apfs; do rm -f "/System/Library/Filesystems/macfuse_$fs.fs/Contents/Resources/linuxfs.icns"; done
+  rm -rf /usr/share/mip/Bundles/LinuxFSDiskUtility.bundle
+  rmdir /usr/share/mip/Bundles 2>/dev/null || :
+  rmdir /usr/share/mip 2>/dev/null || :
   # the disks' lock files, once the probe found none held in a directory that is root's alone (one that is not stays, as it is)
   [ "$lk" != free ] || rm -rf "$lockdir"
   # _linuxfs and its home go once nothing runs as it. DiskArbitration is not restarted: there is no post-uninstall hook, so its
