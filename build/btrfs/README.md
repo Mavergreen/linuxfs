@@ -1,29 +1,28 @@
 # Btrfs Erase formatter
 
-See [Erase formatters](../../docs/DETAILS.md#erase-formatters) for supported devices and layouts.
+See [Erase formatters](../../docs/DETAILS.md#erase-formatters) for supported devices and limits.
 
-The generator adapts the pinned btrfs-progs source in a temporary build directory.
-The private tree uses the read end of a pipe for descriptor bookkeeping. Reads see the
-most recent overlapping writes in a bounded in-memory log. Generation must finish and
-close its duplicate before the caller can replay any operations. The generator accepts
-one invocation per process. The dry test binary exports to a pipe only.
+`format.c` adapts the pinned btrfs-progs source (`shadow/`) in a temporary build
+directory. The private tree uses the read end of a pipe for descriptor bookkeeping,
+resolving all reads and writes against a bounded in-memory operation log (up to
+65,536 operations). Generation must finish and close its duplicate before the caller
+can replay any operations, and accepts one invocation per process.
 
-For a nonblank input, source.c checks both superblocks, both copies of the chunk and
-root leaves, and the paired top-level nodes for extent, device, filesystem and checksum
-trees. device-extents.h requires a one-to-one match with the chunk stripes. Erase
-requires an exclusive held descriptor in addition to these checks. All reads used for
-recognition match the initial SHA-256 scan. Only fixed, sequential slice-relative
-addresses are used for clearing. Never pass untrusted metadata offsets to a write.
-This single-process formatter is serialized and its static buffers are non-reentrant.
+`writer.c` accepts 512–4096-byte power-of-2 sectors on any admitted partition or
+partitionless whole disk (`tools/media-darwin.c`), wipes targeted stale superblock
+regions via `tools/wipe.c` (`media_wipe_signatures`), replays the ordered writes
+and flushes while `newfs.c` rechecks live media binding, and verifies only the
+emitted metadata ranges without scanning the full slice.
 
 Run these checks from the repository root. The first command runs on Mavericks with the
-Linux build container available and three absolute paths visible under /Users.
+Linux build container available and three absolute paths visible under `/Users`.
 The other commands use the usual project test prerequisites.
 
 1. `sh build/btrfs/test.sh "$CLANG_BIN" "$SDK" "$BTRFS_ARCHIVE"`
-2. `sh tests/media-test.sh && sh tests/media-formatter-test.sh`
+2. `sh tests/media-test.sh && sh tests/media-formatter-test.sh && sh tests/wipe-test.sh`
 3. `sh tests/formatters-test.sh`
 4. `sh tests/package-test.sh`
 
-These tests exercise generated images, injected faults, simulated I/O and package fixtures.
-They cannot qualify a real device, the DiskManagement handoff, or the GUI.
+These tests exercise generated images, injected faults, simulated I/O, stale-signature
+wiping, and package fixtures. Live Erase qualification runs in a disposable Mavericks VM
+(`tests/erase-mavericks.sh`).

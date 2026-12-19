@@ -39,106 +39,141 @@ is 65536. A volume's capacity and free space (`df`, Finder) are the filesystem's
 
 **Back up the entire disk before using Erase.** A failed format can leave a
 partially written filesystem. Disk Utility may also repartition the disk or
-clear data before linuxfs gets control. Erase provides no secure deletion guarantee.
+clear data before linuxfs gets control. For ext4, NTFS and F2FS, once a target
+passes the safety checks, linuxfs zeroes the old volume's signature regions
+before the formatter's own size and geometry checks run; if the formatter then
+rejects the target, the old volume no longer mounts. btrfs checks the target
+before it writes anything. Erase provides no secure deletion guarantee.
 
-| Disk Utility format | GPT partition type | Advertised partition size |
+| Disk Utility format | Supported schemes & partition type | Advertised partition size |
 | --- | --- | --- |
-| Linux ext4 (linuxfs) | Linux Filesystem Data | 16 MiB to 16 TiB |
-| Windows NTFS (linuxfs) | Microsoft Basic Data | 16 MiB to 16 TiB |
-| Linux F2FS (linuxfs) | Linux Filesystem Data | 128 MiB to 64 GiB |
-| Linux btrfs (linuxfs) | Linux Filesystem Data | 268,394,496 bytes to 64 GiB |
-| APFS (linuxfs) | Apple APFS | 268,394,496 bytes to 64 GiB |
+| Linux ext4 (linuxfs) | GPT (Basic Data), MBR (`0x83` / `Linux`), APM (`Apple_UNIX_SVR2`), partitionless | 16 MiB to 16 TiB |
+| Windows NTFS (linuxfs) | GPT (`Microsoft Basic Data`), MBR, APM, partitionless | 16 MiB to 16 TiB |
+| Linux F2FS (linuxfs) | GPT (Basic Data), MBR (`0x83` / `Linux`), APM (`Apple_UNIX_SVR2`), partitionless | 128 MiB to 16 TiB |
+| Linux btrfs (linuxfs) | GPT (Basic Data), MBR (`0x83` / `Linux`), APM (`Apple_UNIX_SVR2`), partitionless | 268,394,496 bytes to 16 TiB |
+| APFS (linuxfs) | GPT only (`Apple APFS`) | 268,394,496 bytes to 16 TiB |
 
-The table gives the limits registered with Mavericks. Individual formatters may
-reject a device within those limits. Use 1–11 printable ASCII characters for the
-name, excluding slash and colon. Mavericks can impose additional restrictions.
-XFS remains mount-only. Erase adds no Verify or Repair support.
+`ext4`, `F2FS`, and `btrfs` register `FSFormatContentMask=Linux`; Mavericks
+maps `Linux` to Basic Data on GPT (still probed and mounted by `linuxfs` and
+Linux), `0x83` (`Linux`) on MBR, and `Apple_UNIX_SVR2` on APM (the type Linux
+uses on APM disks; `linuxfs` probes it). The table gives the limits
+registered with Mavericks. Individual formatters may
+reject a device within those limits. XFS remains mount-only. Erase adds no
+Verify or Repair support.
 
-The writers admit directly attached AHCI GPT partitions. The formatter adapters
-accept a single raw partition identifier. The native tools check the live media
-identity, mount table, neighboring partitions and both GPT metadata areas before
-writing. They hold an exclusive descriptor during formatting. The lock allows
-some reads of the containing disk. The mount daemon uses its own policy.
+### Volume naming and MIP
 
-If Erase reports “Resource busy”, stop and inspect the disk and its partitions.
-The formatter may have been unable to verify the target or obtain exclusive
-access. Never force the operation. Disk Utility may already have changed GPT.
+To use filesystem-native volume names in Disk Utility (lowercase, spaces, UTF-8,
+and full lengths), install [MIP](https://mavericksforever.com) from
+`mavericksforever.com`. linuxfs installs `LinuxFSDiskUtility.bundle` into
+`/usr/share/mip/Bundles/` without modifying Apple binaries on disk; linuxfs
+installs, runs, and uninstalls cleanly whether or not MIP is present.
+
+With MIP installed, Disk Utility enforces each filesystem's native name rules:
+
+| Format (`diskutil` identifier) | Maximum name length | Disallowed characters in Disk Utility |
+| --- | --- | --- |
+| `ext4` | 16 UTF-8 bytes | NUL, control characters/DEL, `/`, leading `.` |
+| `NTFS-linuxfs` | 32 UTF-16 code units | NUL, control characters/DEL, `" * / : < > ? \ |`, leading `.` |
+| `F2FS` | 255 UTF-16 code units | NUL, control characters/DEL, `/`, leading `.` |
+| `btrfs` | 255 UTF-8 bytes | NUL, control characters/DEL, `/`, `:`, leading `.` |
+| `APFS` | 255 UTF-8 bytes | NUL, control characters/DEL, `/`, `:`, leading `.` |
+
+Without MIP, Mavericks' built-in Disk Utility restricts third-party names to
+1–11 printable uppercase ASCII characters without spaces. `diskutil` on the
+command line (`diskutil eraseDisk` / `diskutil eraseVolume`) remains subject to
+Mavericks' built-in name check; invoking a bundle's `newfs_linuxfs_<fs>` wrapper
+directly uses the native rules above (with `LC_ALL=C` UTF-8 handling), except
+that rejecting a leading `.` is enforced by Disk Utility / the MIP bundle (not
+by `newfs_linuxfs_<fs>` when invoked directly).
+
+### Storage admission and safety checks
+
+The formatters accept any non-system `IOBlockStorageDriver` /
+`IOBlockStorageDevice` transport (USB, Thunderbolt, FireWire, SD, internal
+SATA/AHCI, NVMe, and disk images) with 512-byte to 4096-byte power-of-2 logical
+and physical sectors (falling back to the logical sector size when a driver
+returns `ENOTTY` or `ENOTSUP` for physical sector size). `ext4`, `NTFS-linuxfs`,
+`F2FS`, and `btrfs` accept GPT, MBR, Apple Partition Map (APM), and
+partitionless whole disks; `APFS` requires a GPT partition.
+
+Before writing, the native safety gate checks the live IORegistry media
+identity, mount table (including CoreStorage / FileVault 2, AppleRAID, and
+AppleLVM backing extents), startup volume (`/`) overlap, sibling partition
+overlaps, leaf status (refusing whole disks that contain partitions), and GPT
+metadata bounds. A separate unmounted data partition on the same physical disk
+as `/` is allowed; `/` and the whole disk containing `/` are refused with an
+explanation on `stderr`.
+
+The gate acquires an exclusive descriptor (`O_EXLOCK`), retrying briefly (up to
+15 retries at 100 ms intervals, 16 attempts total) if DiskArbitration or a filesystem prober holds
+a transient probe open right after unmount or repartitioning. If Erase reports
+“Resource busy” or refuses the target, stop and inspect the disk and its
+partitions rather than forcing the operation; Disk Utility may already have
+changed the partition map.
 
 ### ext4, NTFS and F2FS
 
 To replace a volume, select its partition under the disk and verify the name in
 the confirmation dialog. For the command line, the format identifiers are
 `ext4`, `NTFS-linuxfs` and `F2FS`. The NTFS adapter uses the block device and
-preserves the existing mount policy. F2FS uses one device with discard disabled.
-
-Mavericks VM qualification covered blank disks and replacement of a volume
-with the same filesystem on clean installs and upgrades. Tests used 256 MiB
-virtual SATA disks. They checked new volume identifiers, replacement of the
-previous directory contents, and writing and reading a file across remounts of
-an exported image. They did not cover every filesystem conversion or physical
-disk Erase.
+leaves `NTFSTakeover` unchanged (macOS's built-in read-only NTFS driver stays
+the default). F2FS uses one device with discard disabled (`-t 0`). Before the
+formatter writes, linuxfs zeroes the same stale superblock regions as the APFS
+and Btrfs formatters (below), so an old Btrfs volume cannot outlive the format
+and be mounted in place of the new one.
 
 ### APFS Erase
 
-Use **APFS (linuxfs)** only on blank media. The formatter requires an all-zero
-partition, 512-byte logical and physical sectors and a size divisible by 4096.
-It creates one container with one unencrypted volume. It cannot erase a volume
-inside an existing container, resize a container, or create encrypted or Fusion
-volumes. An existing APFS container can hold multiple volumes and snapshots.
-Do not use whole-disk Erase as a workaround for a refusal.
+**APFS (linuxfs)** formats blank or non-blank GPT partitions with 512-byte to
+4096-byte power-of-2 sectors and a size divisible by 4096 (from 268,394,496 bytes
+to 16 TiB). It creates one container with one unencrypted volume. It cannot erase
+a volume inside an existing container, resize a container, or create encrypted or
+Fusion volumes. An existing APFS container can hold multiple volumes and snapshots.
 
-The formatter constructs the metadata in memory and scans the entire target
-before writing. It flushes the metadata before writing the primary container
-superblock, flushes again and checks the entire partition against the generated
-image. Full scans can take time. Creating a volume leaves `APFSWrite` unchanged.
-The default mount is read-only.
-
-[APFS qualification on Mavericks](https://github.com/Mavergreen/linuxfs/actions/runs/50316167540)
-covered clean installs and upgrades on blank 256 MiB virtual SATA disks through
-Disk Utility and `diskutil`. Linux checked the exported images with `apfsck`.
-The nonblank tests invoked the formatter directly and verified unchanged bytes
-after refusal. They give no guarantee that Disk Utility preserves data before
-calling the formatter. We did not test Erase on physical disks.
+Before writing, the formatter zeroes targeted stale superblock regions (first
+2 MiB, last 2 MiB, and Btrfs backup windows at 64 MiB and 256 GiB) so prior
+filesystem signatures do not confuse DiskArbitration. It builds the container
+and volume metadata in memory, replays the ordered journal with flushes on the
+held exclusive descriptor, and verifies only the emitted metadata blocks without
+scanning the entire partition. Creating a volume leaves `APFSWrite` unchanged
+(the default mount is read-only).
 
 ### Btrfs Erase
 
-**Back up the whole disk before choosing Erase.** Only use whole-disk Erase on
-blank media. In a [Mavericks VM test](https://github.com/Mavergreen/linuxfs/actions/runs/50294953123),
-`diskutil eraseDisk` cleared the primary superblock before calling the formatter.
-The formatter refuses a surviving backup on its own. Treat any failed Erase as
-potentially destructive and stop before attempting recovery.
+**Back up the whole disk before choosing Erase.** Both whole-disk Erase and
+partition Erase destroy all files on the target. To replace an existing volume
+without repartitioning the disk, select the indented partition under the correct
+disk in Disk Utility, verify the confirmation dialog names the intended
+partition, or run `diskutil eraseVolume btrfs ARCHIVE /dev/diskNsM`.
 
-To replace a supported Btrfs volume without repartitioning the disk, identify
-the partition with `diskutil list` and verify its parent and size with
-`diskutil info`. Inspect the files separately, verify your backup and quit
-applications using the volume. Both methods destroy all files on the partition.
+Btrfs supports blank or non-blank GPT, MBR, and APM partitions as well as
+partitionless whole disks, with 512-byte to 4096-byte power-of-2 sectors, from
+268,394,496 bytes through 16 TiB. The filesystem ends at the last whole 4 KiB
+of the target (an MBR partition need not be a multiple of 4096). On media whose
+physical sectors are 4 KiB, such a partition is still refused; whether 10.9 USB
+flash drives report 4 KiB physical sectors is UNVERIFIED. It reformats
+directly from any prior filesystem without inspecting the old volume layout:
+it clears targeted stale superblock regions first, generates the filesystem in
+memory, replays the ordered writes and flushes on the held exclusive descriptor,
+and verifies only the emitted metadata ranges without scanning the entire slice.
 
-- In Disk Utility, select the indented partition under the correct disk. It may
-  appear as a device identifier such as `disk1s1`. Choose **Erase** and **Linux
-  btrfs (linuxfs)**. Enter a short label. Confirm only if the dialog names the
-  intended partition. Cancel if it asks to erase the disk.
-- In Terminal, use `diskutil eraseVolume btrfs ARCHIVE /dev/diskNsM`, substituting
-  your desired label and the **partition** identifier you verified.
+### Qualification and pre-release physical USB checklist
 
-Btrfs requests Linux Filesystem Data. The raw slice needs 512-byte logical
-and physical sectors, a unique firmware identity, and a size divisible by 4096 bytes
-from 268,394,496 bytes through 64 GiB. It accepts an all-zero slice or a restricted
-single-device Btrfs layout. Existing Btrfs requires matching CRC32C superblocks, a
-single-leaf chunk tree with local data and duplicated metadata, consistent device extents,
-and matching root blocks. These checks can reject healthy volumes with other layouts.
-They do not check every file. Other source filesystems are unsupported.
-Qualification covered 256 MiB virtual SATA disks on Mavericks, including
-[clean installs and upgrades](https://github.com/Mavergreen/linuxfs/actions/runs/50296816682)
-plus partition replacement in [Disk Utility](https://github.com/Mavergreen/linuxfs/actions/runs/50301464589)
-and [both successful eraseVolume jobs](https://github.com/Mavergreen/linuxfs/actions/runs/50298616365).
-Larger sizes were tested with generated images. We did not test Erase on physical disks.
+Mavericks VM CI (`tests/erase-mavericks.sh`) qualifies disk images across GPT,
+MBR, and APM, cross-filesystem reformatting, Disk Utility GUI Erase and
+Partition with MIP installed, safety refusals, and (when attached) virtual USB
+storage, verifying exported images with Linux `fsck`/`blkid`/`apfsck`/`btrfs check`.
 
-The formatter generates the filesystem in memory before changing the slice. It hashes
-the current contents, verifies source metadata and rechecks each affected chunk before
-clearing it. It then verifies blankness, replays the ordered writes and flushes on the
-held descriptor, and compares the entire slice with the generated image. Full scans
-can take time. This operation provides no secure deletion guarantee. Failure after writing
-begins can leave a partial filesystem.
+Before cutting a release, verify the following on a real Mavericks Mac with a
+physical USB flash drive and MIP installed:
+
+1. Disk Utility **Erase** on an existing FAT32/HFS+ partition with a
+   lowercase/spaced name (all 5 formats on GPT; ext4, NTFS, F2FS, and Btrfs on
+   MBR).
+2. Disk Utility **Erase** on the whole USB drive.
+3. Disk Utility **Partition** tab creating multiple partitions with mixed
+   formats.
 
 ### Formatter sources
 

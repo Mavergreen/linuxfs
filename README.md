@@ -35,17 +35,29 @@ linuxfs help
 partition map and clear data before the formatter checks the target. A refusal
 cannot undo those changes.
 
-Formatting requires directly attached AHCI storage with GPT. **APFS creation
-requires an all-zero partition** and creates one unencrypted volume.
-It leaves APFS mounts read-only by default. Btrfs accepts a blank partition or
-a supported single-device Btrfs volume. Formatting as NTFS leaves the choice of
-mount driver unchanged. See [Erase formatters](docs/DETAILS.md#erase-formatters)
-for the exact limits and tested configurations.
+Erase works on non-system drives (USB, Thunderbolt, FireWire, SD, SATA, NVMe, and
+disk images) with 512-byte or 4K sectors, and reformats non-blank partitions directly:
+
+- `ext4`, `NTFS`, `F2FS`, and `Btrfs` support GPT, MBR, Apple Partition Map (APM),
+  and partitionless whole disks.
+- `APFS` requires GPT and creates one unencrypted volume.
+- The startup disk, mounted volumes (including FileVault 2 / CoreStorage and
+  AppleRAID backing partitions), and overlapping siblings are refused; separate
+  unmounted data partitions on the same disk as the startup volume are allowed.
+- Formatting leaves `APFSWrite` and `NTFSTakeover` unchanged (both APFS and NTFS
+  mount read-only by default). XFS remains mount-only.
+
+Install [MIP](https://mavericksforever.com) (`mavericksforever.com`) so Disk Utility
+accepts filesystem-native volume names (lowercase, spaces, UTF-8, and each
+filesystem's real length limit). Without MIP, Mavericks' built-in Disk Utility
+restricts third-party names to 1–11 uppercase ASCII characters without spaces, and
+`diskutil` on the command line enforces the same built-in check. See
+[Erase formatters](docs/DETAILS.md#erase-formatters) for exact limits and details.
 
 1. Check the disk and its size. To replace a volume, select the indented partition
-   under its disk. Use whole-disk Erase only on a blank disk.
-2. Choose **Erase** and select the format marked **(linuxfs)**. Use a short ASCII
-   name such as `ARCHIVE`.
+   under its disk. Use whole-disk Erase only when you mean to replace the entire disk.
+2. Choose **Erase** and select the format marked **(linuxfs)**. Enter a volume name
+   (or a short uppercase ASCII name such as `ARCHIVE` if MIP is not installed).
 3. Check the target in the confirmation dialog. Cancel if it names the entire
    disk when you intended to erase a partition.
 
