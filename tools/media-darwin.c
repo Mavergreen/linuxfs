@@ -12,19 +12,25 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 /* xnu-2422.115.4/bsd/sys/disk.h, not exported by the 10.9 SDK.
  * evidence/media-overlap-physical.txt: base and size match gpt -r show. */
 #define MEDIA_GETBASE _IOR('d', 73, uint64_t)
 
-enum { MOUNT_LIMIT = 256, NAME_LIMIT = 40 };
+enum { MOUNT_LIMIT = 256, EXTENT_LIMIT = 512, NAME_LIMIT = 40 };
+enum { STACK_LIMIT = 64, VISITED_LIMIT = 128 };
+enum { EXLOCK_RETRIES = 15, EXLOCK_DELAY_NS = 100000000L };
 
 struct media_node {
 	struct media_extent extent;
 	uint64_t id, scheme, whole;
 	dev_t rdev;
+	uint32_t logical_block;
 	int leaf;
+	int is_gpt;
+	int is_whole;
 };
 
 static const char *disk_name(const char *path, int raw)
@@ -83,6 +89,21 @@ static int class_is(io_registry_entry_t entry, const char *expected)
 	return entry && IOObjectGetClass(entry, actual) == KERN_SUCCESS && strcmp(actual, expected) == 0;
 }
 
+static int scheme_class_supported(io_registry_entry_t entry, int *is_gpt)
+{
+	io_name_t actual;
+	if (!entry || IOObjectGetClass(entry, actual) != KERN_SUCCESS || !media_is_supported_scheme(actual))
+		return 0;
+	if (is_gpt) *is_gpt = (strcmp(actual, "IOGUIDPartitionScheme") == 0);
+	return 1;
+}
+
+static int is_virtual_stack_entry(io_registry_entry_t entry)
+{
+	io_name_t actual;
+	return entry && IOObjectGetClass(entry, actual) == KERN_SUCCESS && media_is_virtual_stack_class(actual);
+}
+
 static io_service_t unique_media(const char *bsd)
 {
 	CFMutableDictionaryRef match = IOBSDNameMatching(kIOMasterPortDefault, 0, bsd);
@@ -101,11 +122,15 @@ static io_service_t unique_media(const char *bsd)
 	return media;
 }
 
+/* Accepts GPT, MBR, APM, or partitionless whole disks over any
+ * IOBlockStorageDriver -> IOBlockStorageDevice transport (measured on
+ * 10.9.5 for AHCI and disk images; USB/SCSI/etc. conform via
+ * IOBlockStorageServices). */
 static int extent(int fd, const char *path, struct media_node *n)
 {
 	struct stat st, node;
 	const char *bsd;
-	int raw;
+	int raw, is_gpt = 0, is_whole = 0;
 	int64_t maj, min, bytes, capacity;
 	uint64_t base, count;
 	uint32_t block;
@@ -126,9 +151,10 @@ static int extent(int fd, const char *path, struct media_node *n)
 	if (bool_is(media, CFSTR("Whole"), kCFBooleanTrue)) {
 		if (IOObjectRetain(media) != KERN_SUCCESS) goto out;
 		whole = media;
+		is_whole = 1;
 	} else if (bool_is(media, CFSTR("Whole"), kCFBooleanFalse)) {
 		scheme = unique_parent(media);
-		if (!class_is(scheme, "IOGUIDPartitionScheme") ||
+		if (!scheme_class_supported(scheme, &is_gpt) ||
 		    IORegistryEntryGetRegistryEntryID(scheme, &n->scheme) != KERN_SUCCESS || !n->scheme) goto out;
 		whole = unique_parent(scheme);
 		if (!class_is(whole, "IOMedia") || !bool_is(whole, CFSTR("Whole"), kCFBooleanTrue)) goto out;
@@ -138,7 +164,7 @@ static int extent(int fd, const char *path, struct media_node *n)
 	driver = unique_parent(whole);
 	if (!class_is(driver, "IOBlockStorageDriver")) goto out;
 	provider = unique_parent(driver);
-	if (!class_is(provider, "IOAHCIBlockStorageDevice")) goto out;
+	if (!provider || !IOObjectConformsTo(provider, "IOBlockStorageDevice")) goto out;
 	if (IORegistryEntryGetRegistryEntryID(provider, &n->extent.backing) != KERN_SUCCESS || !n->extent.backing ||
 	    ioctl(fd, MEDIA_GETBASE, &base) < 0 || ioctl(fd, DKIOCGETBLOCKSIZE, &block) < 0 ||
 	    ioctl(fd, DKIOCGETBLOCKCOUNT, &count) < 0 || !block || count > UINT64_MAX / block ||
@@ -147,7 +173,10 @@ static int extent(int fd, const char *path, struct media_node *n)
 	n->extent.offset = base;
 	n->extent.length = (uint64_t)bytes;
 	n->rdev = st.st_rdev;
+	n->logical_block = block;
 	n->leaf = bool_is(media, CFSTR("Leaf"), kCFBooleanTrue);
+	n->is_gpt = is_gpt;
+	n->is_whole = is_whole;
 	ok = 1;
 out:
 	if (provider) IOObjectRelease(provider);
@@ -161,7 +190,9 @@ out:
 static int same_node(struct media_node a, struct media_node b)
 {
 	return a.id == b.id && a.scheme == b.scheme && a.whole == b.whole && a.leaf == b.leaf &&
-	    a.rdev == b.rdev && a.extent.backing == b.extent.backing && a.extent.offset == b.extent.offset &&
+	    a.is_gpt == b.is_gpt && a.is_whole == b.is_whole &&
+	    a.logical_block == b.logical_block && a.rdev == b.rdev &&
+	    a.extent.backing == b.extent.backing && a.extent.offset == b.extent.offset &&
 	    a.extent.length == b.extent.length;
 }
 
@@ -176,33 +207,51 @@ static int raw_media_name(io_registry_entry_t entry, char raw[NAME_LIMIT])
 	return ok && disk_name(raw, 1);
 }
 
-static int sibling_node(io_registry_entry_t entry, uint64_t id, struct media_node *node)
+static int open_media_extent(io_registry_entry_t entry, struct media_node *node)
 {
 	char raw[NAME_LIMIT];
 	int fd, ok;
 	if (!raw_media_name(entry, raw)) return 0;
 	fd = open(raw, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
 	if (fd < 0) return 0;
-	ok = extent(fd, raw, node) && node->id == id;
+	ok = extent(fd, raw, node);
 	close(fd);
 	return ok;
+}
+
+static int sibling_node(io_registry_entry_t entry, uint64_t id, struct media_node *node)
+{
+	return open_media_extent(entry, node) && node->id == id;
 }
 
 static int slice_inventory(struct media_node target, const char *path, struct media_node *siblings, size_t *used)
 {
 	io_registry_entry_t media, scheme = IO_OBJECT_NULL, whole = IO_OBJECT_NULL, child;
 	io_iterator_t it;
-	int ok = 1, seen = 0;
+	int ok = 1, seen = 0, is_gpt = 0;
 	uint64_t id;
 	const char *bsd = disk_name(path, 1);
 	if (!bsd) bsd = disk_name(path, 0);
 	*used = 0;
 	if (!bsd || !(media = unique_media(bsd))) return 0;
 	if (IORegistryEntryGetRegistryEntryID(media, &id) != KERN_SUCCESS || id != target.id) goto fail;
+	if (!target.scheme) {
+		if (!target.is_whole || !target.leaf ||
+		    IORegistryEntryGetChildIterator(media, kIOServicePlane, &it) != KERN_SUCCESS) goto fail;
+		while ((child = IOIteratorNext(it)) != IO_OBJECT_NULL) {
+			if (!class_is(child, "IOMediaBSDClient")) ok = 0;
+			IOObjectRelease(child);
+		}
+		ok = ok && IOIteratorIsValid(it);
+		IOObjectRelease(it);
+		IOObjectRelease(media);
+		return ok;
+	}
 	/* The physical 10.9.5 probe found the scheme in the target's ancestry,
 	 * but IORegistryEntryIDMatching did not match this unregistered service. */
 	scheme = unique_parent(media);
-	if (!class_is(scheme, "IOGUIDPartitionScheme") || IORegistryEntryGetRegistryEntryID(scheme, &id) != KERN_SUCCESS ||
+	if (!scheme_class_supported(scheme, &is_gpt) || is_gpt != target.is_gpt ||
+	    IORegistryEntryGetRegistryEntryID(scheme, &id) != KERN_SUCCESS ||
 	    id != target.scheme) goto fail;
 	whole = unique_parent(scheme);
 	if (!class_is(whole, "IOMedia") || IORegistryEntryGetRegistryEntryID(whole, &id) != KERN_SUCCESS || id != target.whole ||
@@ -246,7 +295,7 @@ static enum media_overlap slice_layout(int fd, const char *path, const struct me
 	size_t i, n, m;
 	enum media_overlap result;
 
-	if (!path || !extent(fd, path, &t) || !t.scheme || !t.leaf ||
+	if (!path || !extent(fd, path, &t) || !t.leaf ||
 	    (expected && !same_node(*expected, t)) || !slice_inventory(t, path, first, &n)) return MEDIA_UNKNOWN;
 	for (i = 0; i < n; i++) siblings[i] = first[i].extent;
 	result = media_slice_overlaps_sibling(t.extent, siblings, n);
@@ -262,28 +311,235 @@ enum media_overlap media_darwin_slice_layout(int fd, const char *path)
 	return slice_layout(fd, path, NULL);
 }
 
-static int unrelated_type(const char *type)
+static int has_virtual_stack_parent(io_registry_entry_t entry)
 {
-	return strcmp(type, "devfs") == 0 || strcmp(type, "autofs") == 0 || strcmp(type, "nfs") == 0;
+	io_iterator_t it;
+	io_registry_entry_t p;
+	int found = 0;
+	if (IORegistryEntryGetParentIterator(entry, kIOServicePlane, &it) != KERN_SUCCESS)
+		return 0;
+	while ((p = IOIteratorNext(it)) != IO_OBJECT_NULL) {
+		if (is_virtual_stack_entry(p)) found = 1;
+		IOObjectRelease(p);
+	}
+	if (!IOIteratorIsValid(it)) found = 0;
+	IOObjectRelease(it);
+	return found;
 }
 
-static struct media_extent mount_extent(const struct statfs *row)
+/* Walk CoreStorage/AppleRAID/AppleLVM parent chains to the underlying direct
+ * physical IOMedia extents, stopping at each resolved backing IOMedia so
+ * non-overlapping sibling slices on the same disk remain disjoint.
+ * Live 10.9.5 CoreStorage and AppleRAID parent chains are UNVERIFIED
+ * (static kext symbols only); unresolved chains fail closed. */
+static int collect_virtual_backings(io_registry_entry_t start, struct media_extent *out,
+    size_t cap, size_t *used)
+{
+	io_registry_entry_t stack[STACK_LIMIT];
+	uint64_t visited[VISITED_LIMIT];
+	size_t sp = 0, nvisited = 0, before_used = *used, i;
+	uint64_t start_id, id;
+	int ok = 1;
+
+	if (IORegistryEntryGetRegistryEntryID(start, &start_id) != KERN_SUCCESS || !start_id ||
+	    IOObjectRetain(start) != KERN_SUCCESS)
+		return 0;
+	visited[nvisited++] = start_id;
+	stack[sp++] = start;
+
+	while (ok && sp > 0) {
+		io_registry_entry_t cur = stack[--sp];
+		io_iterator_t it;
+		io_registry_entry_t p;
+		int saw_parent = 0;
+
+		if (IORegistryEntryGetParentIterator(cur, kIOServicePlane, &it) != KERN_SUCCESS) {
+			IOObjectRelease(cur);
+			ok = 0;
+			break;
+		}
+		while (ok && (p = IOIteratorNext(it)) != IO_OBJECT_NULL) {
+			int seen = 0;
+			saw_parent = 1;
+			if (IORegistryEntryGetRegistryEntryID(p, &id) != KERN_SUCCESS || !id) {
+				IOObjectRelease(p);
+				ok = 0;
+				break;
+			}
+			for (i = 0; i < nvisited; i++) {
+				if (visited[i] == id) { seen = 1; break; }
+			}
+			if (seen) {
+				IOObjectRelease(p);
+				continue;
+			}
+			if (nvisited >= VISITED_LIMIT) {
+				IOObjectRelease(p);
+				ok = 0;
+				break;
+			}
+			visited[nvisited++] = id;
+			if (cur == start) {
+				if (is_virtual_stack_entry(p)) {
+					if (sp >= STACK_LIMIT) {
+						IOObjectRelease(p);
+						ok = 0;
+						break;
+					}
+					stack[sp++] = p;
+				} else if (scheme_class_supported(p, NULL)) {
+					io_registry_entry_t whole = unique_parent(p);
+					uint64_t whole_id = 0;
+					int whole_seen = 0;
+					IOObjectRelease(p);
+					if (!class_is(whole, "IOMedia") ||
+					    !bool_is(whole, CFSTR("Whole"), kCFBooleanTrue) ||
+					    !has_virtual_stack_parent(whole) ||
+					    IORegistryEntryGetRegistryEntryID(whole, &whole_id) != KERN_SUCCESS ||
+					    !whole_id) {
+						if (whole) IOObjectRelease(whole);
+						ok = 0;
+						break;
+					}
+					for (i = 0; i < nvisited; i++) {
+						if (visited[i] == whole_id) { whole_seen = 1; break; }
+					}
+					if (whole_seen) {
+						IOObjectRelease(whole);
+						continue;
+					}
+					if (nvisited >= VISITED_LIMIT || sp >= STACK_LIMIT) {
+						IOObjectRelease(whole);
+						ok = 0;
+						break;
+					}
+					visited[nvisited++] = whole_id;
+					stack[sp++] = whole;
+				} else {
+					IOObjectRelease(p);
+					ok = 0;
+					break;
+				}
+			} else if (is_virtual_stack_entry(p)) {
+				if (sp >= STACK_LIMIT) {
+					IOObjectRelease(p);
+					ok = 0;
+					break;
+				}
+				stack[sp++] = p;
+			} else if (class_is(p, "IOMedia")) {
+				struct media_node m;
+				int has_vstack = has_virtual_stack_parent(p);
+				if (!has_vstack && open_media_extent(p, &m)) {
+					if (*used >= cap) {
+						IOObjectRelease(p);
+						ok = 0;
+						break;
+					}
+					out[(*used)++] = m.extent;
+					IOObjectRelease(p);
+				} else if (has_vstack && sp < STACK_LIMIT) {
+					stack[sp++] = p;
+				} else {
+					IOObjectRelease(p);
+					ok = 0;
+					break;
+				}
+			} else if (class_is(p, "IOBlockStorageDriver") || sp >= STACK_LIMIT) {
+				IOObjectRelease(p);
+				ok = 0;
+				break;
+			} else {
+				stack[sp++] = p;
+			}
+		}
+		if (ok && (!saw_parent || !IOIteratorIsValid(it))) ok = 0;
+		IOObjectRelease(it);
+		IOObjectRelease(cur);
+	}
+	while (sp > 0) IOObjectRelease(stack[--sp]);
+	return ok && *used > before_used;
+}
+
+static int resolve_mount_extents(const struct statfs *row, struct media_extent *out,
+    size_t cap, size_t *used, dev_t *logical_rdev)
 {
 	char raw[NAME_LIMIT + 1];
+	struct stat st, node;
 	struct media_node m;
-	struct media_extent unknown = {0, 0, 0};
+	io_registry_entry_t media;
+	int64_t maj, min;
 	const char *bsd = disk_name(row->f_mntfromname, 0);
-	int fd, ok;
+	int fd, ok = 0;
 
-	if (!bsd || strcmp(row->f_fstypename, "hfs") != 0) return unknown;
+	if (!bsd) return 0;
 	snprintf(raw, sizeof(raw), "/dev/r%s", bsd);
 	fd = open(raw, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-	if (fd < 0) return unknown;
+	if (fd < 0) return 0;
+	if (fstat(fd, &st) < 0 || lstat(raw, &node) < 0 ||
+	    (st.st_mode & S_IFMT) != (node.st_mode & S_IFMT) || st.st_rdev != node.st_rdev ||
+	    !S_ISCHR(st.st_mode)) {
+		close(fd);
+		return 0;
+	}
 	/* Native HFS in xnu-2422.115.4 stores the mounted device in FSID word 0.
-	 * Check that binding, not merely the displayed mount source name. */
-	ok = extent(fd, raw, &m) && m.rdev == (dev_t)row->f_fsid.val[0];
+	 * Check that binding on the mounted node before resolving virtual layers. */
+	if (strcmp(row->f_fstypename, "hfs") == 0 && st.st_rdev != (dev_t)row->f_fsid.val[0]) {
+		close(fd);
+		return 0;
+	}
+	if (logical_rdev) *logical_rdev = st.st_rdev;
+	if (extent(fd, raw, &m)) {
+		close(fd);
+		if (*used >= cap) return 0;
+		out[(*used)++] = m.extent;
+		return 1;
+	}
 	close(fd);
-	return ok ? m.extent : unknown;
+	media = unique_media(bsd);
+	if (!media) return 0;
+	if (number(media, CFSTR("BSD Major"), &maj) && number(media, CFSTR("BSD Minor"), &min) &&
+	    maj == major(st.st_rdev) && min == minor(st.st_rdev))
+		ok = collect_virtual_backings(media, out, cap, used);
+	IOObjectRelease(media);
+	return ok;
+}
+
+static int root_extent(struct media_extent *out, size_t cap, size_t *used, dev_t *root_rdev)
+{
+	struct statfs root_fs;
+	*used = 0;
+	if (root_rdev) *root_rdev = 0;
+	if (statfs("/", &root_fs) < 0 ||
+	    !memchr(root_fs.f_fstypename, 0, sizeof(root_fs.f_fstypename)) ||
+	    !memchr(root_fs.f_mntfromname, 0, sizeof(root_fs.f_mntfromname)))
+		return 0;
+	return resolve_mount_extents(&root_fs, out, cap, used, root_rdev);
+}
+
+static enum media_overlap root_overlap(struct media_node t, const char *path)
+{
+	struct media_extent roots[EXTENT_LIMIT];
+	size_t used = 0;
+	dev_t root_rdev = 0;
+	(void)path;
+	if (!root_extent(roots, EXTENT_LIMIT, &used, &root_rdev))
+		return MEDIA_UNKNOWN;
+	if (root_rdev && t.rdev == root_rdev)
+		return MEDIA_OVERLAP;
+	return media_mount_overlap(t.extent, roots, used);
+}
+
+static int unrelated_mount(const struct statfs *row)
+{
+	if (media_is_ignored_mount_type(row->f_fstypename))
+		return 1;
+	/* Protect every /dev/disk* mount regardless of f_fstypename (including
+	 * third-party FUSE drivers that omit MNT_LOCAL). Skip !MNT_LOCAL and
+	 * non-/dev/disk* virtual/FUSE mounts so they cannot poison the snapshot. */
+	if (disk_name(row->f_mntfromname, 0) != NULL)
+		return 0;
+	return 1;
 }
 
 static int complete_mounts(struct statfs *rows)
@@ -313,7 +569,7 @@ static int same_mounts(const struct statfs *a, const struct statfs *b, int n)
 static enum media_overlap mount_overlap(int fd, const char *path, int check_external_journal)
 {
 	struct media_node t, after;
-	struct media_extent mounts[MOUNT_LIMIT];
+	struct media_extent mounts[EXTENT_LIMIT];
 	struct statfs *rows;
 	size_t used = 0;
 	int i, n, unbound_journal = 0;
@@ -333,7 +589,15 @@ static enum media_overlap mount_overlap(int fd, const char *path, int check_exte
 			/* The data-device FSID cannot rule out a separate live journal. */
 			if (check_external_journal && (rows[i].f_flags & MNT_JOURNALED)) unbound_journal = 1;
 		}
-		if (!unrelated_type(rows[i].f_fstypename)) mounts[used++] = mount_extent(&rows[i]);
+		if (!unrelated_mount(&rows[i])) {
+			if (!resolve_mount_extents(&rows[i], mounts, EXTENT_LIMIT, &used, NULL)) {
+				if (used >= EXTENT_LIMIT) {
+					result = MEDIA_UNKNOWN;
+					goto out;
+				}
+				mounts[used++] = (struct media_extent){0, 0, 0};
+			}
+		}
 	}
 	result = media_mount_overlap(t.extent, mounts, used);
 	if (result == MEDIA_DISJOINT && unbound_journal) result = MEDIA_UNKNOWN;
@@ -364,7 +628,7 @@ static int usable_gpt_slice(struct media_node t)
 	fd = open(raw, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
 	if (fd < 0 || !extent(fd, raw, &parent) || parent.id != t.whole || parent.scheme ||
 	    parent.extent.backing != t.extent.backing || ioctl(fd, DKIOCGETBLOCKSIZE, &block) < 0 ||
-	    block < 512 || block > 4096 || (block & (block - 1)) || parent.extent.length > INT64_MAX ||
+	    !media_valid_block_size(block) || parent.extent.length > INT64_MAX ||
 	    parent.extent.length % block || parent.extent.length < (uint64_t)block * 4 ||
 	    posix_memalign(&buf, block, 2 * block) != 0) goto out;
 	last = parent.extent.length - block;
@@ -378,38 +642,151 @@ out:
 	return ok;
 }
 
-/* Candidate writer admission for the measured AHCI/GPT profile. The slice
- * lock excludes other opens of its minor, across aliases, and parent writes
- * (Mavericks run 50127992745). A live external HFS journal uses a writable
- * block open; an intersecting sibling is independently ruled out by layout.
- * This is not an exclusion of all future uses of the parent. */
+static int read_physical_block(int fd, const char *path, uint32_t logical,
+    uint32_t *out, int emit_stderr)
+{
+	uint32_t physical = 0;
+	if (ioctl(fd, DKIOCGETPHYSICALBLOCKSIZE, &physical) < 0) {
+		int err = errno;
+		if (err == ENOTTY || err == ENOTSUP) {
+			*out = logical;
+			return 1;
+		}
+		if (emit_stderr)
+			fprintf(stderr, "linuxfs formatter: refusing to erase %s: cannot query physical sector size: %s\n",
+			    path, strerror(err));
+		errno = err;
+		return 0;
+	}
+	if (!media_valid_block_size(physical)) {
+		if (emit_stderr)
+			fprintf(stderr, "linuxfs formatter: refusing to erase %s: unsupported physical sector size %u\n",
+			    path, physical);
+		errno = ENOTSUP;
+		return 0;
+	}
+	*out = physical;
+	return 1;
+}
+
+/* Writer admission across supported IOBlockStorageDevice transports, GPT/MBR/APM
+ * schemes, partitionless leaf whole disks, and 512..4096 power-of-2 sectors.
+ * The slice lock excludes other opens of its minor, across aliases, and parent
+ * writes (Mavericks run 50127992745). */
 int media_darwin_open_formatter(const char *path)
 {
 	struct media_node before, held;
-	int fd;
+	enum media_overlap ov;
+	uint32_t physical = 0;
+	int fd, attempt, err;
 
 	if (!path || (!disk_name(path, 0) && !disk_name(path, 1))) {
+		fprintf(stderr, "linuxfs formatter: invalid device path\n");
 		errno = EINVAL;
 		return -1;
 	}
 	fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-	if (fd < 0) return -1;
-	if (!extent(fd, path, &before) || !before.leaf || !before.scheme) {
+	if (fd < 0) {
+		err = errno;
+		fprintf(stderr, "linuxfs formatter: cannot open %s: %s\n", path, strerror(err));
+		errno = err;
+		return -1;
+	}
+	if (!extent(fd, path, &before)) {
+		fprintf(stderr, "linuxfs formatter: unsupported or unresolved device %s\n", path);
 		close(fd);
 		errno = ENOTSUP;
 		return -1;
 	}
+	ov = root_overlap(before, path);
+	if (ov != MEDIA_DISJOINT) {
+		fprintf(stderr, "linuxfs formatter: refusing to erase %s: %s\n", path,
+		    ov == MEDIA_OVERLAP ? "overlaps startup volume" : "cannot verify startup volume");
+		close(fd);
+		errno = EBUSY;
+		return -1;
+	}
+	if (!before.leaf) {
+		fprintf(stderr, "linuxfs formatter: refusing to erase %s: %s\n", path,
+		    before.is_whole ? "whole disk has partitions" : "device is not a leaf volume");
+		close(fd);
+		errno = ENOTSUP;
+		return -1;
+	}
+	if (!media_valid_block_size(before.logical_block)) {
+		fprintf(stderr, "linuxfs formatter: refusing to erase %s: unsupported sector size %u\n",
+		    path, before.logical_block);
+		close(fd);
+		errno = ENOTSUP;
+		return -1;
+	}
+	if (!read_physical_block(fd, path, before.logical_block, &physical, 1)) {
+		err = errno;
+		close(fd);
+		errno = err;
+		return -1;
+	}
+	ov = mount_overlap(fd, path, 0);
+	if (ov != MEDIA_DISJOINT) {
+		fprintf(stderr, "linuxfs formatter: refusing to erase %s: %s\n", path,
+		    ov == MEDIA_OVERLAP ? "device or backing extent is mounted" : "cannot verify mounted volumes");
+		close(fd);
+		errno = EBUSY;
+		return -1;
+	}
 	close(fd);
-	fd = open(path, O_RDWR | O_EXLOCK | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-	if (fd < 0) return -1;
-	if (!extent(fd, path, &held) || !same_node(before, held) ||
-	    slice_layout(fd, path, &held) != MEDIA_DISJOINT || mount_overlap(fd, path, 0) != MEDIA_DISJOINT) goto busy;
-	if (!usable_gpt_slice(held)) {
+	for (attempt = 0; ; attempt++) {
+		fd = open(path, O_RDWR | O_EXLOCK | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+		if (fd >= 0) break;
+		err = errno;
+		if (err != EAGAIN && err != EWOULDBLOCK && err != EBUSY) {
+			fprintf(stderr, "linuxfs formatter: cannot open %s for exclusive write: %s\n",
+			    path, strerror(err));
+			errno = err;
+			return -1;
+		}
+		if (attempt >= EXLOCK_RETRIES) {
+			fprintf(stderr, "linuxfs formatter: refusing to erase %s: device is busy after retrying exclusive lock\n",
+			    path);
+			errno = EBUSY;
+			return -1;
+		}
+		{
+			struct timespec ts = { 0, EXLOCK_DELAY_NS };
+			while (nanosleep(&ts, &ts) < 0 && errno == EINTR) {}
+		}
+	}
+	if (!extent(fd, path, &held) || !same_node(before, held)) {
+		fprintf(stderr, "linuxfs formatter: refusing to erase %s: device changed during open\n", path);
+		goto busy;
+	}
+	ov = root_overlap(held, path);
+	if (ov != MEDIA_DISJOINT) {
+		fprintf(stderr, "linuxfs formatter: refusing to erase %s: %s\n", path,
+		    ov == MEDIA_OVERLAP ? "overlaps startup volume" : "cannot verify startup volume");
+		goto busy;
+	}
+	if (slice_layout(fd, path, &held) != MEDIA_DISJOINT) {
+		fprintf(stderr, "linuxfs formatter: refusing to erase %s: partition overlaps a sibling or layout is unreadable\n",
+		    path);
+		goto busy;
+	}
+	ov = mount_overlap(fd, path, 0);
+	if (ov != MEDIA_DISJOINT) {
+		fprintf(stderr, "linuxfs formatter: refusing to erase %s: %s\n", path,
+		    ov == MEDIA_OVERLAP ? "device or backing extent is mounted" : "cannot verify mounted volumes");
+		goto busy;
+	}
+	if (held.is_gpt && !usable_gpt_slice(held)) {
+		fprintf(stderr, "linuxfs formatter: refusing to erase %s: GPT slice overlaps partition table metadata\n", path);
 		close(fd);
 		errno = ERANGE;
 		return -1;
 	}
-	if (slice_layout(fd, path, &held) != MEDIA_DISJOINT) goto busy;
+	if (slice_layout(fd, path, &held) != MEDIA_DISJOINT) {
+		fprintf(stderr, "linuxfs formatter: refusing to erase %s: partition layout changed during admission\n", path);
+		goto busy;
+	}
 	return fd;
 busy:
 	close(fd);
@@ -417,69 +794,25 @@ busy:
 	return -1;
 }
 
-/* Resolve the held descriptor independently of the BSD name. The
- * 10.9.5 lock observation in run 50288384590 matched these registry IDs. */
-static int unique_path(const char *path, io_registry_entry_t resolved)
-{
-    io_iterator_t iter;
-    io_service_t media;
-    int matches = 0, found = 0;
-    if (IOServiceGetMatchingServices(kIOMasterPortDefault, IOServiceMatching("IOMedia"),
-                                     &iter) != KERN_SUCCESS)
-        return 0;
-    while ((media = IOIteratorNext(iter))) {
-        io_string_t candidate;
-        if (IORegistryEntryInPlane(media, kIODeviceTreePlane)) {
-            kern_return_t rc = IORegistryEntryGetPath(media, kIODeviceTreePlane, candidate);
-            if (rc != KERN_SUCCESS) {
-                fprintf(stderr, "device-tree path query failed kr=%d\n", rc);
-                IOObjectRelease(media);
-                IOObjectRelease(iter);
-                return 0;
-            }
-            if (!strcmp(path, candidate)) {
-                matches++;
-                found |= IOObjectIsEqualTo(media, resolved);
-            }
-        }
-        IOObjectRelease(media);
-    }
-    int valid = IOIteratorIsValid(iter);
-    IOObjectRelease(iter);
-    return valid && matches == 1 && found;
-}
-
-static int firmware_matches(int fd, uint64_t expected)
-{
-    dk_firmware_path_t fw;
-    char path[sizeof fw.path + 20];
-    uint64_t id;
-    memset(&fw, 0, sizeof fw);
-    if (ioctl(fd, DKIOCGETFIRMWAREPATH, &fw) ||
-        !memchr(fw.path,0,sizeof fw.path) || fw.path[0]!='/' || !fw.path[1]) return 0;
-    snprintf(path,sizeof path,"IODeviceTree:%s",fw.path);
-    io_registry_entry_t entry = IORegistryEntryFromPath(kIOMasterPortDefault,path);
-    if (!entry) return 0;
-    int ok = IOObjectConformsTo(entry,"IOMedia") && unique_path(path,entry) &&
-        IORegistryEntryGetRegistryEntryID(entry,&id)==KERN_SUCCESS && id && id==expected;
-    IOObjectRelease(entry);
-    return ok;
-}
-
 int media_darwin_bind(int fd, const char *path, struct media_binding *binding)
 {
     struct media_node node;
     uint32_t logical, physical;
     int flags = fcntl(fd, F_GETFL);
-    if (!path || !binding || !disk_name(path, 1) || flags < 0 ||
+    if (!path || !binding || (!disk_name(path, 0) && !disk_name(path, 1)) || flags < 0 ||
         (flags & (O_ACCMODE | O_APPEND)) != O_RDWR ||
-        !extent(fd, path, &node) || !node.scheme || !node.leaf ||
-        ioctl(fd, DKIOCGETBLOCKSIZE, &logical) || logical != 512 ||
-        ioctl(fd, DKIOCGETPHYSICALBLOCKSIZE, &physical) || physical != 512 ||
-        !firmware_matches(fd,node.id) ||
+        !extent(fd, path, &node) || !node.leaf ||
+        root_overlap(node, path) != MEDIA_DISJOINT ||
+        ioctl(fd, DKIOCGETBLOCKSIZE, &logical) || !media_valid_block_size(logical) ||
+        logical != node.logical_block ||
+        !read_physical_block(fd, path, logical, &physical, 1) ||
         slice_layout(fd, path, &node) != MEDIA_DISJOINT ||
-        mount_overlap(fd, path, 0) != MEDIA_DISJOINT || !usable_gpt_slice(node)) return 0;
-    *binding = (struct media_binding){node.extent,node.id,node.whole,node.scheme,node.rdev};
+        mount_overlap(fd, path, 0) != MEDIA_DISJOINT ||
+        (node.is_gpt && !usable_gpt_slice(node))) return 0;
+    *binding = (struct media_binding){
+        node.extent, node.id, node.whole, node.scheme, node.rdev,
+        logical, physical, node.is_gpt
+    };
     return 1;
 }
 
@@ -489,6 +822,9 @@ int media_darwin_recheck(int fd, const char *path, const struct media_binding *b
     return binding && media_darwin_bind(fd, path, &now) &&
         now.id == binding->id && now.whole == binding->whole &&
         now.scheme == binding->scheme && now.device == binding->device &&
+        now.logical_block == binding->logical_block &&
+        now.physical_block == binding->physical_block &&
+        now.is_gpt == binding->is_gpt &&
         now.range.backing == binding->range.backing &&
         now.range.offset == binding->range.offset && now.range.length == binding->range.length;
 }
@@ -509,13 +845,26 @@ int media_darwin_formatter_file(const char *path, int flags, mode_t mode)
 		else if ((flags & O_ACCMODE) == O_RDWR) fd = media_darwin_open_formatter(path);
 		else { errno = EINVAL; return -1; }
 		if (fd < 0) return -1;
-		if (extent(fd, path, &observed) && (!expected.id || same_node(expected, observed))) {
-			expected = observed;
-			return fd;
+		if (!extent(fd, path, &observed)) {
+			if ((flags & O_ACCMODE) == O_RDONLY) {
+				fprintf(stderr, "linuxfs formatter: unsupported or unresolved device %s\n", path);
+				close(fd);
+				errno = ENOTSUP;
+			} else {
+				fprintf(stderr, "linuxfs formatter: refusing to erase %s: cannot verify device identity\n", path);
+				close(fd);
+				errno = EBUSY;
+			}
+			return -1;
 		}
-		close(fd);
-		errno = EBUSY;
-		return -1;
+		if (expected.id && !same_node(expected, observed)) {
+			fprintf(stderr, "linuxfs formatter: refusing to erase %s: device identity changed between opens\n", path);
+			close(fd);
+			errno = EBUSY;
+			return -1;
+		}
+		expected = observed;
+		return fd;
 	}
 	if ((flags & O_ACCMODE) == O_RDONLY) return open(path, flags, mode);
 	if (lstat(path, &st) == 0 && !S_ISREG(st.st_mode)) { errno = ENOTSUP; return -1; }

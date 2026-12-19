@@ -28,4 +28,10 @@ enum media_overlap media_mount_overlap(struct media_extent target,
 enum media_overlap media_slice_overlaps_sibling(struct media_extent target,
     const struct media_extent *siblings, size_t count);
 
+/* Policy helpers shared by the Darwin safety gate and host-agnostic tests. */
+int media_valid_block_size(uint32_t block);
+int media_is_supported_scheme(const char *cls);
+int media_is_virtual_stack_class(const char *cls);
+int media_is_ignored_mount_type(const char *fstype);
+
 #endif

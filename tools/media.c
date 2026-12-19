@@ -1,5 +1,7 @@
 #include "media.h"
 
+#include <string.h>
+
 static int valid_extent(struct media_extent e)
 {
 	return e.backing && e.length && e.length <= UINT64_MAX - e.offset;
@@ -36,4 +38,34 @@ enum media_overlap media_slice_overlaps_sibling(struct media_extent target,
 		if (siblings[i].backing != target.backing) return MEDIA_UNKNOWN;
 	}
 	return media_mount_overlap(target, siblings, count);
+}
+
+int media_valid_block_size(uint32_t block)
+{
+	return block >= 512 && block <= 4096 && (block & (block - 1)) == 0;
+}
+
+int media_is_supported_scheme(const char *cls)
+{
+	return cls && (strcmp(cls, "IOGUIDPartitionScheme") == 0 ||
+	    strcmp(cls, "IOFDiskPartitionScheme") == 0 ||
+	    strcmp(cls, "IOApplePartitionScheme") == 0);
+}
+
+int media_is_virtual_stack_class(const char *cls)
+{
+	return cls && (strncmp(cls, "CoreStorage", 11) == 0 ||
+	    strncmp(cls, "AppleRAID", 9) == 0 ||
+	    strncmp(cls, "AppleLVM", 8) == 0);
+}
+
+int media_is_ignored_mount_type(const char *fstype)
+{
+	return fstype && (strcmp(fstype, "devfs") == 0 ||
+	    strcmp(fstype, "autofs") == 0 ||
+	    strcmp(fstype, "mtmfs") == 0 ||
+	    strcmp(fstype, "nfs") == 0 ||
+	    strcmp(fstype, "smbfs") == 0 ||
+	    strcmp(fstype, "afpfs") == 0 ||
+	    strcmp(fstype, "webdav") == 0);
 }
