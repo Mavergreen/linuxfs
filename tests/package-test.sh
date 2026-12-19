@@ -180,19 +180,22 @@ need(p["FSMountExecutable"] == "mount_" + bundle, "FSMountExecutable")
 need(p["FSName"] == fsname, "FSName is %r, want %s" % (p["FSName"], fsname))
 need(p["FSSubType"] == int(sub), "FSSubType is %r, want %s" % (p["FSSubType"], sub))
 for k in p: need(not k.startswith(("FSVerification", "FSRepair")), "unexpected key " + k)
-masks = {"ext4": "0FC63DAF-8483-4772-8E79-3D69D8477DE4", "ntfs": "Windows_NTFS",
+masks = {"ext4": "Linux", "ntfs": "Windows_NTFS",
          "apfs": "7C3457EF-0000-11AA-AA11-00306543ECAC",
-         "btrfs": "0FC63DAF-8483-4772-8E79-3D69D8477DE4",
-         "f2fs": "0FC63DAF-8483-4772-8E79-3D69D8477DE4"}
+         "btrfs": "Linux",
+         "f2fs": "Linux"}
+mins = {"ext4": 16777216, "ntfs": 16777216, "f2fs": 134217728, "btrfs": 268394496, "apfs": 268394496}
 if fs in masks:
     need(p["FSFormatExecutable"] == "newfs_linuxfs_" + fs, "FSFormatExecutable")
     need(p["FSFormatArguments"] == "" and p["FSFormatContentMask"] == masks[fs], "format arguments or mask")
+    need(p["FSFormatMinimumSize"] == mins[fs], "FSFormatMinimumSize %r" % p["FSFormatMinimumSize"])
+    need(p["FSFormatMaximumSize"] > 68719476736 and p["FSFormatMaximumSize"] == 17592186044416, "FSFormatMaximumSize %r" % p["FSFormatMaximumSize"])
 else:
     need(not any(k.startswith("FSFormat") for k in p), "unexpected format support on " + fs)
 mt = d["FSMediaTypes"]
 want = {"ntfs": ["EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", "Windows_NTFS", "Partitionless"],
         "apfs": ["7C3457EF-0000-11AA-AA11-00306543ECAC", "Partitionless"]}.get(fs,
-        ["0FC63DAF-8483-4772-8E79-3D69D8477DE4", "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", "Linux", "Partitionless"])
+        ["0FC63DAF-8483-4772-8E79-3D69D8477DE4", "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", "Linux", "Apple_UNIX_SVR2", "Partitionless"])
 need(sorted(mt) == sorted(want), "FSMediaTypes %r" % sorted(mt))
 for m in mt.values():
     need(m["FSProbeExecutable"] == bundle + ".util" and m["FSProbeOrder"] == 900 and m["FSProbeArguments"] == "-p", "probe keys")

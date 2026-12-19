@@ -9,23 +9,26 @@ mkdir "$T/built"
 for f in lklfuse linuxfs-fs; do touch "$T/built/$f"; done
 cat > "$T/built/mke2fs" <<'EOF'
 #!/bin/sh
-[ "$MKE2FS_CONFIG" = "$(dirname "$0")/mke2fs.conf" ] || exit 80
+[ "$LC_ALL" = C ] && [ "$MKE2FS_CONFIG" = "$(dirname "$0")/mke2fs.conf" ] || exit 80
 printf '%s\n' "$@"
 exit 29
 EOF
 cat > "$T/built/mkntfs" <<'EOF'
 #!/bin/sh
+[ "$LC_ALL" = C ] || exit 81
 printf '%s\n' "$@"
 exit 30
 EOF
 cat > "$T/built/mkfs.f2fs" <<'EOF'
 #!/bin/sh
+[ "$LC_ALL" = C ] || exit 81
 printf '%s\n' "$@"
 exit 31
 EOF
 printf 'fixture notice\n' > "$T/built/f2fs-tools-COPYING"
 cat > "$T/built/mkfs.btrfs" <<'EOF'
 #!/bin/sh
+[ "$LC_ALL" = C ] || exit 81
 printf '%s\n' "$@"
 exit 32
 EOF
@@ -47,11 +50,16 @@ base="$T/stage/System/Library/Filesystems"
 python_cmd=$(command -v python3 || command -v python)
 "$python_cmd" - "$base" "$T/mount-only" <<'PY'
 import os, plistlib, sys
-expected = {'ext4': ('ext4', '0FC63DAF-8483-4772-8E79-3D69D8477DE4'),
+expected = {'ext4': ('ext4', 'Linux'),
             'ntfs': ('NTFS-linuxfs', 'Windows_NTFS'),
-            'btrfs': ('btrfs', '0FC63DAF-8483-4772-8E79-3D69D8477DE4'),
+            'btrfs': ('btrfs', 'Linux'),
             'apfs': ('APFS', '7C3457EF-0000-11AA-AA11-00306543ECAC'),
-            'f2fs': ('F2FS', '0FC63DAF-8483-4772-8E79-3D69D8477DE4')}
+            'f2fs': ('F2FS', 'Linux')}
+expected_media = {
+    'ntfs': ['EBD0A0A2-B9E5-4433-87C0-68B6B72699C7', 'Partitionless', 'Windows_NTFS'],
+    'apfs': ['7C3457EF-0000-11AA-AA11-00306543ECAC', 'Partitionless'],
+}
+default_media = ['0FC63DAF-8483-4772-8E79-3D69D8477DE4', 'Apple_UNIX_SVR2', 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7', 'Linux', 'Partitionless']
 
 def load(path):
     if hasattr(plistlib, 'load'):
@@ -62,6 +70,7 @@ def load(path):
 for fs in ('ext4', 'ntfs', 'btrfs', 'xfs', 'f2fs', 'apfs'):
     bundle = 'macfuse_' + fs + '.fs/Contents'
     current, original = [load(os.path.join(root, bundle, 'Info.plist')) for root in sys.argv[1:]]
+    assert sorted(current.get('FSMediaTypes', {})) == expected_media.get(fs, default_media), 'FSMediaTypes mismatch: ' + fs
     if fs in expected:
         personality, mask = expected[fs]
         keys = current['FSPersonalities'][personality]
@@ -74,56 +83,104 @@ for fs in ('ext4', 'ntfs', 'btrfs', 'xfs', 'f2fs', 'apfs'):
         assert keys.pop('FSFormatArguments') == ''
         assert keys.pop('FSFormatContentMask') == mask
         assert keys.pop('FSFormatMinimumSize') == {'apfs':268394496, 'btrfs':268394496, 'f2fs':134217728}.get(fs,16777216)
-        assert keys.pop('FSFormatMaximumSize') == (68719476736 if fs in ('apfs','btrfs','f2fs') else 17592186044416)
+        max_size = keys.pop('FSFormatMaximumSize')
+        assert max_size > 68719476736 and max_size == 17592186044416, (fs, max_size)
     assert current == original, 'mount or unrelated metadata changed: ' + fs
 PY
 ext="$base/macfuse_ext4.fs/Contents/Resources/newfs_linuxfs_ext4"
 ntfs="$base/macfuse_ntfs.fs/Contents/Resources/newfs_linuxfs_ntfs"
-rc=0
-"$ext" -v 'SPIKE LABEL' /dev/rdisk42s1 > "$T/actual" || rc=$?
-[ "$rc" = 29 ]
-printf '%s\n' -t ext4 -L 'SPIKE LABEL' /dev/rdisk42s1 > "$T/expected"
-cmp "$T/expected" "$T/actual"
-rc=0
-"$ntfs" -v SPIKETEST /dev/rdisk42s1 > "$T/actual" || rc=$?
-[ "$rc" = 30 ]
-printf '%s\n' -Q -L SPIKETEST /dev/disk42s1 > "$T/expected"
-cmp "$T/expected" "$T/actual"
 f2fs="$base/macfuse_f2fs.fs/Contents/Resources/newfs_linuxfs_f2fs"
-rc=0
-"$f2fs" -v SPIKETEST /dev/rdisk42s1 > "$T/actual" || rc=$?
-[ "$rc" = 31 ]
-printf '%s\n' -t 0 -l SPIKETEST /dev/rdisk42s1 > "$T/expected"
-cmp "$T/expected" "$T/actual"
 btrfs="$base/macfuse_btrfs.fs/Contents/Resources/newfs_linuxfs_btrfs"
-rc=0
-"$btrfs" -v 'Hello World' /dev/rdisk42s1 > "$T/actual" || rc=$?
-[ "$rc" = 32 ]
-printf '%s\n' -v 'Hello World' /dev/rdisk42s1 > "$T/expected"
-cmp "$T/expected" "$T/actual"
 apfs="$base/macfuse_apfs.fs/Contents/Resources/newfs_linuxfs_apfs"
-rc=0
-APFSWrite=on "$apfs" -v 'Hello World' /dev/rdisk42s1 > "$T/actual" || rc=$?
-[ "$rc" = 33 ]
-cmp "$T/expected" "$T/actual"
+
+expect_ok() {
+    wrapper=$1 want_rc=$2 label=$3 device=$4
+    shift 4
+    rc=0
+    LC_ALL=en_US.UTF-8 APFSWrite=on "$wrapper" -v "$label" "$device" > "$T/actual" 2>"$T/err" || rc=$?
+    [ "$rc" = "$want_rc" ] || { echo "expected rc $want_rc for $wrapper '$label' '$device', got $rc: $(cat "$T/err")" >&2; exit 1; }
+    printf '%s\n' "$@" > "$T/expected"
+    cmp "$T/expected" "$T/actual" || { echo "argv mismatch for $wrapper '$label' '$device'" >&2; exit 1; }
+}
+
+expect_bad() {
+    wrapper=$1 label=$2 device=$3
+    rc=0
+    APFSWrite=on "$wrapper" -v "$label" "$device" > "$T/actual" 2>/dev/null || rc=$?
+    [ "$rc" = 2 ] || { echo "invalid ($wrapper '$label' '$device') exited $rc, want 2" >&2; exit 1; }
+    [ ! -s "$T/actual" ] || { echo "invalid ($wrapper '$label' '$device') reached formatter" >&2; exit 1; }
+}
+
+cafe=$(printf 'Caf\303\251')
+eacute=$(printf '\303\251')
+emoji=$(printf '\360\237\230\200')
+bad_utf8_1=$(printf '\377')
+bad_utf8_2=$(printf '\303(')
+bad_utf8_overlong=$(printf '\300\257')
+bad_utf8_surrogate=$(printf '\355\240\200')
+
+expect_ok "$ext" 29 'SPIKE LABEL' /dev/rdisk42s1 -t ext4 -L 'SPIKE LABEL' /dev/rdisk42s1
+expect_ok "$ext" 29 'my backup' /dev/rdisk2 -t ext4 -L 'my backup' /dev/rdisk2
+expect_ok "$ext" 29 "$cafe" /dev/rdisk2s1 -t ext4 -L "$cafe" /dev/rdisk2s1
+expect_ok "$ext" 29 '0123456789abcdef' /dev/rdisk0 -t ext4 -L '0123456789abcdef' /dev/rdisk0
+expect_ok "$ext" 29 'a:b' /dev/rdisk2s1 -t ext4 -L 'a:b' /dev/rdisk2s1
+
+expect_ok "$ntfs" 30 SPIKETEST /dev/rdisk42s1 -Q -L SPIKETEST /dev/disk42s1
+expect_ok "$ntfs" 30 'My Backup Drive' /dev/rdisk2 -Q -L 'My Backup Drive' /dev/disk2
+expect_ok "$ntfs" 30 "$cafe" /dev/rdisk2s1 -Q -L "$cafe" /dev/disk2s1
+expect_ok "$ntfs" 30 '0123456789abcdef0123456789abcdef' /dev/rdisk2s1 -Q -L '0123456789abcdef0123456789abcdef' /dev/disk2s1
+expect_ok "$ntfs" 30 "0123456789abcdef0123456789abcde$eacute" /dev/rdisk2s1 -Q -L "0123456789abcdef0123456789abcde$eacute" /dev/disk2s1
+
+expect_ok "$f2fs" 31 SPIKETEST /dev/rdisk42s1 -t 0 -l SPIKETEST /dev/rdisk42s1
+expect_ok "$f2fs" 31 'My Backup Drive' /dev/rdisk2 -t 0 -l 'My Backup Drive' /dev/rdisk2
+expect_ok "$f2fs" 31 "$cafe" /dev/rdisk2s1 -t 0 -l "$cafe" /dev/rdisk2s1
+expect_ok "$f2fs" 31 'a:b' /dev/rdisk2s1 -t 0 -l 'a:b' /dev/rdisk2s1
+s254=$(printf '%0254d' 0 | tr 0 a)
+s256=$(printf '%0256d' 0 | tr 0 a)
+expect_ok "$f2fs" 31 "$s254$eacute" /dev/rdisk2s1 -t 0 -l "$s254$eacute" /dev/rdisk2s1
+
+expect_ok "$btrfs" 32 'Hello World' /dev/rdisk42s1 -v 'Hello World' /dev/rdisk42s1
+expect_ok "$btrfs" 32 'My Backup Drive' /dev/rdisk2 -v 'My Backup Drive' /dev/rdisk2
+expect_ok "$btrfs" 32 "$cafe" /dev/rdisk2s1 -v "$cafe" /dev/rdisk2s1
+expect_ok "$btrfs" 32 "${s254%?}$eacute" /dev/rdisk2s1 -v "${s254%?}$eacute" /dev/rdisk2s1
+
+expect_ok "$apfs" 33 'Hello World' /dev/rdisk42s1 -v 'Hello World' /dev/rdisk42s1
+expect_ok "$apfs" 33 'My Backup Drive' /dev/rdisk2s1 -v 'My Backup Drive' /dev/rdisk2s1
+expect_ok "$apfs" 33 "$cafe" /dev/rdisk2s1 -v "$cafe" /dev/rdisk2s1
+expect_ok "$apfs" 33 "${s254%?}$eacute" /dev/rdisk2s1 -v "${s254%?}$eacute" /dev/rdisk2s1
+
 for wrapper in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs"; do
-    for label in '' a:b a/b ABCDEFGHIJKL "$(printf 'BAD\nLABEL')"; do
-        rc=0
-        "$wrapper" -v "$label" /dev/rdisk42s1 > "$T/actual" 2>/dev/null || rc=$?
-        [ "$rc" = 2 ] || { echo 'invalid label did not exit 2' >&2; exit 1; }
-        [ ! -s "$T/actual" ] || { echo 'invalid label reached formatter' >&2; exit 1; }
+    for label in '' a/b "$(printf 'BAD\nLABEL')" "$(printf 'BAD\rLABEL')" "$(printf 'BAD\tLABEL')" \
+        "$(printf 'BAD\001LABEL')" "$(printf 'BAD\177LABEL')" \
+        "$bad_utf8_1" "$bad_utf8_2" "$bad_utf8_overlong" "$bad_utf8_surrogate"; do
+        expect_bad "$wrapper" "$label" /dev/rdisk42s1
     done
-    for device in /dev/rdisk42 /dev/rdisk42s1s2 /dev/rdisk42s0 /dev/rdisk42s01 /dev/rdisk042s1 /tmp/file.img /dev/rdisk42sx /dev/disk42s1 /dev/../dev/rdisk42; do
-        rc=0
-        "$wrapper" -v SPIKETEST "$device" > "$T/actual" 2>/dev/null || rc=$?
-        [ "$rc" = 2 ] || { echo "invalid device $device did not exit 2" >&2; exit 1; }
-        [ ! -s "$T/actual" ] || { echo "invalid device $device reached formatter" >&2; exit 1; }
+    for device in /dev/rdisk42s1s2 /dev/rdisk42s0 /dev/rdisk42s01 /dev/rdisk042s1 /dev/rdisk042 /tmp/file.img /dev/rdisk42sx /dev/disk42 /dev/disk42s1 /dev/../dev/rdisk42 /dev/rdisk; do
+        expect_bad "$wrapper" SPIKETEST "$device"
     done
     rc=0
     "$wrapper" -F SPIKETEST /dev/rdisk42s1 > "$T/actual" 2>/dev/null || rc=$?
     [ "$rc" = 2 ] || { echo 'invalid -F flag did not exit 2' >&2; exit 1; }
     [ ! -s "$T/actual" ] || { echo 'invalid -F flag reached formatter' >&2; exit 1; }
 done
+
+expect_bad "$ext" '0123456789abcdefg' /dev/rdisk42s1
+expect_bad "$ext" "0123456789abcde$eacute" /dev/rdisk42s1
+expect_bad "$ntfs" '0123456789abcdef0123456789abcdef0' /dev/rdisk42s1
+expect_bad "$ntfs" "0123456789abcdef0123456789abcde$emoji" /dev/rdisk42s1
+for bad_ntfs in 'a"b' 'a*b' 'a:b' 'a<b' 'a>b' 'a?b' 'a\b' 'a|b'; do
+    expect_bad "$ntfs" "$bad_ntfs" /dev/rdisk42s1
+done
+expect_bad "$f2fs" "$s256" /dev/rdisk42s1
+expect_bad "$f2fs" "$s254$emoji" /dev/rdisk42s1
+expect_bad "$btrfs" "$s256" /dev/rdisk42s1
+expect_bad "$btrfs" "$s254$eacute" /dev/rdisk42s1
+expect_bad "$btrfs" 'a:b' /dev/rdisk42s1
+expect_bad "$apfs" "$s256" /dev/rdisk42s1
+expect_bad "$apfs" "$s254$eacute" /dev/rdisk42s1
+expect_bad "$apfs" 'a:b' /dev/rdisk42s1
+expect_bad "$apfs" SPIKETEST /dev/rdisk2
+expect_bad "$apfs" SPIKETEST /dev/rdisk42
 for file in mkapfs apfsprogs-COPYING; do
     mv "$T/built/$file" "$T/$file"
     if sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/partial-$file" --version 1 2>/dev/null; then

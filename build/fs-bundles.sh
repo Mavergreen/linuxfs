@@ -23,6 +23,9 @@ done
 LINUX_GUID=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 BASIC_GUID=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
 APFS_GUID=7C3457EF-0000-11AA-AA11-00306543ECAC
+# platform: MEASURED on 10.9.5 (Mavericks run 50494595041): FSFormatContentMask Linux makes an APM partition
+#           Apple_UNIX_SVR2 (Linux's own APM type), and DiskArbitration probed no bundle for it until listed here
+APM_LINUX=Apple_UNIX_SVR2
 
 # platform: DiskArbitration probes a bundle for each FSMediaTypes entry: Partitionless is the whole-disk, no-map
 #           case, the rest are content hints (media_type NAME writes one)
@@ -35,14 +38,14 @@ media_type() {
 }
 
 # spec: tools/fsrules.c -- the table: fs, personality, FSName, media types (the bundle is macfuse_<fs>, its fstypename <fs>; FSSubType counts from 7)
-TABLE="ext4|ext4|Linux ext4 (linuxfs)|$LINUX_GUID $BASIC_GUID Linux Partitionless
+TABLE="ext4|ext4|Linux ext4 (linuxfs)|$LINUX_GUID $BASIC_GUID Linux $APM_LINUX Partitionless
 ntfs|NTFS-linuxfs|Windows NTFS (linuxfs)|$BASIC_GUID Windows_NTFS Partitionless
-btrfs|btrfs|Linux btrfs (linuxfs)|$LINUX_GUID $BASIC_GUID Linux Partitionless
-xfs|XFS|Linux XFS (linuxfs)|$LINUX_GUID $BASIC_GUID Linux Partitionless
-f2fs|F2FS|Linux F2FS (linuxfs)|$LINUX_GUID $BASIC_GUID Linux Partitionless
+btrfs|btrfs|Linux btrfs (linuxfs)|$LINUX_GUID $BASIC_GUID Linux $APM_LINUX Partitionless
+xfs|XFS|Linux XFS (linuxfs)|$LINUX_GUID $BASIC_GUID Linux $APM_LINUX Partitionless
+f2fs|F2FS|Linux F2FS (linuxfs)|$LINUX_GUID $BASIC_GUID Linux $APM_LINUX Partitionless
 apfs|APFS|APFS (linuxfs)|$APFS_GUID Partitionless"
 [ -z "${LINUXFS_TEST_EXTRA_FSTYPENAME:-}" ] || TABLE="$TABLE
-$LINUXFS_TEST_EXTRA_FSTYPENAME|$LINUXFS_TEST_EXTRA_FSTYPENAME|Linux $LINUXFS_TEST_EXTRA_FSTYPENAME (linuxfs)|$LINUX_GUID $BASIC_GUID Linux Partitionless"
+$LINUXFS_TEST_EXTRA_FSTYPENAME|$LINUXFS_TEST_EXTRA_FSTYPENAME|Linux $LINUXFS_TEST_EXTRA_FSTYPENAME (linuxfs)|$LINUX_GUID $BASIC_GUID Linux $APM_LINUX Partitionless"
 printf '%s\n' "$TABLE" | while IFS='|' read -r fs pers label types; do
   [ ${#fs} -le 6 ] || { echo "fs-bundles.sh: fstypename $fs is over 6 characters" >&2; exit 2; }
 done || exit 2
@@ -68,11 +71,11 @@ while IFS='|' read -r fs pers label types; do
     max_size=17592186044416
     if [ "$formats" = yes ]; then
       case "$fs" in
-        ext4) mask=$LINUX_GUID ;;
+        ext4) mask=Linux ;;
         ntfs) mask=Windows_NTFS ;;
-        apfs) mask=$APFS_GUID; min_size=268394496; max_size=68719476736 ;;
-        btrfs) mask=$LINUX_GUID; min_size=268394496; max_size=68719476736 ;;
-        f2fs) mask=$LINUX_GUID; min_size=134217728; max_size=68719476736 ;;
+        apfs) mask=$APFS_GUID; min_size=268394496 ;;
+        btrfs) mask=Linux; min_size=268394496 ;;
+        f2fs) mask=Linux; min_size=134217728 ;;
       esac
     fi
     if [ -n "$mask" ]; then
