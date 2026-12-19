@@ -1,4 +1,4 @@
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       build-essential flex bison bc perl make curl ca-certificates xz-utils python3 file autoconf automake libtool libgcrypt20-dev \
       cpio procps git e2fsprogs btrfs-progs xfsprogs ntfs-3g exfatprogs dosfstools f2fs-tools attr fuse3 libfuse3-dev pkg-config \
