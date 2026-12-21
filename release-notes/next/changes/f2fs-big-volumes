@@ -1,0 +1,1 @@
+F2FS volumes over about 44 GB now mount; before, they failed with "Out of memory". linuxfs mounts F2FS up to 5 TB, so Erase makes no bigger F2FS volume.

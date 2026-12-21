@@ -1,0 +1,65 @@
+lklfuse: F2FS gets memory in proportion to its disk
+
+With patch 0021 the buddy allocator can hand out the large contiguous block F2FS's segment manager wants
+(192 bytes per 2 MiB segment, rounded up to a power of two: up to about 190 KiB per GiB of volume), but only
+from a free region twice that size, and FLATMEM's memory map takes up to 14 MiB first. So when mb= is not
+given, an f2fs mount gets 80 MiB plus half a MiB per GiB of disk (112 MiB at 64 GiB, 592 at 1 TiB), up to
+2640, enough for the largest F2FS lklfuse can mount (about 5.3 TiB). LKL's memory is an anonymous mapping;
+the host pays for the pages LKL touches (its memory map, and what F2FS allocates), not the rest. Every other
+filesystem type keeps 64 MiB, and an explicit mb= is used as given.
+
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -49,7 +49,7 @@ struct lklfuse {
+ 	int mb;
+ 	int nocase;
+ } lklfuse = {
+-	.mb = 64,
++	.mb = 0,	/* lklfuse_default_mb() unless mb= says */
+ 	.passfd = -1,
+ };
+ 
+@@ -98,7 +98,7 @@ static void usage(void)
+ "lklfuse options:\n"
+ "    -o log=FILE            log file\n"
+ "    -o type=fstype         filesystem type\n"
+-"    -o mb=memory           amount of memory to allocate in MB (default: 64)\n"
++"    -o mb=memory           amount of memory to allocate in MB (default: 64; for f2fs, 80 plus 64 per 128 GiB of disk, up to 2640)\n"
+ "    -o part=parition       partition to mount\n"
+ "    -o ro                  open block-device read-only\n"
+ "    -o tier2file=PATH      second device of an APFS Fusion container (/dev/fd/N: that descriptor)\n"
+@@ -2827,6 +2827,25 @@ static void lklfuse_destroy(void *data)
+ }
+ #endif
+ 
++/*
++ * mb= unless given. F2FS's segment manager makes a physically contiguous allocation (LKL's vmalloc is kmalloc) of
++ * 192 bytes per 2 MiB segment, which kmalloc rounds up to a power of two, so up to about 190 KiB per GiB of volume;
++ * the buddy allocator finds an aligned block of that size only in a free region twice as big; and FLATMEM's memory
++ * map takes up to 14 MiB (patch 0021). So F2FS gets 80 MiB plus half a MiB per GiB of disk (112 at 64 GiB, 592 at
++ * 1 TiB), up to 2640, enough for the largest F2FS lklfuse mounts, about 5.3 TiB. Every other type keeps 64.
++ */
++static int lklfuse_default_mb(void)
++{
++	unsigned long long bytes = 0, mb;
++
++	if (!lklfuse.type || strcmp(lklfuse.type, "f2fs") != 0)
++		return 64;
++	if (lkl_dev_blk_ops.get_capacity(lklfuse.disk, &bytes) != 0)
++		return 64;
++	mb = 80 + (bytes >> 31);
++	return mb > 2640 ? 2640 : (int)mb;
++}
++
+ static int start_lkl(void)
+ {
+ 	long ret;
+@@ -2844,6 +2863,8 @@ static int start_lkl(void)
+ 		goto out;
+ 	}
+ 
++	if (lklfuse.mb <= 0)
++		lklfuse.mb = lklfuse_default_mb();
+ 	ret = lkl_start_kernel("mem=%dM", lklfuse.mb);
+ 	if (ret) {
+ 		fprintf(stderr, "can't start kernel: %s\n", lkl_strerror(ret));

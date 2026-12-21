@@ -36,3 +36,6 @@ cp "$BLD/.config" "$OUT/kernel.config"
 grep -q '^CONFIG_NTFS3_FS=y' "$OUT/kernel.config" || { echo "build-lkl-linux.sh: ntfs3 not in the kernel config" >&2; exit 1; }
 grep -q "^CONFIG_APFS_FS=y" "$OUT/kernel.config" || { echo "build-lkl-linux.sh: apfs not in the kernel config" >&2; exit 1; }
 grep -q "^CONFIG_F2FS_FS=y" "$OUT/kernel.config" || { echo "build-lkl-linux.sh: f2fs not in the kernel config" >&2; exit 1; }
+# spec: patches/lkl/0021-max-page-order.patch -- order 17 for F2FS's big contiguous block, the page block order left at 10
+grep -q "^CONFIG_ARCH_FORCE_MAX_ORDER=17$" "$OUT/kernel.config" || { echo "build-lkl-linux.sh: the max page order is not 17" >&2; exit 1; }
+grep -q "^CONFIG_PAGE_BLOCK_MAX_ORDER=10$" "$OUT/kernel.config" || { echo "build-lkl-linux.sh: the page block order is not 10" >&2; exit 1; }

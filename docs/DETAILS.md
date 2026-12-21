@@ -49,7 +49,7 @@ before it writes anything. Erase provides no secure deletion guarantee.
 | --- | --- | --- |
 | Linux ext4 (linuxfs) | GPT (Basic Data), MBR (`0x83` / `Linux`), APM (`Apple_UNIX_SVR2`), partitionless | 16 MiB to 16 TiB |
 | Windows NTFS (linuxfs) | GPT (`Microsoft Basic Data`), MBR, APM, partitionless | 16 MiB to 16 TiB |
-| Linux F2FS (linuxfs) | GPT (Basic Data), MBR (`0x83` / `Linux`), APM (`Apple_UNIX_SVR2`), partitionless | 128 MiB to 16 TiB |
+| Linux F2FS (linuxfs) | GPT (Basic Data), MBR (`0x83` / `Linux`), APM (`Apple_UNIX_SVR2`), partitionless | 128 MiB to 5 TiB (linuxfs mounts no bigger F2FS) |
 | Linux btrfs (linuxfs) | GPT (Basic Data), MBR (`0x83` / `Linux`), APM (`Apple_UNIX_SVR2`), partitionless | 268,394,496 bytes to 16 TiB |
 | APFS (linuxfs) | GPT only (`Apple APFS`) | 268,394,496 bytes to 16 TiB |
 

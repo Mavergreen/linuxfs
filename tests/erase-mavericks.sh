@@ -1643,6 +1643,29 @@ fi
 
 run_gui_matrix
 
+# spec: packaging/newfs-linuxfs -- F2FS over 5 TiB would never mount (patches/lkl/0021), so the formatter refuses it,
+#       on a 6 TiB sparse image (only what is written takes space), and writes nothing
+run_f2fs_size_refusal() {
+  fz_img=$W/f2fs-6t.sparseimage
+  rm -f "$fz_img"
+  if ! bounded 600 hdiutil create -size 6t -type SPARSE -layout NONE "${fz_img%.sparseimage}" > "$W/f2fs-6t.log" 2>&1 ||
+     ! out=$(bounded 600 hdiutil attach -nomount -noverify "$fz_img" 2>&1); then
+    notok "F2FS over 5 TiB: cannot make a 6 TiB sparse image"
+    sed 's/^/# /' "$W/f2fs-6t.log"
+    return 0
+  fi
+  fz_disk=$(printf '%s\n' "$out" | awk '/^\/dev\/disk[0-9]+[ \t]/ { sub(/^\/dev\//, "", $1); print $1; exit }')
+  refuse_if_boot_target "$fz_disk"
+  fz_rc=0
+  sudo -n "$(fmt_bin f2fs)" -v big "/dev/r$fz_disk" > "$W/f2fs-6t.out" 2>&1 || fz_rc=$?
+  check "F2FS over 5 TiB: the formatter refuses a 6 TiB disk (exit $fz_rc)" [ "$fz_rc" = 1 ]
+  check "F2FS over 5 TiB: and says why ($(head -n 1 "$W/f2fs-6t.out"))" grep -q 'only up to 5 TiB' "$W/f2fs-6t.out"
+  check "F2FS over 5 TiB: and wrote nothing (the image is still about empty)" sh -c '[ "$(du -k "$1" | cut -f1)" -lt 4096 ]' _ "$fz_img"
+  bounded 300 hdiutil detach -force "/dev/$fz_disk" > /dev/null 2>&1 || true
+  rm -f "$fz_img"
+}
+
 run_safety_refusals
+run_f2fs_size_refusal
 
 finish

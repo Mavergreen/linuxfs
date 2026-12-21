@@ -1,0 +1,43 @@
+LKL: buddy blocks up to order 17, so F2FS volumes over 44 GiB mount
+
+LKL has no MMU by default, so its vmalloc is kmalloc, and a kvmalloc bigger than the largest buddy block
+fails. F2FS's f2fs_build_segment_manager makes one of 192 bytes per 2 MiB segment, rounded up to a power of
+two. That passes the generic MAX_PAGE_ORDER (10, 4 MiB) between 40 GiB (mounts) and 48 GiB (fails), measured
+on 10.9 with sparse images: a WARN at mm/page_alloc.c:5154, then "Failed to initialize F2FS segment manager
+(-12)" / "can't mount disk: Out of memory", whatever lklfuse's mb= (64 to 256 all fail at 64 GiB). Order 17
+(512 MiB blocks) mounts F2FS up to about 5.3 TiB, given the memory (lklfuse scales mb= for F2FS, patch 0022;
+Erase makes none over 5 TiB). It is not higher because FLATMEM's memory map covers whole max-order blocks
+(mm/mm_init.c alloc_node_mem_map), a cost every mount pays out of its memory: about 7 MiB at order 17 (14 when
+LKL's memory straddles a 512 MiB boundary), against 1.75 at order 10; order 19 (28 to 56 MiB) failed LKL's own
+ext4, btrfs, xfs and ntfs disk tests. The page block order stays 10.
+
+--- a/arch/lkl/Kconfig
++++ b/arch/lkl/Kconfig
+@@ -46,6 +46,20 @@ config ARCH_DMA_ADDR_T_64BIT
+ config PHYS_ADDR_T_64BIT
+ 	def_bool 64BIT
+ 
++config ARCH_FORCE_MAX_ORDER
++	int
++	default 17
++	help
++	  LKL has no MMU by default, so vmalloc is kmalloc and a kvmalloc
++	  bigger than the largest buddy block fails. F2FS's segment manager
++	  makes one of 192 bytes per 2 MiB segment, rounded up to a power of
++	  two: over 4 MiB (the generic order 10) from about 44 GiB of volume.
++	  Order 17 (512 MiB blocks with 4 KiB pages) lets lklfuse mount F2FS
++	  up to about 5.3 TiB, given the memory. FLATMEM's memory map covers
++	  whole max-order blocks, so each order costs every mount more of
++	  its memory: about 7 MiB here (14 when LKL's memory straddles a
++	  512 MiB boundary), against 1.75 at order 10 and 28 at order 19.
++
+ config 64BIT
+ 	bool "64bit kernel"
+ 	default y if OUTPUT_FORMAT = "pe-x86-64"
+--- a/arch/lkl/configs/defconfig
++++ b/arch/lkl/configs/defconfig
+@@ -104,3 +104,4 @@ CONFIG_NLS_UTF8=y
+ CONFIG_CRYPTO_ANSI_CPRNG=y
+ CONFIG_PRINTK_TIME=y
+ CONFIG_DEBUG_INFO_DWARF4=y
++CONFIG_PAGE_BLOCK_MAX_ORDER=10

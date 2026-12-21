@@ -1,1 +1,1 @@
-Erase now supports external and internal drives, disk images, non-blank partitions, GPT, MBR, APM, 4K sectors, up to 16 TiB, and native Disk Utility volume names with MIP.
+Erase now supports external and internal drives, disk images, non-blank partitions, GPT, MBR, APM, 4K sectors, up to 16 TiB (5 TiB for F2FS), and native Disk Utility volume names with MIP.
