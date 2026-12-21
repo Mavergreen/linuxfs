@@ -1361,7 +1361,71 @@ OSA
     cleanup_disk
   done
 
+  run_gui_sibling_case
   quit_disk_utility
+}
+
+# gpt_map DISK: one line per GPT entry, "start size type", from gpt(8)'s read-only listing
+gpt_map() {
+  sudo -n gpt -r show "/dev/${1#/dev/}" 2>/dev/null | awk '/GPT part -/ { print $1, $2, $NF }'
+}
+
+# spec: the physical check on a 128 GB stick (2026-12-20): a Disk Utility Erase of one GPT partition added and removed
+#       "Boot OS X" (Apple_Boot) helpers and retyped a sibling FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF. diskutil eraseVolume
+#       on a 6 GiB image left the siblings alone (measured locally), so this goes through the GUI, on a 4 GiB sparse
+#       image (only what is written takes space): the GPT may change the erased entry's type, nothing else.
+# platform: MEASURED on 10.9.5 (local, diskutil eraseVolume on a GPT image): erasing a partition to a Windows-type
+#           format, Apple's FAT32 as well as linuxfs's, makes the protective MBR a hybrid one; that is the OS's own
+#           behaviour, recorded here but not failed
+run_gui_sibling_case() {
+  if [ -n "$du_abort" ]; then
+    notok "Disk Utility Erase of one GPT partition: skipped after an unconfirmed sheet"
+    return 0
+  fi
+  sb_img=$W/siblings.sparseimage
+  rm -f "$sb_img"
+  du_kill
+  if ! bounded 600 hdiutil create -size 4g -type SPARSE -layout NONE "${sb_img%.sparseimage}" > "$W/sib-prep.log" 2>&1 ||
+     ! out=$(bounded 600 hdiutil attach -nomount -noverify "$sb_img" 2>&1); then
+    notok "Disk Utility Erase of one GPT partition: cannot make the sibling image"
+    sed 's/^/# /' "$W/sib-prep.log"; printf '%s\n' "${out:-}" | sed 's/^/# /'
+    return 0
+  fi
+  sb_disk=$(printf '%s\n' "$out" | awk '/^\/dev\/disk[0-9]+[ \t]/ { sub(/^\/dev\//, "", $1); print $1; exit }')
+  refuse_if_boot_target "$sb_disk"
+  if bounded 1200 diskutil partitionDisk "/dev/$sb_disk" 3 GPT JHFS+ SibA 1g JHFS+ OldGUISib 1g JHFS+ SibC R >> "$W/sib-prep.log" 2>&1 &&
+     sb_part=$(part_by_name "$sb_disk" OldGUISib) && da_wait_dev "$sb_part" 300 >> "$W/sib-prep.log" 2>&1; then
+    sb_before=$(gpt_map "$sb_disk")
+    sb_n=$(echo "$sb_part" | sed 's/.*s//')
+    if du_erase_tab OldGUISib "${sb_img##*/}" "$(fs_menu_name ext4)" "$(fs_gui_label ext4)" "$OUT/du-erase-siblings.png" > "$W/du-sib.log" 2>&1 &&
+       wait_du_sheet_done >> "$W/du-sib.log" 2>&1 &&
+       wait_du_result part "$sb_part" ext4 "$(fs_gui_label ext4)" 600 >> "$W/du-sib.log" 2>&1; then
+      sb_after=$(gpt_map "$sb_disk")
+      # the erased entry is the sb_n-th; every other line must match, and so must the count
+      sb_want=$(printf '%s\n' "$sb_before" | awk -v n="$sb_n" 'NR == n { $3 = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7" } { print }')
+      if [ "$sb_after" = "$sb_want" ]; then
+        ok "Disk Utility Erase of one GPT partition (ext4): siblings keep their offsets, sizes and types; no partition added or removed"
+      else
+        notok "Disk Utility Erase of one GPT partition (ext4): the GPT changed beyond the erased entry"
+        printf '%s\n' "$sb_before" | sed 's/^/# before: /'
+        printf '%s\n' "$sb_after" | sed 's/^/# after:  /'
+      fi
+      sudo -n fdisk "/dev/$sb_disk" 2>/dev/null | sed -n '/^ *[1-4]:/p' | sed 's/^/# mbr after: /'
+    else
+      notok "Disk Utility Erase of one GPT partition (ext4): the erase did not finish"
+      sed 's/^/# /' "$W/du-sib.log"
+      printf '%s\n' "$sb_before" | sed 's/^/# before: /'
+      gpt_map "$sb_disk" | sed 's/^/# after:  /'
+      du_ui_dump "$OUT/du-erase-siblings-ui.log" erase
+      du_recover
+    fi
+  else
+    notok "Disk Utility Erase of one GPT partition: could not partition the sibling image"
+    sed 's/^/# /' "$W/sib-prep.log"
+  fi
+  du_kill
+  bounded 300 hdiutil detach -force "/dev/$sb_disk" > /dev/null 2>&1 || true
+  rm -f "$sb_img"
 }
 
 expect_refusal() {
