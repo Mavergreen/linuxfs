@@ -366,6 +366,7 @@ for fs in $imgfs; do
   else check "$fs: with a macFUSE before 5.5.0-mavericks.5, lklfuse scans for names (no -o nonorm_insensitive, which it would refuse)" names_are "$fs.img" scanning; fi
   check "$fs: write, rename, symlink, hard link, chmod and xattr through the mount" write_through "$fs" "$m"
   check "$fs: getattrlist names the volume root's parent, and answers Finder's copy request" root_parent "$m"
+  check "$fs: setattrlist sets the modification time alone (patches/lkl/0023: UTIME_OMIT)" bounded 60 /usr/bin/python "$tests_dir/lib/mtime-alone.py" "$m"
   check "$fs: Finder copies a file onto the volume" finder_copy "$m"
   check "$fs: linuxfs unmount, and lklfuse exits" unmount_and_wait "$img" "$m"
   check "$fs: mount again" bounded 600 "$L" mount "$img" "$m"

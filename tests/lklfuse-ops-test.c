@@ -409,6 +409,20 @@ static void resolver_tests(int exact)
 	/* the other path-taking callbacks resolve too */
 	is(lklfuse_chmod("/u1/" NFD_CAFE, 0600, NULL), 0, "chmod by NFD");
 	is(lklfuse_utimens("/u1/" NFD_CAFE, (struct timespec[2]){ { 0, 0 }, { 0, 0 } }, NULL), 0, "utimens by NFD");
+	/* patch 0023: the host's UTIME_OMIT and UTIME_NOW (on 10.9, Recaulk's -2 and -1) reach Linux as its own */
+	{
+		struct stat ut;
+
+		is(lklfuse_utimens("/u1/" NFD_CAFE, (struct timespec[2]){ { 1000, 0 }, { 2000, 0 } }, NULL), 0, "utimens: both times");
+		is(lklfuse_utimens("/u1/" NFD_CAFE, (struct timespec[2]){ { 0, UTIME_OMIT }, { 3000, 0 } }, NULL), 0,
+		   "utimens: the modification time alone, the access time UTIME_OMIT (setattrlist ATTR_CMN_MODTIME)");
+		is(lklfuse_getattr("/u1/" NFD_CAFE, &ut, NULL), 0, "utimens: getattr after UTIME_OMIT");
+		is(ut.st_mtime == 3000 && ut.st_atime == 1000, 1, "utimens: UTIME_OMIT left the access time, set the modification time");
+		is(lklfuse_utimens("/u1/" NFD_CAFE, (struct timespec[2]){ { 0, UTIME_NOW }, { 0, UTIME_OMIT } }, NULL), 0,
+		   "utimens: the access time UTIME_NOW alone");
+		is(lklfuse_getattr("/u1/" NFD_CAFE, &ut, NULL), 0, "utimens: getattr after UTIME_NOW");
+		is(ut.st_mtime == 3000 && ut.st_atime > 3000, 1, "utimens: UTIME_NOW set the access time to now, the modification time left");
+	}
 	is(lklfuse_truncate("/u1/" NFD_CAFE, 0, NULL), 0, "truncate by NFD");
 	is(lklfuse_setxattr("/u1/" NFD_CAFE, "user.u", "1", 1, 0), 0, "setxattr by NFD");
 	is(lklfuse_getxattr("/u1/" NFD_CAFE, "user.u", buf, sizeof(buf)), 1, "getxattr by NFD");

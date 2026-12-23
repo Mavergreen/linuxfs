@@ -1,0 +1,50 @@
+lklfuse: translate the host's UTIME_NOW and UTIME_OMIT to Linux's
+
+libfuse hands utimens the host's UTIME_NOW and UTIME_OMIT for a time it is to set to now or leave alone. On Mac
+OS X 10.9 Recaulk's sys/stat.h makes them -1 and -2, as later macOS does; Linux's are (1 << 30) - 1 and
+(1 << 30) - 2, and its utimensat refuses any other tv_nsec outside 0..999999999 with EINVAL. So on a linuxfs
+volume setattrlist(ATTR_CMN_MODTIME) alone, or ATTR_CMN_ACCTIME alone, failed with EINVAL while both together
+worked (measured on 10.9.5, ext4 and btrfs, 2026-12-23), and Finder's copy engine, which sets the copy's
+modification time that way, failed every copy onto the volume with -50.
+
+diff --git a/tools/lkl/lklfuse.c b/tools/lkl/lklfuse.c
+index 70c2145..3ae1fb5 100644
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2450,14 +2450,34 @@ static int lklfuse_access(const char *path, int mode)
+ 	return ret ? ret : lklfuse_err(lkl_sys_access(path, mode));
+ }
+ 
++/* Linux's UTIME_NOW and UTIME_OMIT (include/linux/stat.h, not exported to LKL's headers). The host's libfuse
++ * hands utimens its own: on Mac OS X 10.9 Recaulk's sys/stat.h makes them -1 and -2, as later macOS does,
++ * and Linux's utimensat refuses those with EINVAL, so a change of one time alone (setattrlist of
++ * ATTR_CMN_MODTIME, which Finder's copy engine makes) failed. */
++#define LKLFUSE_LINUX_UTIME_NOW ((1l << 30) - 1l)
++#define LKLFUSE_LINUX_UTIME_OMIT ((1l << 30) - 2l)
++
++static long lklfuse_utime_nsec(long nsec)
++{
++#ifdef UTIME_NOW
++	if (nsec == UTIME_NOW)
++		return LKLFUSE_LINUX_UTIME_NOW;
++#endif
++#ifdef UTIME_OMIT
++	if (nsec == UTIME_OMIT)
++		return LKLFUSE_LINUX_UTIME_OMIT;
++#endif
++	return nsec;
++}
++
+ static int lklfuse_utimens(const char *path, const struct timespec tv[2],
+ 			   struct fuse_file_info *fi)
+ {
+ 	char pbuf[LKLFUSE_PATH_MAX];
+ 	int ret;
+ 	struct __lkl__kernel_timespec ts[2] = {
+-		{ .tv_sec = tv[0].tv_sec, .tv_nsec = tv[0].tv_nsec },
+-		{ .tv_sec = tv[1].tv_sec, .tv_nsec = tv[1].tv_nsec },
++		{ .tv_sec = tv[0].tv_sec, .tv_nsec = lklfuse_utime_nsec(tv[0].tv_nsec) },
++		{ .tv_sec = tv[1].tv_sec, .tv_nsec = lklfuse_utime_nsec(tv[1].tv_nsec) },
+ 	};
+ 
+ 	if (fi ? lklfuse_volicon_fi(fi) : lklfuse_volicon_is(path))
