@@ -27,7 +27,6 @@ trap 'fusermount3 -uz "$MNT" 2>/dev/null; [ -z "$pid" ] || kill -9 "$pid" 2>/dev
 n=0 bad=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; bad=1; fi; }
 
-# mounted TYPE IMAGE: lklfuse serves IMAGE on $MNT, answers, takes a file and gives it back, then unmounts and exits 0
 mounted() {
   "$LKLFUSE" -f -o "type=$1" "$2" "$MNT" > "$W/log" 2>&1 &
   pid=$!
@@ -38,7 +37,6 @@ mounted() {
   [ $r -eq 0 ] || sed 's/^/#   /' "$W/log" | grep -iE 'f2fs|memory|mount|error' | tail -n 8
   return $r
 }
-# memory_kib / available_kib: the kernel's total and available memory, from "Memory: 62284K/65536K available" in the last log
 memory_kib() { sed -n 's/.*Memory: [0-9]*K\/\([0-9]*\)K available.*/\1/p' "$W/log" | head -n 1; }
 available_kib() { sed -n 's/.*Memory: \([0-9]*\)K\/[0-9]*K available.*/\1/p' "$W/log" | head -n 1; }
 

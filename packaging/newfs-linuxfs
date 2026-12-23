@@ -69,6 +69,7 @@ fi
 #       that would never mount. The size is diskutil's "Total Size: ... (N Bytes)" (the form tests/erase-mavericks.sh
 #       measured on 10.9.5); with no size to read, the format goes ahead.
 if [ "${0##*/}" = newfs_linuxfs_f2fs ] && [ -x /usr/sbin/diskutil ]; then
+    # platform: guarded macOS-only call -- [ -x /usr/sbin/diskutil ]
     bytes=$(/usr/sbin/diskutil info "/dev/${device#/dev/r}" 2>/dev/null |
         /usr/bin/sed -n 's/^ *Total Size:.*(\([0-9][0-9]*\) Bytes).*/\1/p' | /usr/bin/head -n 1) || bytes=
     if [ -n "$bytes" ] && [ "$bytes" -gt 5497558138880 ]; then

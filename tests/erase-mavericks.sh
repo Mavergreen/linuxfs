@@ -1365,7 +1365,6 @@ OSA
   quit_disk_utility
 }
 
-# gpt_map DISK: one line per GPT entry, "start size type", from gpt(8)'s read-only listing
 gpt_map() {
   sudo -n gpt -r show "/dev/${1#/dev/}" 2>/dev/null | awk '/GPT part -/ { print $1, $2, $NF }'
 }
@@ -1401,7 +1400,6 @@ run_gui_sibling_case() {
        wait_du_sheet_done >> "$W/du-sib.log" 2>&1 &&
        wait_du_result part "$sb_part" ext4 "$(fs_gui_label ext4)" 600 >> "$W/du-sib.log" 2>&1; then
       sb_after=$(gpt_map "$sb_disk")
-      # the erased entry is the sb_n-th; every other line must match, and so must the count
       sb_want=$(printf '%s\n' "$sb_before" | awk -v n="$sb_n" 'NR == n { $3 = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7" } { print }')
       if [ "$sb_after" = "$sb_want" ]; then
         ok "Disk Utility Erase of one GPT partition (ext4): siblings keep their offsets, sizes and types; no partition added or removed"
