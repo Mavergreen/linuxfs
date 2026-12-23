@@ -182,6 +182,17 @@ read_back() {  # FS MOUNTPOINT
 }
 # platform: kill -0 on another user's pid (lklfuse as _linuxfs, root's sudo) fails with EPERM for this shell, so a wait on
 #           such a pid asks ps -p instead; kill -0 stays only for this shell's own children (bounded's, the background attach)
+# spec: build/package.sh MACFUSE_MIN -- from macFUSE 5.5.0-mavericks.30 a volume root names its parent, so Finder's copy
+#       engine no longer fails a copy onto the volume with -50: root_parent MOUNTPOINT asks getattrlist (tests/lib/root-parent.py);
+#       finder_copy MOUNTPOINT has Finder duplicate a file from the boot volume onto it, in the console session, and reads it back
+root_parent() { mkdir -p "$1/rp-dir" && bounded 60 /usr/bin/python "$tests_dir/lib/root-parent.py" "$1" "$1/rp-dir"; _rp=$?; rmdir "$1/rp-dir"; return $_rp; }
+finder_copy() {
+  echo finder > "$W/finder-src" && rm -f "$1/finder-src" || return 1
+  bounded 120 "${AQUA:-/usr/local/bin/guest-macosx-aqua}" osascript -e \
+    "tell application \"Finder\" to duplicate (POSIX file \"$W/finder-src\" as alias) to (POSIX file \"$1\" as alias) with replacing" < /dev/null || return 1
+  [ "$(cat "$1/finder-src" 2> /dev/null)" = finder ] || return 1
+  rm -f "$1/finder-src" "$1/.DS_Store"
+}
 unmount_and_wait() {  # IMAGE MOUNTPOINT
   p=$(pid_of "$1")
   settle "$2"
@@ -354,6 +365,8 @@ for fs in $imgfs; do
   if macfuse_at_least 5 5 0 5; then check "$fs: with macFUSE 5.5.0-mavericks.5 or later, lklfuse finds names exactly (-o nonorm_insensitive)" names_are "$fs.img" exact
   else check "$fs: with a macFUSE before 5.5.0-mavericks.5, lklfuse scans for names (no -o nonorm_insensitive, which it would refuse)" names_are "$fs.img" scanning; fi
   check "$fs: write, rename, symlink, hard link, chmod and xattr through the mount" write_through "$fs" "$m"
+  check "$fs: getattrlist names the volume root's parent, and answers Finder's copy request" root_parent "$m"
+  check "$fs: Finder copies a file onto the volume" finder_copy "$m"
   check "$fs: linuxfs unmount, and lklfuse exits" unmount_and_wait "$img" "$m"
   check "$fs: mount again" bounded 600 "$L" mount "$img" "$m"
   check "$fs: mount shows it as $(type_of "$fs") again" mount_type_is "$m" "$(type_of "$fs")"
@@ -428,7 +441,7 @@ root_mount_macfuse_gone() {
     sleep 1
   done
 }
-# spec: build/package.sh MACFUSE_MIN -- macFUSE 5.5.0-mavericks.4, the install floor, carries the single-threaded-loop fix; lklfuse's
+# spec: build/package.sh MACFUSE_MIN -- macFUSE 5.5.0-mavericks.4, below the install floor, carries the single-threaded-loop fix; lklfuse's
 #       ending on SIGTERM on 10.9 is LKL's (patches/0011), .2 and .3 with it untested: 0 when the guest's macFUSE is at least .4
 macfuse_term_fixed() { macfuse_at_least 5 5 0 4; }
 # spec: tools/fs.c mount_by_root -- a daemon that dies leaves the mount unserved (see its use below): SIGTERM through sudo (the

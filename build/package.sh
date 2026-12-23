@@ -4,7 +4,7 @@
 #   usage: package.sh --stage DIR --version V --out DIR [--updater-app APP]
 #          Packages build/stage.sh's stage DIR as OUT/linuxfs-V.pkg: dev.mavergreen.base first, then
 #          dev.mavergreen.linuxfs, with the 10.9.5 floor; its preinstall refuses a volume without Mavergreen
-#          macFUSE 5.5.0-mavericks.4 or later (--requires macfuse>=, the floor MACFUSE_MIN). V is UPSTREAM_VERSION with its -mavericks.N. A caller without git
+#          macFUSE 5.5.0-mavericks.30 or later (--requires macfuse>=, the floor MACFUSE_MIN). V is UPSTREAM_VERSION with its -mavericks.N. A caller without git
 #          exports SOURCE_DATE_EPOCH.
 set -eu
 umask 022
@@ -35,8 +35,9 @@ short=$LINUXFS_SHORT
 #       gate for mounting then at all). The 10.9 cause of lklfuse ignoring SIGTERM was LKL's setjmp saving the signal mask
 #       (patches/0011), not macFUSE: .2 and .3 with that patch are untested. A floor, not the build's pin (components/macfuse/version):
 #       linuxfs and macfuse update separately, so a floor that followed the pin would fail a linuxfs update until macfuse's
-#       own updater had run. Raise it only when linuxfs needs a newer one.
-MACFUSE_MIN=5.5.0-mavericks.4
+#       own updater had run. Raise it only when linuxfs needs a newer one: .30 answers getattrlist's ATTR_CMN_PAROBJID on a
+#       volume root, without which Finder and every FSCopyObject caller fail a copy onto a linuxfs volume with -50.
+MACFUSE_MIN=5.5.0-mavericks.30
 id="$(sh "$SHIPYARD_SCRIPTS/product-name.sh" identifier "$short" 2>/dev/null)" ||
   die "the shipyard at $SHIPYARD_SCRIPTS does not register $short"
 [ -z "${LINUXFS_TEST_EXTRA_FSTYPENAME:-}" ] || die "LINUXFS_TEST_EXTRA_FSTYPENAME is set: that test hook would ship an extra bundle"

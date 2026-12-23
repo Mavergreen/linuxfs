@@ -1,0 +1,1 @@
+Finder can copy files onto linuxfs volumes; before, it failed with error -50.
