@@ -1742,6 +1742,7 @@ void test_fuse_darwin_unset_feature_flag(struct fuse_conn_info *conn, uint64_t f
 static void case_init(struct fuse_conn_info *conn, int nocase, uint64_t capable, uint64_t want)
 {
 	struct fuse_config cfg;
+	int ro = lklfuse.ro;
 
 	memset(conn, 0, sizeof(*conn));
 	memset(&cfg, 0, sizeof(cfg));
@@ -1749,7 +1750,9 @@ static void case_init(struct fuse_conn_info *conn, int nocase, uint64_t capable,
 	conn->want_darwin = want;
 	test_darwin_sets = 0;
 	lklfuse.nocase = nocase;
+	lklfuse.ro = 1;	/* read-only: no volume rename asked for (volname_tests), so only case-sensitivity is counted */
 	lklfuse_init(conn, &cfg);
+	lklfuse.ro = ro;
 	lklfuse.nocase = 0;
 }
 
@@ -1778,6 +1781,71 @@ static void case_tests(void)
 	is(test_darwin_sets, 1, "case_unoffered: with nocase, init asks through libfuse's fuse_darwin_set_feature_flag");
 	is(!!(conn.want_darwin & ~conn.capable_darwin), 0,
 	   "case_unoffered: and wants nothing the kernel does not offer, so libfuse accepts the init");
+}
+
+/*
+ * volume rename (patch 0024): macFUSE offers a rename (VOL_CAP_INT_VOL_RENAME, which diskutil and Finder check) only
+ * to a filesystem that asks for FUSE_DARWIN_CAP_SETVOLNAME; lklfuse asks for it on a read-write mount of a filesystem
+ * whose Linux driver sets its label (FS_IOC_SETFSLABEL), and its setvolname sets that label.
+ */
+static int volname_wants(const char *type, int ro)
+{
+	const uint64_t sv = FUSE_DARWIN_CAP_SETVOLNAME;
+	const char *was_type = lklfuse.type;
+	int was_ro = lklfuse.ro;
+	struct fuse_conn_info conn;
+	struct fuse_config cfg;
+
+	memset(&conn, 0, sizeof(conn));
+	memset(&cfg, 0, sizeof(cfg));
+	conn.capable_darwin = sv;
+	lklfuse.type = type;
+	lklfuse.ro = ro;
+	lklfuse_init(&conn, &cfg);
+	lklfuse.type = was_type;
+	lklfuse.ro = was_ro;
+	return !!(conn.want_darwin & sv);
+}
+
+static void volname_label(char *label)
+{
+	long fd = lkl_sys_open("/", LKL_O_RDONLY | LKL_O_DIRECTORY, 0);
+
+	memset(label, 0, LKL_FSLABEL_MAX);
+	if (fd >= 0) {
+		lkl_sys_ioctl(fd, LKL_FS_IOC_GETFSLABEL, (long)label);
+		lkl_sys_close(fd);
+	}
+}
+
+static void volname_tests(void)
+{
+	const char *t[] = { "ext4", "btrfs", "xfs", "f2fs", "ntfs3", "exfat" };
+	char was[LKL_FSLABEL_MAX], now[LKL_FSLABEL_MAX];
+	size_t i;
+	int ro = lklfuse.ro;
+
+	for (i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+		char what[96];
+
+		snprintf(what, sizeof(what), "volname_init: %s, read-write: init asks macFUSE for the volume rename", t[i]);
+		is(volname_wants(t[i], 0), 1, what);
+		snprintf(what, sizeof(what), "volname_init: %s, read-only: init does not ask", t[i]);
+		is(volname_wants(t[i], 1), 0, what);
+	}
+	is(volname_wants("apfs", 0), 0, "volname_init: apfs (no label setter in linux-apfs-rw): init does not ask");
+	is(volname_wants("vfat", 0), 0, "volname_init: vfat (no FS_IOC_SETFSLABEL): init does not ask");
+	volname_label(was);
+	is(lklfuse_setvolname("Renamed"), 0, "volname_set: setvolname on the ext4 image succeeds");
+	volname_label(now);
+	is(strcmp(now, "Renamed"), 0, "volname_set: and the filesystem's label is the new name (FS_IOC_GETFSLABEL)");
+	is(lklfuse_setvolname("seventeen-bytes-x"), -EINVAL, "volname_long: a name over ext4's 16 bytes is refused with Darwin's EINVAL");
+	volname_label(now);
+	is(strcmp(now, "Renamed"), 0, "volname_long: and the label is unchanged");
+	lklfuse.ro = 1;
+	is(lklfuse_setvolname("RO"), -ENOTSUP, "volname_ro: on a read-only mount, setvolname is refused (ENOTSUP)");
+	lklfuse.ro = ro;
+	is(lklfuse_setvolname(was), 0, "volname_restore: the image's label put back, so later tests see it as before");
 }
 
 static void destroy_tests(const char *image)
@@ -2085,6 +2153,7 @@ int main(int argc, char **argv)
 	volicon_tests();
 	xattr_tests(argc == 3 ? argv[2] : NULL);
 	case_tests();
+	volname_tests();
 	destroy_tests(argv[1]);
 #endif
 	stop_lkl();

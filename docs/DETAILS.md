@@ -250,6 +250,15 @@ in `/var/log/install.log`, and the volumes show macFUSE's icon.
 Tux was drawn by Larry Ewing (lewing@isc.tamu.edu) with The GIMP and vectorized by Simon Budig; the drawings are
 copyrighted by Larry Ewing and Simon Budig. Their notice is in `art/README`, which the pkg installs beside the image.
 
+## Renaming a volume
+
+Rename an ext4, btrfs, XFS, F2FS or NTFS volume that linuxfs mounted read-write as you would any other, in Finder or
+with `diskutil rename`. The new name is written into the filesystem as its label, the same one Linux's `e2label`,
+`btrfs filesystem label` or `ntfslabel` sets, so Linux shows it too and it stays after an eject. A name the filesystem
+cannot hold is refused: ext4 takes at most 16 bytes, XFS 12. A read-only volume, and any APFS volume, cannot be renamed.
+`diskutil rename` takes only 1 to 11 printable uppercase ASCII characters, no spaces, for these filesystems, Mavericks' own rule for
+third-party filesystems, as it does for `diskutil eraseVolume` (see "Volume naming and MIP").
+
 ## Preferences
 
 `linuxfs prefs` shows them; `linuxfs prefs KEY on|off` sets one for you. Keys: `ReadOnly`, `NTFSTakeover` and

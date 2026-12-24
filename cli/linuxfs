@@ -526,6 +526,12 @@ EOF
       fi ;;
   esac
   if [ -n "$rec" ]; then pid=${rec%%"$tab"*}; mnt=$(printf '%s\n' "$rec" | cut -f 3)
+    # spec: patches/lkl/0024-lklfuse-setvolname.patch -- a rename (Finder, diskutil rename) moves a disk's mount point after
+    #       the record was written: the mount table says where it is now
+    if ! is_mounted "$mnt"; then
+      _src=$(printf '%s\n' "$rec" | cut -f 2)
+      case $_src in /dev/rdisk*) m=$(ours_from "/dev/${_src#/dev/r}"); [ -z "$m" ] || mnt=$m ;; esac
+    fi
   else
     pid=; mnt=$t
     # a device with no record: linuxfs's mount of it that this user did not make (root's, before login), by its mount point
@@ -754,7 +760,12 @@ type_of_bundle() { case $1 in macfuse_ntfs) echo ntfs3 ;; *) echo "${1#macfuse_}
 cmd_status() {
   [ $# -eq 0 ] || usage
   printf 'PID\tSOURCE\tMOUNTPOINT\tTYPE\tMODE\n'
-  _r=$(records); [ -z "$_r" ] || printf '%s\n' "$_r"
+  # spec: cmd_unmount -- a renamed disk's mount point, from the mount table, not the record
+  _r=$(records | while IFS="$tab" read -r _p _s _m _t _mo; do
+    if ! is_mounted "$_m"; then case $_s in (/dev/rdisk*) _l=$(ours_from "/dev/${_s#/dev/r}"); [ -z "$_l" ] || _m=$_l ;; esac; fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$_p" "$_s" "$_m" "$_t" "$_mo"
+  done)
+  [ -z "$_r" ] || printf '%s\n' "$_r"
   # linuxfs's mounts from a disk that this user has no record of (root's, before login): no pid of ours, so "-"
   mount_lines_opts | while IFS="$tab" read -r _s _m _t _o; do
     case $_s in /dev/disk*) ;; *) continue ;; esac

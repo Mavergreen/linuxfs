@@ -12,7 +12,8 @@
 #          NTFS image, the bare com.apple.* names linuxfs stored there before 0013), and what its init asks of macFUSE
 #          (patch 0014: case-sensitive, unless -o nocase), and an image file's exclusive lock (patch 0019: an image
 #          hdiutil attached, here -nomount, is refused; a file system that cannot flock is not), and no
-#          com.apple.ResourceFork listed (patch 0020: libfuse never serves it). Needs
+#          com.apple.ResourceFork listed (patch 0020: libfuse never serves it), and the volume rename (patch 0024: asked of macFUSE
+#          on read-write mounts of filesystems that set labels, and the ext4 label set). Needs
 #          build/build-lkl-darwin.sh's output.
 set -u
 case "$(uname -s)" in Darwin) ;; *) echo "lklfuse-ops-darwin.sh: runs on a Mac" >&2; exit 77 ;; esac

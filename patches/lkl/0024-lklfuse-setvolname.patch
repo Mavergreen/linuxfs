@@ -1,0 +1,76 @@
+lklfuse: rename a volume on the Mac by setting its filesystem's label
+
+A rename on Mac OS X 10.9, from Finder or `diskutil rename`, failed on every linuxfs volume. diskutil
+refused it outright (-69886, "Invalid request"). Finder's rename reached DiskArbitration, whose
+setattrlist(ATTR_VOL_NAME) on the mount point failed with ENOTSUP (dtrace, 10.9.5, ext4, 2026-12-24). Both
+happened because macFUSE offers a rename (VOL_CAP_INT_VOL_RENAME, which the volume's capabilities lacked: 0xc0342
+where FAT's 0x380 has it) only to a filesystem that asks for FUSE_DARWIN_CAP_SETVOLNAME. lklfuse asks for it on a
+read-write mount of a filesystem whose Linux driver sets a mounted volume's label (FS_IOC_SETFSLABEL: btrfs,
+exfat, ext4, f2fs, ntfs3, xfs; linux-apfs-rw has none). Its setvolname sets that label, as e2label and the rest
+do on Linux, so the new name is the filesystem's own and survives a remount. A name the filesystem cannot hold
+(over ext4's 16 bytes, say) is refused with the driver's error.
+
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2524,6 +2524,43 @@
+ 	return lklfuse_err(lkl_sys_lseek(fi->fh, off, whence));
+ }
+ 
++#ifdef __APPLE__
++/* The filesystems whose Linux driver sets a mounted volume's label (FS_IOC_SETFSLABEL, in their ioctl handlers). */
++static int lklfuse_can_set_label(void)
++{
++	static const char *const types[] = { "btrfs", "exfat", "ext4", "f2fs", "ntfs3", "xfs" };
++	size_t i;
++
++	if (lklfuse.ro || !lklfuse.type)
++		return 0;
++	for (i = 0; i < sizeof(types) / sizeof(types[0]); i++)
++		if (strcmp(lklfuse.type, types[i]) == 0)
++			return 1;
++	return 0;
++}
++
++/* A volume's rename on the Mac (Finder, DiskArbitration's setattrlist of ATTR_VOL_NAME, diskutil rename) sets the
++ * filesystem's own label, as Linux's e2label, btrfs filesystem label, xfs_io -c "label -s" and the rest do. */
++static int lklfuse_setvolname(const char *name)
++{
++	char label[LKL_FSLABEL_MAX];
++	long fd, ret;
++
++	if (!lklfuse_can_set_label())
++		return -ENOTSUP;
++	if (strlen(name) >= sizeof(label))
++		return -ENAMETOOLONG;
++	memset(label, 0, sizeof(label));
++	strcpy(label, name);
++	fd = lkl_sys_open("/", LKL_O_RDONLY | LKL_O_DIRECTORY, 0);
++	if (fd < 0)
++		return lklfuse_err(fd);
++	ret = lkl_sys_ioctl(fd, LKL_FS_IOC_SETFSLABEL, (long)label);
++	lkl_sys_close(fd);
++	return ret < 0 ? lklfuse_err(ret) : 0;
++}
++#endif
++
+ static void *lklfuse_init(struct fuse_conn_info *conn, struct fuse_config *cfg)
+ {
+ 	cfg->nullpath_ok = 1;
+@@ -2544,6 +2581,9 @@
+ 		fuse_darwin_set_feature_flag(conn, FUSE_DARWIN_CAP_CASE_INSENSITIVE);
+ 	else
+ 		fuse_darwin_unset_feature_flag(conn, FUSE_DARWIN_CAP_CASE_INSENSITIVE);
++	/* macFUSE offers a rename (VOL_CAP_INT_VOL_RENAME, which diskutil and Finder check) only when asked */
++	if (lklfuse_can_set_label())
++		fuse_darwin_set_feature_flag(conn, FUSE_DARWIN_CAP_SETVOLNAME);
+ #endif
+ 
+ 	return NULL;
+@@ -2598,6 +2638,7 @@
+ 	.lseek = lklfuse_lseek,
+ #ifdef __APPLE__
+ 	.destroy = lklfuse_destroy,
++	.setvolname = lklfuse_setvolname,
+ #endif
+ };
+ 

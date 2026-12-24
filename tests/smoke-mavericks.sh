@@ -193,6 +193,13 @@ finder_copy() {
   [ "$(cat "$1/finder-src" 2> /dev/null)" = finder ] || return 1
   rm -f "$1/finder-src" "$1/.DS_Store"
 }
+# spec: patches/lkl/0024-lklfuse-setvolname.patch -- DEV NAME: diskutil renames the mounted volume, and it and its mount point take NAME
+da_rename() { bounded 300 diskutil rename "$1" "$2" && [ "$(info "$1" 'Volume Name')" = "$2" ] && [ "$(info "$1" 'Mount Point')" = "/Volumes/$2" ]; }
+# spec: patches/lkl/0024-lklfuse-setvolname.patch -- DEV OLD NAME: Finder, in the console session, renames disk OLD to NAME
+finder_rename() {
+  bounded 120 "${AQUA:-/usr/local/bin/guest-macosx-aqua}" osascript -e "tell application \"Finder\" to set name of disk \"$2\" to \"$3\"" > /dev/null || return 1
+  fr_i=0; until [ "$(info "$1" 'Volume Name')" = "$3" ]; do fr_i=$((fr_i + 1)); [ $fr_i -le 30 ] || return 1; sleep 1; done
+}
 unmount_and_wait() {  # IMAGE MOUNTPOINT
   p=$(pid_of "$1")
   settle "$2"
@@ -369,6 +376,15 @@ for fs in $imgfs; do
   check "$fs: setattrlist sets the modification time alone (patches/lkl/0023: UTIME_OMIT)" bounded 60 /usr/bin/python "$tests_dir/lib/mtime-alone.py" "$m"
   check "$fs: Finder copies a file onto the volume" finder_copy "$m"
   check "$fs: linuxfs unmount, and lklfuse exits" unmount_and_wait "$img" "$m"
+  # spec: patches/lkl/0024-lklfuse-setvolname.patch -- on a copy (later sections want each image's own label): a native name
+  #       (lowercase, a space), which only DiskManagement's own check refuses, set as DiskArbitration sets one, and on the filesystem after
+  if cp "$img" "$W/img/rn-$fs.img" && mkdir -p "$W/mnt/rn-$fs" && check "$fs: a copy mounts, to be renamed" bounded 600 "$L" mount "$W/img/rn-$fs.img" "$W/mnt/rn-$fs"; then
+    check "$fs: setattrlist(ATTR_VOL_NAME) renames it (lx $fs)" bounded 60 /usr/bin/python "$tests_dir/lib/volname.py" "$W/mnt/rn-$fs" "lx $fs"
+    check "$fs: the renamed copy unmounts" unmount_and_wait "$W/img/rn-$fs.img" "$W/mnt/rn-$fs"
+    check "$fs: the filesystem's label is the new name (linuxfs-probe: $("$P/libexec/linuxfs-probe" "$W/img/rn-$fs.img" 2>&1 | cut -f 2))" \
+      sh -c 'test "$("$1" "$2" | cut -f 2)" = "lx $3"' _ "$P/libexec/linuxfs-probe" "$W/img/rn-$fs.img" "$fs"
+  fi
+  rm -f "$W/img/rn-$fs.img"
   check "$fs: mount again" bounded 600 "$L" mount "$img" "$m"
   check "$fs: mount shows it as $(type_of "$fs") again" mount_type_is "$m" "$(type_of "$fs")"
   check "$fs: everything reads back" read_back "$fs" "$m"
@@ -714,6 +730,7 @@ da_cycle() {
     if test "$nm.$via.$kind" = ext4.raw.rw; then check "$tag: ls -ln shows what the user wrote as the user's ($(id -u) $(id -g)), as on HFS+ (noowners)" da_user_ids "$mp"; fi
   else
     check "$tag: it lists, and a write is refused (read-only)" sh -c 'ls "$1" > /dev/null && ! ( echo x > "$1/c" ) 2> /dev/null' _ "$mp"
+    check "$tag: diskutil rename is refused, and the name stays" sh -c '! diskutil rename "$1" RNro > /dev/null 2>&1 && test "$(diskutil info "$1" | sed -n "s/^ *Volume Name: *//p")" != RNro' _ "$dev"
   fi
   # spec: docs/DETAILS.md "Volume icon" -- an ext4 volume with no icon of its own shows linuxfs's: lklfuse serves the bundle's
   #       linuxfs.icns as /.VolumeIcon.icns, which ls -a does not list, and the root's FinderInfo has kHasCustomIcon (0x0400, bytes 8-9)
@@ -731,6 +748,19 @@ da_cycle() {
     check "$tag: removing it brings the linuxfs icon back" sh -c 'rm "$1/.VolumeIcon.icns" && cmp -s "$1/.VolumeIcon.icns" "$2"' _ "$mp" "$(volicon_of ext4)"
     fi
   fi
+  # spec: patches/lkl/0024-lklfuse-setvolname.patch -- after the icon checks, which find root's lklfuse by its record's mount point
+  if [ "$kind.$via" = rw.raw ]; then
+    # platform: diskutil rename takes a third-party filesystem's name only as 1-11 printable uppercase ASCII characters (DiskManagement's
+    #       isValidName: "RNext4 does not appear to be a valid volume name for its file system", run 51655137938)
+    rn=RN$(printf '%s' "$nm" | tr a-z A-Z)
+    check "$tag: diskutil rename sets the filesystem's label ($rn), and the mount point follows" da_rename "$dev" "$rn"
+    mp=$(info "$dev" 'Mount Point')
+    if test "$nm" = ext4; then
+      check "$tag: Finder renames it (Fn ext4)" finder_rename "$dev" "$rn" "Fn ext4"; mp=$(info "$dev" 'Mount Point')
+      check "$tag: linuxfs status shows its mount point now ($mp)" sh -c '"$1" status | awk -F"	" -v m="$2" "\$3 == m { f = 1 } END { exit !f }"' _ "$L" "$mp"
+    fi
+  fi
+  rn_want=$(info "$dev" 'Volume Name')
   oldmp=$mp
   check "$tag: diskutil unmount" da_unmount "$mp"
   check "$tag: it is unmounted" sh -c '[ "$(diskutil info "$1" 2> /dev/null | sed -n "s/^ *Mounted: *//p")" = No ]' _ "$dev"
@@ -745,6 +775,7 @@ da_cycle() {
     check "$tag: no ?owner= entry for $mp again" bounded 300 no_owner_pseudo "$mp" "$pos"
     check "$tag: diskutil info $mp names $dev again" bounded 300 da_info_node "$mp" "$dev"
     [ "$kind" != rw ] || check "$tag: what was written reads back after remount" rw_reads "$mp"
+    check "$tag: the volume's name ($rn_want) is the same after remount, read from the filesystem" sh -c 'test "$(diskutil info "$1" | sed -n "s/^ *Volume Name: *//p")" = "$2"' _ "$dev" "$rn_want"
   else notok "$tag: mounted again within 30 s"; fi
   if check "$tag: diskutil eject (the user's, no sudo)" da_eject "$disk" "$mp"; then
     check "$tag: the eject leaves no lklfuse" da_lklfuse_gone "$mp"
