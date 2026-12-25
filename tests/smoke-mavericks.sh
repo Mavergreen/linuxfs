@@ -379,6 +379,7 @@ for fs in $imgfs; do
   # spec: patches/lkl/0024-lklfuse-setvolname.patch -- on a copy (later sections want each image's own label): a native name
   #       (lowercase, a space), which only DiskManagement's own check refuses, set as DiskArbitration sets one, and on the filesystem after
   if cp "$img" "$W/img/rn-$fs.img" && mkdir -p "$W/mnt/rn-$fs" && check "$fs: a copy mounts, to be renamed" bounded 600 "$L" mount "$W/img/rn-$fs.img" "$W/mnt/rn-$fs"; then
+    check "$fs: a rename to a name mount would show differently (a,b) is refused (tools/fsrules.c fsrules_label_ok)" bounded 60 /usr/bin/python "$tests_dir/lib/volname.py" "$W/mnt/rn-$fs" "a,b" --refused
     check "$fs: setattrlist(ATTR_VOL_NAME) renames it (lx $fs)" bounded 60 /usr/bin/python "$tests_dir/lib/volname.py" "$W/mnt/rn-$fs" "lx $fs"
     check "$fs: the renamed copy unmounts" unmount_and_wait "$W/img/rn-$fs.img" "$W/mnt/rn-$fs"
     check "$fs: the filesystem's label is the new name (linuxfs-probe: $("$P/libexec/linuxfs-probe" "$W/img/rn-$fs.img" 2>&1 | cut -f 2))" \

@@ -29,7 +29,7 @@ mkdir -p "$TMP/Contents/MacOS"
 "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -fuse-ld=lld \
     -O2 -Wall -Wextra -Werror -fno-objc-arc \
     -bundle -framework CoreFoundation -framework Foundation -lobjc \
-    "$REPO_ROOT/tools/mip-diskutility/LinuxFSDiskUtility.m" \
+    "$REPO_ROOT/tools/mip-diskutility/LinuxFSDiskUtility.m" "$REPO_ROOT/tools/fsrules.c" \
     -o "$TMP/Contents/MacOS/LinuxFSDiskUtility"
 
 cp "$REPO_ROOT/tools/mip-diskutility/Info.plist" "$TMP/Contents/Info.plist"

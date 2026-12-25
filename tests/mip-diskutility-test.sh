@@ -145,9 +145,11 @@ int main(int argc, const char *argv[]) {
         return 1;
     }
 
-    /* ext4: 1..16 UTF-8 bytes; disallow NUL, C0/DEL, '/', leading '.'. ':' allowed. */
+    /* spec: tools/fsrules.h fsrules_label_ok -- ext4: 1..16 UTF-8 bytes; no NUL, C0/DEL, / : , = \\, leading dot */
     checkCase(ext4, @"ext4", @"my backup", YES, @"my backup", @"lowercase+space");
-    checkCase(ext4, @"ext4", @"a:b", YES, @"a:b", @"colon-allowed");
+    checkCase(ext4, @"ext4", @"a:b", NO, @"ab", @"colon");
+    checkCase(ext4, @"ext4", @"a,b=c\\d", NO, @"abcd", @"comma-equals-backslash");
+    checkCase(ext4, @"ext4", @"a\"b|c", YES, @"a\"b|c", @"windows-chars-allowed");
     checkCase(ext4, @"ext4", @"0123456789abcdef", YES, @"0123456789abcdef", @"exact-16");
     checkCase(ext4, @"ext4", @"My Very Long Partition Name", NO, @"My Very Long Par", @"truncate-27-to-16");
     checkCase(ext4, @"ext4", @"Caf\u00e9Caf\u00e9Caf\u00e9Caf\u00e9", NO, @"Caf\u00e9Caf\u00e9Caf\u00e9C", @"utf8-boundary-cafe");
@@ -186,19 +188,19 @@ int main(int argc, const char *argv[]) {
         checkCase(ntfs, @"NTFS-linuxfs", loneStr, NO, @"ab", @"lone-surrogate");
     }
 
-    /* F2FS: 1..255 UTF-16 units; disallow NUL, C0/DEL, '/', leading '.'. ':' allowed. */
+    /* F2FS: 1..255 UTF-16 units, at most 200 characters; no NUL, C0/DEL, / : , = \\, leading dot */
     checkCase(f2fs, @"F2FS", @"My Backup Drive", YES, @"My Backup Drive", @"mixed-space");
     checkCase(f2fs, @"F2FS", @"Caf\u00e9", YES, @"Caf\u00e9", @"utf8-cafe");
-    checkCase(f2fs, @"F2FS", @"a:b", YES, @"a:b", @"colon-allowed");
+    checkCase(f2fs, @"F2FS", @"a:b", NO, @"ab", @"colon");
     checkCase(f2fs, @"F2FS", @"a/b", NO, @"ab", @"slash");
     checkCase(f2fs, @"F2FS", @"", NO, @"", @"empty");
     checkCase(f2fs, @"F2FS", @".hidden", NO, @"hidden", @"leading-dot");
-    checkCase(f2fs, @"F2FS", [repeatChar('a', 254) stringByAppendingString:@"\u00e9"], YES,
-              [repeatChar('a', 254) stringByAppendingString:@"\u00e9"], @"exact-255-u16-256-u8");
-    checkCase(f2fs, @"F2FS", [repeatChar('a', 254) stringByAppendingString:@"\U0001F600"], NO,
-              repeatChar('a', 254), @"u16-no-split-surrogate");
+    checkCase(f2fs, @"F2FS", [repeatChar('a', 199) stringByAppendingString:@"\u00e9"], YES,
+              [repeatChar('a', 199) stringByAppendingString:@"\u00e9"], @"exact-200-characters");
+    checkCase(f2fs, @"F2FS", [repeatChar('a', 200) stringByAppendingString:@"\U0001F600"], NO,
+              repeatChar('a', 200), @"cut-at-200-characters");
 
-    /* btrfs & APFS: 1..255 UTF-8 bytes; disallow NUL, C0/DEL, '/', ':', leading '.'. */
+    /* btrfs & APFS: 1..255 UTF-8 bytes, at most 200 characters; no NUL, C0/DEL, / : , = \\, leading dot */
     NSArray *colonFs = [NSArray arrayWithObjects:btrfs, apfs, nil];
     for (DMFilesystem *fs in colonFs) {
         NSString *pers = [fs filesystemPersonality];
@@ -208,10 +210,9 @@ int main(int argc, const char *argv[]) {
         checkCase(fs, pers, @"a:b", NO, @"ab", @"colon");
         checkCase(fs, pers, @"", NO, @"", @"empty");
         checkCase(fs, pers, @".hidden", NO, @"hidden", @"leading-dot");
-        checkCase(fs, pers, [repeatChar('a', 253) stringByAppendingString:@"\u00e9"], YES,
-                  [repeatChar('a', 253) stringByAppendingString:@"\u00e9"], @"exact-255-u8");
-        checkCase(fs, pers, [repeatChar('a', 254) stringByAppendingString:@"\u00e9"], NO,
-                  repeatChar('a', 254), @"utf8-no-split-256");
+        checkCase(fs, pers, [repeatChar('a', 199) stringByAppendingString:@"\u00e9"], YES,
+                  [repeatChar('a', 199) stringByAppendingString:@"\u00e9"], @"exact-200-characters");
+        checkCase(fs, pers, repeatChar('a', 201), NO, repeatChar('a', 200), @"cut-at-200-characters");
     }
 
     /* Built-in personalities must delegate unchanged to Apple's original IMP. */

@@ -1842,6 +1842,10 @@ static void volname_tests(void)
 	is(lklfuse_setvolname("seventeen-bytes-x"), -EINVAL, "volname_long: a name over ext4's 16 bytes is refused with Darwin's EINVAL");
 	volname_label(now);
 	is(strcmp(now, "Renamed"), 0, "volname_long: and the label is unchanged");
+	is(lklfuse_setvolname("a,b"), -EINVAL, "volname_rules: a name linuxfs's mount would show differently is refused (fsrules_label_ok)");
+	is(lklfuse_setvolname(".dot"), -EINVAL, "volname_rules: as is a leading dot, as Disk Utility refuses it");
+	volname_label(now);
+	is(strcmp(now, "Renamed"), 0, "volname_rules: and the label is unchanged");
 	lklfuse.ro = 1;
 	is(lklfuse_setvolname("RO"), -ENOTSUP, "volname_ro: on a read-only mount, setvolname is refused (ENOTSUP)");
 	lklfuse.ro = ro;

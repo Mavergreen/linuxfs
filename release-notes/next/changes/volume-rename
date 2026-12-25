@@ -1,1 +1,1 @@
-You can rename an ext4, btrfs, XFS, F2FS or NTFS volume in Finder or with diskutil rename; before, the rename failed.
+You can rename an ext4, btrfs, XFS, F2FS or NTFS volume in Finder or with diskutil rename, by the naming rules Disk Utility uses.

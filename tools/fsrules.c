@@ -271,6 +271,91 @@ void fsrules_volname(const char *label, char *out, size_t outlen)
 		strncpy(out, "Linux", outlen - 1), out[outlen - 1] = 0;
 }
 
+struct label_rule { const char *fs; size_t max; int utf16, ntfs; };
+
+static const struct label_rule label_rules[] = {
+	{ "ext4", 16, 0, 0 }, { "xfs", 12, 0, 0 }, { "btrfs", 255, 0, 0 }, { "apfs", 255, 0, 0 },
+	{ "f2fs", 255, 1, 0 }, { "ntfs", 32, 1, 1 }, { "ntfs3", 32, 1, 1 }, { "exfat", 11, 1, 1 },
+};
+
+static const struct label_rule *label_rule_of(const char *fs)
+{
+	size_t i;
+
+	for (i = 0; fs && i < sizeof(label_rules) / sizeof(label_rules[0]); i++)
+		if (strcmp(fs, label_rules[i].fs) == 0)
+			return &label_rules[i];
+	return NULL;
+}
+
+/* Whether the character at s (n bytes, valid UTF-8) may appear at position chars of a label under r */
+static int label_char_ok(const struct label_rule *r, const unsigned char *s, int n, size_t chars)
+{
+	if (n > 1)
+		return 1;
+	if (*s < 0x20 || *s == 0x7f || strchr("/:,=\\", *s))
+		return 0;
+	if (chars == 0 && *s == '.')
+		return 0;
+	return !(r->ntfs && strchr("\"*<>?|", *s));
+}
+
+/* What the character at s (n bytes) costs against r's length: bytes, or UTF-16 units */
+static size_t label_cost(const struct label_rule *r, int n)
+{
+	return r->utf16 ? (n == 4 ? 2 : 1) : (size_t)n;
+}
+
+int fsrules_label_ok(const char *fs, const char *name)
+{
+	const struct label_rule *r = label_rule_of(fs);
+	const unsigned char *s = (const unsigned char *)name;
+	size_t used = 0, chars = 0;
+	int n;
+
+	if (!r || !s || !*s)
+		return 0;
+	for (; *s; s += n, chars++) {
+		n = u8len(s);
+		if (!n || !label_char_ok(r, s, n, chars) || chars >= 200)
+			return 0;
+		used += label_cost(r, n);
+		if (used > r->max)
+			return 0;
+	}
+	return 1;
+}
+
+void fsrules_label_fix(const char *fs, const char *name, char *out, size_t outlen)
+{
+	const struct label_rule *r = label_rule_of(fs);
+	const unsigned char *s = (const unsigned char *)name;
+	size_t o = 0, used = 0, chars = 0;
+	int n;
+
+	if (!outlen)
+		return;
+	out[0] = 0;
+	if (!r || !s)
+		return;
+	for (; *s; s += n) {
+		n = u8len(s);
+		if (!n) {
+			n = 1;
+			continue;
+		}
+		if (!label_char_ok(r, s, n, chars))
+			continue;
+		if (chars >= 200 || used + label_cost(r, n) > r->max || o + n + 1 > outlen)
+			break;
+		memcpy(out + o, s, n);
+		o += n;
+		used += label_cost(r, n);
+		chars++;
+	}
+	out[o] = 0;
+}
+
 int fsrules_hint(const char *err, char *hint, size_t len)
 {
 	const char *p = NULL, *s = err, *q, *e;

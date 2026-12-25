@@ -52,6 +52,62 @@ static int print_names(void)
 	return 0;
 }
 
+/* The one label rule set (Erase, a rename): each filesystem's length, and only names that mount shows as they are */
+static void label_tests(void)
+{
+	static const char *const all[] = { "ext4", "ntfs", "ntfs3", "btrfs", "xfs", "f2fs", "apfs", "exfat" };
+	static const char *const corpus[] = {
+		"my data", "Caf\xc3\xa9", "a", "SPIKETEST", "x.y", "a b c", "\xf0\x9f\x98\x80",
+		"a/b", "a:b", "a,b", "a=b", "a\\b", ".hidden", "..", "a\tb", "a\x7f" "b", "\xff", "\xc3(", "\xed\xa0\x80", "",
+		"a\"b", "a*b", "a<b", "a>b", "a?b", "a|b",
+	};
+	char out[1100], long201[202], u16[300], fix[300];
+	size_t i, k;
+
+	is(fsrules_label_ok("ext4", "0123456789abcdef"), 1, "label: ext4 takes 16 bytes");
+	is(fsrules_label_ok("ext4", "0123456789abcdefg"), 0, "label: and not 17");
+	is(fsrules_label_ok("ext4", "0123456789abcde\xc3\xa9"), 0, "label: ext4 counts bytes (15 + a 2-byte character)");
+	is(fsrules_label_ok("xfs", "0123456789ab"), 1, "label: xfs takes 12 bytes");
+	is(fsrules_label_ok("xfs", "0123456789abc"), 0, "label: and not 13");
+	is(fsrules_label_ok("ntfs", "0123456789abcdef0123456789abcde\xc3\xa9"), 1, "label: ntfs counts UTF-16 units: 32");
+	is(fsrules_label_ok("ntfs", "0123456789abcdef0123456789abcde\xf0\x9f\x98\x80"), 0, "label: an astral character is 2 of them");
+	is(fsrules_label_ok("exfat", "0123456789a"), 1, "label: exfat takes 11 units");
+	is(fsrules_label_ok("exfat", "0123456789ab"), 0, "label: and not 12");
+	memset(long201, 'a', 201); long201[201] = 0;
+	is(fsrules_label_ok("btrfs", long201 + 1), 1, "label: btrfs takes 200 characters");
+	is(fsrules_label_ok("btrfs", long201), 0, "label: and not 201, which mount would cut");
+	is(fsrules_label_ok("f2fs", long201), 0, "label: nor does f2fs");
+	is(fsrules_label_ok("hfs", "x"), 0, "label: an unknown filesystem takes nothing");
+	is(fsrules_label_ok(NULL, "x") + fsrules_label_ok("ext4", NULL), 0, "label: NULLs take nothing");
+	for (i = 0; i < sizeof(all) / sizeof(all[0]); i++)
+		for (k = 0; k < sizeof(corpus) / sizeof(corpus[0]); k++) {
+			char what[160];
+			int ok = fsrules_label_ok(all[i], corpus[k]);
+
+			if (!ok)
+				continue;
+			fsrules_volname(corpus[k], out, sizeof out);
+			snprintf(what, sizeof what, "label: %s takes corpus name %zu, and mount shows it unchanged", all[i], k);
+			is(strcmp(out, corpus[k]), 0, what);
+		}
+	is(fsrules_label_ok("ext4", "a,b") + fsrules_label_ok("ext4", "a=b") + fsrules_label_ok("ext4", "a\\b") +
+	   fsrules_label_ok("ext4", "a:b") + fsrules_label_ok("ext4", "a/b") + fsrules_label_ok("ext4", ".a"), 0,
+	   "label: none of / : , = \\ nor a leading dot, which mount would change");
+	is(fsrules_label_ok("ext4", "a\"b") + fsrules_label_ok("ext4", "a|b"), 2, "label: ext4 takes \" and |");
+	is(fsrules_label_ok("ntfs", "a\"b") + fsrules_label_ok("ntfs", "a|b") + fsrules_label_ok("exfat", "a?b"), 0,
+	   "label: ntfs and exfat refuse Windows' \" * < > ? |");
+	fsrules_label_fix("ext4", ".a,b/c\x01" "d0123456789abcdefgh", fix, sizeof fix);
+	iss(fix, "abcd0123456789ab", "label_fix: refused characters dropped, cut at ext4's 16 bytes");
+	is(fsrules_label_ok("ext4", fix), 1, "label_fix: and ext4 takes what it made");
+	memset(u16, 0, sizeof u16);
+	for (i = 0; i < 20; i++)
+		strcat(u16, "\xf0\x9f\x98\x80");
+	fsrules_label_fix("exfat", u16, fix, sizeof fix);
+	is((int)strlen(fix), 20, "label_fix: exfat's 11 units hold 5 astral characters (20 bytes)");
+	fsrules_label_fix("hfs", "x", fix, sizeof fix);
+	iss(fix, "", "label_fix: an unknown filesystem gets nothing");
+}
+
 int main(int argc, char **argv)
 {
 	int names_mode = argc > 1 && strcmp(argv[1], "--names") == 0;
@@ -66,6 +122,10 @@ int main(int argc, char **argv)
 
 	if (names_mode)
 		return print_names();
+	/* --label-ok FS NAME: fsrules_label_ok's verdict as the exit status, for tests/formatters-test.sh's cross-check */
+	if (argc == 4 && strcmp(argv[1], "--label-ok") == 0)
+		return fsrules_label_ok(argv[2], argv[3]) ? 0 : 1;
+	label_tests();
 	r = FS_FSCK;
 	iss(fsrules_fs_from_name("/S/L/F/macfuse_ext4.fs/Contents/Resources/macfuse_ext4.util", &r), "ext4", "a util path names ext4");
 	is(r == FS_UTIL, 1, "and its role is FS_UTIL");

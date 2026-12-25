@@ -1,4 +1,6 @@
-# usage: python volname.py MOUNTPOINT NAME   (a read-write linuxfs volume; renames it to NAME, as DiskArbitration does, and reads the name back)
+# platform: macOS-only -- setattrlist(ATTR_VOL_NAME) through libSystem, on a 10.9 guest's linuxfs mount
+# usage: python volname.py MOUNTPOINT NAME [--refused]   (a read-write linuxfs volume; renames it to NAME, as DiskArbitration does, and reads
+#        the name back; with --refused, the rename must fail and the name stay)
 # spec: patches/lkl/0024-lklfuse-setvolname.patch -- setattrlist(ATTR_VOL_NAME) on the mount point is DiskArbitration's rename (dtrace, 10.9.5)
 import ctypes, struct, sys
 libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
@@ -21,6 +23,10 @@ if rc2 == 0:
     off, ln = struct.unpack_from('iI', out.raw, 4)
     got = out.raw[4 + off:4 + off + ln].rstrip('\0')
 print 'setattrlist(ATTR_VOL_NAME, %r) rc=%d errno=%d; getattrlist names it %r' % (name, rc, err if rc else 0, got)
+if sys.argv[3:] == ['--refused']:
+    if rc == 0 or got == name:
+        print 'volname: FAIL (not refused)'; sys.exit(1)
+    print 'volname: ok (refused)'; sys.exit(0)
 if rc != 0 or got != name:
     print 'volname: FAIL'; sys.exit(1)
 print 'volname: ok'

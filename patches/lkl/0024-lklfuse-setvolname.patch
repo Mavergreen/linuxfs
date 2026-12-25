@@ -7,16 +7,21 @@ happened because macFUSE offers a rename (VOL_CAP_INT_VOL_RENAME, which the volu
 where FAT's 0x380 has it) only to a filesystem that asks for FUSE_DARWIN_CAP_SETVOLNAME. lklfuse asks for it on a
 read-write mount of a filesystem whose Linux driver sets a mounted volume's label (FS_IOC_SETFSLABEL: btrfs,
 exfat, ext4, f2fs, ntfs3, xfs; linux-apfs-rw has none). Its setvolname sets that label, as e2label and the rest
-do on Linux, so the new name is the filesystem's own and survives a remount. A name the filesystem cannot hold
-(over ext4's 16 bytes, say) is refused with the driver's error.
+do on Linux, so the new name is the filesystem's own and survives a remount. It takes the names Disk Utility and
+Erase take (linuxfs's tools/fsrules.c fsrules_label_ok, linked in on Darwin): the filesystem's own length, and
+nothing linuxfs's mount would show differently; any other is refused with EINVAL.
 
 --- a/tools/lkl/lklfuse.c
 +++ b/tools/lkl/lklfuse.c
-@@ -2524,6 +2524,43 @@
+@@ -2524,6 +2524,47 @@
  	return lklfuse_err(lkl_sys_lseek(fi->fh, off, whence));
  }
  
 +#ifdef __APPLE__
++/* linuxfs's one rule set for a volume's name (tools/fsrules.c, linked in on Darwin): Disk Utility's and Erase's, which also
++ * keeps out what linuxfs's mount would show differently */
++int fsrules_label_ok(const char *fs, const char *name);
++
 +/* The filesystems whose Linux driver sets a mounted volume's label (FS_IOC_SETFSLABEL, in their ioctl handlers). */
 +static int lklfuse_can_set_label(void)
 +{
@@ -40,8 +45,8 @@ do on Linux, so the new name is the filesystem's own and survives a remount. A n
 +
 +	if (!lklfuse_can_set_label())
 +		return -ENOTSUP;
-+	if (strlen(name) >= sizeof(label))
-+		return -ENAMETOOLONG;
++	if (strlen(name) >= sizeof(label) || !fsrules_label_ok(lklfuse.type, name))
++		return -EINVAL;
 +	memset(label, 0, sizeof(label));
 +	strcpy(label, name);
 +	fd = lkl_sys_open("/", LKL_O_RDONLY | LKL_O_DIRECTORY, 0);
@@ -56,7 +61,7 @@ do on Linux, so the new name is the filesystem's own and survives a remount. A n
  static void *lklfuse_init(struct fuse_conn_info *conn, struct fuse_config *cfg)
  {
  	cfg->nullpath_ok = 1;
-@@ -2544,6 +2581,9 @@
+@@ -2544,6 +2585,9 @@
  		fuse_darwin_set_feature_flag(conn, FUSE_DARWIN_CAP_CASE_INSENSITIVE);
  	else
  		fuse_darwin_unset_feature_flag(conn, FUSE_DARWIN_CAP_CASE_INSENSITIVE);
@@ -66,7 +71,7 @@ do on Linux, so the new name is the filesystem's own and survives a remount. A n
  #endif
  
  	return NULL;
-@@ -2598,6 +2638,7 @@
+@@ -2598,6 +2642,7 @@
  	.lseek = lklfuse_lseek,
  #ifdef __APPLE__
  	.destroy = lklfuse_destroy,

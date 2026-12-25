@@ -127,7 +127,7 @@ expect_ok "$ext" 29 'SPIKE LABEL' /dev/rdisk42s1 -t ext4 -L 'SPIKE LABEL' /dev/r
 expect_ok "$ext" 29 'my backup' /dev/rdisk2 -t ext4 -L 'my backup' /dev/rdisk2
 expect_ok "$ext" 29 "$cafe" /dev/rdisk2s1 -t ext4 -L "$cafe" /dev/rdisk2s1
 expect_ok "$ext" 29 '0123456789abcdef' /dev/rdisk0 -t ext4 -L '0123456789abcdef' /dev/rdisk0
-expect_ok "$ext" 29 'a:b' /dev/rdisk2s1 -t ext4 -L 'a:b' /dev/rdisk2s1
+expect_ok "$ext" 29 'a"b' /dev/rdisk2s1 -t ext4 -L 'a"b' /dev/rdisk2s1
 
 expect_ok "$ntfs" 30 SPIKETEST /dev/rdisk42s1 -Q -L SPIKETEST /dev/disk42s1
 expect_ok "$ntfs" 30 'My Backup Drive' /dev/rdisk2 -Q -L 'My Backup Drive' /dev/disk2
@@ -138,20 +138,19 @@ expect_ok "$ntfs" 30 "0123456789abcdef0123456789abcde$eacute" /dev/rdisk2s1 -Q -
 expect_ok "$f2fs" 31 SPIKETEST /dev/rdisk42s1 -t 0 -l SPIKETEST /dev/rdisk42s1
 expect_ok "$f2fs" 31 'My Backup Drive' /dev/rdisk2 -t 0 -l 'My Backup Drive' /dev/rdisk2
 expect_ok "$f2fs" 31 "$cafe" /dev/rdisk2s1 -t 0 -l "$cafe" /dev/rdisk2s1
-expect_ok "$f2fs" 31 'a:b' /dev/rdisk2s1 -t 0 -l 'a:b' /dev/rdisk2s1
-s254=$(printf '%0254d' 0 | tr 0 a)
-s256=$(printf '%0256d' 0 | tr 0 a)
-expect_ok "$f2fs" 31 "$s254$eacute" /dev/rdisk2s1 -t 0 -l "$s254$eacute" /dev/rdisk2s1
+s199=$(printf '%0199d' 0 | tr 0 a)
+s201=$(printf '%0201d' 0 | tr 0 a)
+expect_ok "$f2fs" 31 "$s199$eacute" /dev/rdisk2s1 -t 0 -l "$s199$eacute" /dev/rdisk2s1
 
 expect_ok "$btrfs" 32 'Hello World' /dev/rdisk42s1 -v 'Hello World' /dev/rdisk42s1
 expect_ok "$btrfs" 32 'My Backup Drive' /dev/rdisk2 -v 'My Backup Drive' /dev/rdisk2
 expect_ok "$btrfs" 32 "$cafe" /dev/rdisk2s1 -v "$cafe" /dev/rdisk2s1
-expect_ok "$btrfs" 32 "${s254%?}$eacute" /dev/rdisk2s1 -v "${s254%?}$eacute" /dev/rdisk2s1
+expect_ok "$btrfs" 32 "$s199$eacute" /dev/rdisk2s1 -v "$s199$eacute" /dev/rdisk2s1
 
 expect_ok "$apfs" 33 'Hello World' /dev/rdisk42s1 -v 'Hello World' /dev/rdisk42s1
 expect_ok "$apfs" 33 'My Backup Drive' /dev/rdisk2s1 -v 'My Backup Drive' /dev/rdisk2s1
 expect_ok "$apfs" 33 "$cafe" /dev/rdisk2s1 -v "$cafe" /dev/rdisk2s1
-expect_ok "$apfs" 33 "${s254%?}$eacute" /dev/rdisk2s1 -v "${s254%?}$eacute" /dev/rdisk2s1
+expect_ok "$apfs" 33 "$s199$eacute" /dev/rdisk2s1 -v "$s199$eacute" /dev/rdisk2s1
 
 for wrapper in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs"; do
     for label in '' a/b "$(printf 'BAD\nLABEL')" "$(printf 'BAD\rLABEL')" "$(printf 'BAD\tLABEL')" \
@@ -175,14 +174,21 @@ expect_bad "$ntfs" "0123456789abcdef0123456789abcde$emoji" /dev/rdisk42s1
 for bad_ntfs in 'a"b' 'a*b' 'a:b' 'a<b' 'a>b' 'a?b' 'a\b' 'a|b'; do
     expect_bad "$ntfs" "$bad_ntfs" /dev/rdisk42s1
 done
-expect_bad "$f2fs" "$s256" /dev/rdisk42s1
-expect_bad "$f2fs" "$s254$emoji" /dev/rdisk42s1
-expect_bad "$btrfs" "$s256" /dev/rdisk42s1
-expect_bad "$btrfs" "$s254$eacute" /dev/rdisk42s1
-expect_bad "$btrfs" 'a:b' /dev/rdisk42s1
-expect_bad "$apfs" "$s256" /dev/rdisk42s1
-expect_bad "$apfs" "$s254$eacute" /dev/rdisk42s1
-expect_bad "$apfs" 'a:b' /dev/rdisk42s1
+for w in "$f2fs" "$btrfs" "$apfs"; do expect_bad "$w" "$s201" /dev/rdisk42s1; expect_bad "$w" "$s199$eacute$eacute" /dev/rdisk42s1; done
+# spec: tools/fsrules.h fsrules_label_ok -- the names mount would show differently, refused by every formatter
+for w in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs"; do for l in 'a:b' 'a,b' 'a=b' 'a\b' .hidden; do expect_bad "$w" "$l" /dev/rdisk42s1; done; done
+# spec: tools/fsrules.h fsrules_label_ok -- the formatters' perl and the C rules give one verdict on every name, for every format
+FSRULES_TEST_DIR=$T/fsrules sh "$ROOT/tests/fsrules-test.sh" > /dev/null || { echo 'fsrules-test failed' >&2; exit 1; }
+for pair in ext4:"$ext" ntfs:"$ntfs" f2fs:"$f2fs" btrfs:"$btrfs" apfs:"$apfs"; do
+    fs=${pair%%:*} w=${pair#*:}
+    for l in 'my data' "$cafe" "$emoji" a SPIKETEST x.y 'a b' a/b a:b a,b a=b 'a\b' .x .. "$(printf 'a\tb')" "$bad_utf8_1" "$bad_utf8_2" \
+        "$bad_utf8_surrogate" '' 'a"b' 'a*b' 'a<b' 'a>b' 'a?b' 'a|b' 0123456789abcdef 0123456789abcdefg "$s199$eacute" "$s201" \
+        0123456789abcdef0123456789abcdef 0123456789abcdef0123456789abcdef0 "0123456789abcde$eacute"; do
+        c=0; "$T/fsrules/fsrules-test" --label-ok "$fs" "$l" || c=1
+        p=0; APFSWrite=on "$w" -v "$l" /dev/rdisk42s1 > /dev/null 2>&1 || { r=$?; [ "$r" = 2 ] && p=1; }
+        [ "$c" = "$p" ] || { echo "$fs: '$l': the C rules say $c, the formatter $p (1: refused)" >&2; exit 1; }
+    done
+done
 expect_bad "$apfs" SPIKETEST /dev/rdisk2
 expect_bad "$apfs" SPIKETEST /dev/rdisk42
 for file in mkapfs apfsprogs-COPYING LinuxFSDiskUtility.bundle LinuxFSDiskUtility.bundle/Contents/Info.plist LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility; do

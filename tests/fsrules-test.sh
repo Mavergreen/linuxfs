@@ -12,7 +12,7 @@ if [ "$(uname -s)" = Linux ]; then
   cc -std=c99 -O2 -Wall -Werror -o "$D/fsrules-test" "$ROOT/tests/fsrules-test.c" "$ROOT/tools/fsrules.c" || exit 1
 else
   . "$ROOT/build/msc.sh"
-  D=$HOME/Library/Caches/mm-build/linuxfs-fsrules-test; rm -rf "$D"; mkdir -p "$D"
+  D=${FSRULES_TEST_DIR:-$HOME/Library/Caches/mm-build/linuxfs-fsrules-test}; rm -rf "$D"; mkdir -p "$D"
   CL=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/clang22" 2>/dev/null) || exit 1
   SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" 2>/dev/null) || exit 1
   "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -std=c99 -O2 -Wall -Werror -fuse-ld=lld \

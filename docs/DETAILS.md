@@ -69,15 +69,20 @@ and full lengths), install [MIP](https://mavericksforever.com) from
 `/usr/share/mip/Bundles/` without modifying Apple binaries on disk; linuxfs
 installs, runs, and uninstalls cleanly whether or not MIP is present.
 
-With MIP installed, Disk Utility enforces each filesystem's native name rules:
+With MIP installed, Disk Utility, the formatters and a rename (below) take the same names, which linuxfs shows exactly as
+typed (one rule set, `fsrules_label_ok` in `tools/fsrules.c`):
 
-| Format (`diskutil` identifier) | Maximum name length | Disallowed characters in Disk Utility |
+| Format (`diskutil` identifier) | Maximum name length | Disallowed characters |
 | --- | --- | --- |
-| `ext4` | 16 UTF-8 bytes | NUL, control characters/DEL, `/`, leading `.` |
-| `NTFS-linuxfs` | 32 UTF-16 code units | NUL, control characters/DEL, `" * / : < > ? \ |`, leading `.` |
-| `F2FS` | 255 UTF-16 code units | NUL, control characters/DEL, `/`, leading `.` |
-| `btrfs` | 255 UTF-8 bytes | NUL, control characters/DEL, `/`, `:`, leading `.` |
-| `APFS` | 255 UTF-8 bytes | NUL, control characters/DEL, `/`, `:`, leading `.` |
+| `ext4` | 16 UTF-8 bytes | the common set |
+| `NTFS-linuxfs` | 32 UTF-16 code units | the common set, and `" * < > ? \|` |
+| `F2FS` | 255 UTF-16 code units, 200 characters | the common set |
+| `btrfs` | 255 UTF-8 bytes, 200 characters | the common set |
+| `APFS` | 255 UTF-8 bytes, 200 characters | the common set |
+
+The common set: NUL, control characters and DEL, `/ : , = \`, and a leading `.`. linuxfs's mount shows any of those
+differently (`-` for the five characters, the dot dropped) and cuts a name at 200 characters, so none is taken. A volume
+made elsewhere keeps whatever label it has; only how the Mac shows it changes.
 
 Without MIP, Mavericks' built-in Disk Utility restricts third-party names to
 1–11 printable uppercase ASCII characters without spaces. `diskutil` on the
@@ -254,10 +259,11 @@ copyrighted by Larry Ewing and Simon Budig. Their notice is in `art/README`, whi
 
 Rename an ext4, btrfs, XFS, F2FS or NTFS volume that linuxfs mounted read-write as you would any other, in Finder or
 with `diskutil rename`. The new name is written into the filesystem as its label, the same one Linux's `e2label`,
-`btrfs filesystem label` or `ntfslabel` sets, so Linux shows it too and it stays after an eject. A name the filesystem
-cannot hold is refused: ext4 takes at most 16 bytes, XFS 12. A read-only volume, and any APFS volume, cannot be renamed.
-`diskutil rename` takes only 1 to 11 printable uppercase ASCII characters, no spaces, for these filesystems, Mavericks' own rule for
-third-party filesystems, as it does for `diskutil eraseVolume` (see "Volume naming and MIP").
+`btrfs filesystem label` or `ntfslabel` sets, so Linux shows it too and it stays after an eject. Finder takes the names
+Disk Utility with MIP takes ("Volume naming and MIP"; XFS: 12 bytes; exFAT, mounted with the CLI: 11 UTF-16 units and
+NTFS's characters) and refuses any other. `diskutil rename` takes only 1 to 11 printable uppercase ASCII characters, no
+spaces, Mavericks' own rule for third-party filesystems, as for `diskutil eraseVolume`. A read-only volume, and any APFS
+volume, cannot be renamed.
 
 ## Preferences
 

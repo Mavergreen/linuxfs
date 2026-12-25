@@ -8,158 +8,75 @@
 - (NSString *)filesystemPersonality;
 @end
 
-struct linuxfs_label_rule {
-    NSUInteger max_len;
-    int use_utf16;
-    int forbid_colon;
-    int forbid_ntfs;
-};
-
-/* Per-filesystem rules matching packaging/newfs-linuxfs and Task 4/5:
- *   ext4:         1..16 UTF-8 bytes; disallow NUL, C0/DEL, '/', leading '.'.
- *   NTFS-linuxfs: 1..32 UTF-16 units; disallow NUL, C0/DEL, " * / : < > ? \ |, leading '.'.
- *   F2FS:         1..255 UTF-16 units; disallow NUL, C0/DEL, '/', leading '.'.
- *   btrfs:        1..255 UTF-8 bytes; disallow NUL, C0/DEL, '/', ':', leading '.'.
- *   APFS:         1..255 UTF-8 bytes; disallow NUL, C0/DEL, '/', ':', leading '.'. */
-static const struct linuxfs_label_rule kExt4Rule  = { 16,  0, 0, 0 };
-static const struct linuxfs_label_rule kNtfsRule  = { 32,  1, 1, 1 };
-static const struct linuxfs_label_rule kF2fsRule  = { 255, 1, 0, 0 };
-static const struct linuxfs_label_rule kBtrfsRule = { 255, 0, 1, 0 };
-static const struct linuxfs_label_rule kApfsRule  = { 255, 0, 1, 0 };
-
-static const struct linuxfs_label_rule *find_rule(NSString *personality) {
+#include "../fsrules.h"
+/* The filesystem (tools/fsrules.h's name) of a linuxfs Disk Utility personality, else NULL: Apple's own check stands */
+static const char *fs_of_personality(NSString *personality) {
     if (![personality isKindOfClass:[NSString class]]) {
         return NULL;
     }
     if ([personality isEqualToString:@"ext4"]) {
-        return &kExt4Rule;
+        return "ext4";
     }
     if ([personality isEqualToString:@"NTFS-linuxfs"]) {
-        return &kNtfsRule;
+        return "ntfs";
     }
     if ([personality isEqualToString:@"F2FS"]) {
-        return &kF2fsRule;
+        return "f2fs";
     }
     if ([personality isEqualToString:@"btrfs"]) {
-        return &kBtrfsRule;
+        return "btrfs";
     }
     if ([personality isEqualToString:@"APFS"]) {
-        return &kApfsRule;
+        return "apfs";
     }
     return NULL;
 }
-
-static const struct linuxfs_label_rule *find_rule_for_fs(id self) {
+static const char *fs_of(id self) {
     if (![self respondsToSelector:@selector(filesystemPersonality)]) {
         return NULL;
     }
-    return find_rule([self filesystemPersonality]);
+    return fs_of_personality([self filesystemPersonality]);
 }
-
-static BOOL is_disallowed_ntfs_char(uint32_t cp) {
-    return cp == '"' || cp == '*' || cp == '<' || cp == '>' ||
-           cp == '?' || cp == '\\' || cp == '|';
-}
-
-static BOOL linuxfs_validate_name(const struct linuxfs_label_rule *rule,
-                                  NSString *name,
-                                  NSString **corrected) {
-    if (![name isKindOfClass:[NSString class]]) {
-        if (corrected != NULL) {
-            *corrected = @"";
-        }
-        return NO;
-    }
-
+/* NAME without the UTF-16 that has no UTF-8 form fsrules can read: NULs and lone surrogates */
+static NSString *readable(NSString *name) {
     NSUInteger len = [name length];
-    NSMutableString *out = (corrected != NULL) ? [NSMutableString string] : nil;
-    NSUInteger used = 0;
-    BOOL valid = YES;
-
-    for (NSUInteger i = 0; i < len; ) {
-        unichar u1 = [name characterAtIndex:i];
-        unichar pair[2];
-        uint32_t cp;
-        NSUInteger step;
-        NSUInteger u16_cost;
-        NSUInteger u8_cost;
-
-        pair[0] = u1;
-        if (u1 >= 0xD800u && u1 <= 0xDBFFu) {
-            if (i + 1 < len) {
-                unichar u2 = [name characterAtIndex:i + 1];
-                if (u2 >= 0xDC00u && u2 <= 0xDFFFu) {
-                    pair[1] = u2;
-                    cp = 0x10000u + (((uint32_t)(u1 - 0xD800u) << 10) |
-                                     (uint32_t)(u2 - 0xDC00u));
-                    step = 2;
-                    u16_cost = 2;
-                    u8_cost = 4;
-                } else {
-                    valid = NO;
-                    i += 1;
-                    continue;
-                }
-            } else {
-                valid = NO;
-                i += 1;
+    NSMutableString *out = [NSMutableString stringWithCapacity:len];
+    for (NSUInteger i = 0; i < len; i++) {
+        unichar u = [name characterAtIndex:i];
+        if (u >= 0xD800u && u <= 0xDBFFu && i + 1 < len) {
+            unichar v = [name characterAtIndex:i + 1];
+            if (v >= 0xDC00u && v <= 0xDFFFu) {
+                unichar pair[2] = { u, v };
+                CFStringAppendCharacters((CFMutableStringRef)out, pair, 2);
+                i++;
                 continue;
             }
-        } else if (u1 >= 0xDC00u && u1 <= 0xDFFFu) {
-            valid = NO;
-            i += 1;
-            continue;
-        } else {
-            cp = (uint32_t)u1;
-            step = 1;
-            u16_cost = 1;
-            u8_cost = (cp < 0x80u) ? 1u : (cp < 0x800u ? 2u : 3u);
         }
-
-        if (cp < 0x20u || cp == 0x7Fu || cp == '/') {
-            valid = NO;
-            i += step;
+        if (u == 0 || (u >= 0xD800u && u <= 0xDFFFu)) {
             continue;
         }
-        if (rule->forbid_colon && cp == ':') {
-            valid = NO;
-            i += step;
-            continue;
-        }
-        if (rule->forbid_ntfs && is_disallowed_ntfs_char(cp)) {
-            valid = NO;
-            i += step;
-            continue;
-        }
-        if (used == 0 && cp == '.') {
-            valid = NO;
-            i += step;
-            continue;
-        }
-
-        NSUInteger cost = rule->use_utf16 ? u16_cost : u8_cost;
-        if (cost > rule->max_len - used) {
-            valid = NO;
-            break;
-        }
-
-        used += cost;
-        if (out != nil) {
-            CFStringAppendCharacters((CFMutableStringRef)out, pair, (CFIndex)step);
-        }
-        i += step;
+        CFStringAppendCharacters((CFMutableStringRef)out, &u, 1);
     }
-
-    if (used == 0) {
-        valid = NO;
-    }
+    return out;
+}
+/* spec: tools/fsrules.h fsrules_label_ok -- the one rule set, shared with the formatters and a rename. UTF-16 with no UTF-8 form
+ * (a NUL, a lone surrogate) is refused, and dropped from the corrected name. */
+static BOOL linuxfs_validate_name(const char *fs, NSString *name, NSString **corrected) {
+    NSString *clean = [name isKindOfClass:[NSString class]] ? readable(name) : @"";
+    const char *utf8 = [clean UTF8String];
+    BOOL valid = [name isKindOfClass:[NSString class]] && [clean isEqualToString:name] && utf8 != NULL &&
+                 fsrules_label_ok(fs, utf8);
     if (corrected != NULL) {
-        NSString *result = valid ? name : out;
-        *corrected = [[result copy] autorelease];
+        if (valid) {
+            *corrected = [[name copy] autorelease];
+        } else {
+            char fixed[1024];
+            fsrules_label_fix(fs, utf8 ? utf8 : "", fixed, sizeof fixed);
+            *corrected = [NSString stringWithUTF8String:fixed];
+        }
     }
     return valid;
 }
-
 @interface LinuxFSDiskUtilitySwizzle : NSObject
 - (BOOL)linuxfs_mip_isValidName:(NSString *)name;
 - (BOOL)linuxfs_mip_isValidName:(NSString *)name correctedName:(NSString **)corrected;
@@ -170,17 +87,17 @@ static BOOL linuxfs_validate_name(const struct linuxfs_label_rule *rule,
 /* After method_exchangeImplementations on DMFilesystem, calling the
  * linuxfs_mip_* selector on self invokes Apple's original implementation. */
 - (BOOL)linuxfs_mip_isValidName:(NSString *)name {
-    const struct linuxfs_label_rule *rule = find_rule_for_fs(self);
-    if (rule != NULL) {
-        return linuxfs_validate_name(rule, name, NULL);
+    const char *fs = fs_of(self);
+    if (fs != NULL) {
+        return linuxfs_validate_name(fs, name, NULL);
     }
     return [self linuxfs_mip_isValidName:name];
 }
 
 - (BOOL)linuxfs_mip_isValidName:(NSString *)name correctedName:(NSString **)corrected {
-    const struct linuxfs_label_rule *rule = find_rule_for_fs(self);
-    if (rule != NULL) {
-        return linuxfs_validate_name(rule, name, corrected);
+    const char *fs = fs_of(self);
+    if (fs != NULL) {
+        return linuxfs_validate_name(fs, name, corrected);
     }
     return [self linuxfs_mip_isValidName:name correctedName:corrected];
 }

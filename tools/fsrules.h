@@ -84,6 +84,18 @@ int fsrules_parse_mount(int argc, char **argv, struct mountreq *m);
  * 200 characters cut on a character boundary; "Linux" when that leaves nothing or the label is not UTF-8. */
 void fsrules_volname(const char *label, char *out, size_t outlen);
 
+/* Whether NAME (UTF-8) can be the label of a volume of FS (ext4, ntfs or ntfs3, btrfs, xfs, f2fs, apfs, exfat) that Erase or a
+ * rename sets: 1 yes, else 0. The one rule set for Disk Utility (the MIP bundle), the formatters (packaging/newfs-linuxfs,
+ * held to it by tests/label-rules-test.sh) and a rename (lklfuse's setvolname, patches/lkl/0024). The filesystem's own length
+ * (bytes for ext4 16, xfs 12, btrfs and apfs 255; UTF-16 units for f2fs 255, ntfs 32, exfat 11), and nothing that
+ * fsrules_volname would show differently: no control characters or DEL, none of / : , = \, no leading dot, at most 200
+ * characters. ntfs and exfat also refuse " * < > ? |. Not valid UTF-8, empty, or an unknown FS: 0. */
+int fsrules_label_ok(const char *fs, const char *name);
+
+/* NAME made into one fsrules_label_ok takes, as Disk Utility's correctedName: the characters it refuses dropped, cut where the
+ * length runs out; into OUT (OUTLEN bytes). Empty when nothing is left, or FS is unknown. */
+void fsrules_label_fix(const char *fs, const char *name, char *out, size_t outlen);
+
 /* The hint in the CLI's "(hint: HINT)" at the end of its encrypted-volume and wrong-password messages (the last one in ERR),
  * into HINT (LEN bytes, cut to fit on a character boundary); 0 when ERR names none or the hint is not valid UTF-8. */
 int fsrules_hint(const char *err, char *hint, size_t len);

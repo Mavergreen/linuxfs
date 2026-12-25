@@ -55,11 +55,13 @@ cc -g0 -fuse-ld=lld -DLINUXFS_HELPER_NO_MAIN -DLINUXFS_PROBE_NO_MAIN -o "$OUT/li
 F=$WORK/macfuse
 sh "$SHIPYARD_SCRIPTS/fetch_product_pkg.sh" macfuse "$(tr -d '[:space:]' < "$ROOT/components/macfuse/version")" "$F" >/dev/null
 cc -I"$F/include" -c -o "$O/lklfuse.o" "$L/lklfuse.c"
+# spec: patches/lkl/0024-lklfuse-setvolname.patch -- a rename takes the names tools/fsrules.c's fsrules_label_ok takes
+cc -c -o "$O/fsrules.o" "$ROOT/tools/fsrules.c"
 # platform: lklfuse's Darwin Unicode names (patch 0012) normalize with CoreFoundation, Apple's own tables
-link "$OUT/lklfuse" "$O/lklfuse.o" -L"$F/lib" -lfuse3 -framework CoreFoundation
+link "$OUT/lklfuse" "$O/lklfuse.o" "$O/fsrules.o" -L"$F/lib" -lfuse3 -framework CoreFoundation
 # platform: tests/lklfuse-ops-test.c calls lklfuse's callbacks without a mount, so libfuse is never called and stays unbound
 cc -I"$F/include" -I"$L" -c -o "$O/lklfuse-ops.o" "$ROOT/tests/lklfuse-ops-test.c"
-link "$OUT/tests/lklfuse-ops" "$O/lklfuse-ops.o" -Wl,-undefined,dynamic_lookup -framework CoreFoundation
+link "$OUT/tests/lklfuse-ops" "$O/lklfuse-ops.o" "$O/fsrules.o" -Wl,-undefined,dynamic_lookup -framework CoreFoundation
 for b in "$OUT/tests/boot" "$OUT/tests/disk" "$OUT/gate0-rw" "$OUT/lklfuse"; do
   sh "$ROOT/build/check-macho-layout.sh" "$CL/bin/llvm-otool" "$b"
 done
