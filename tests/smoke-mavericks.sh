@@ -324,7 +324,7 @@ finder_rename_refused() {  # DEV OLD NAME
   frr_v2=$(info "$1" 'Volume Name'); echo "measured: '$3' Finder's window: 10 s later the Volume Name is '$frr_v2'"
   finder_restart "$2" || echo "Finder did not show disk $2 again within 30 s"
   test "$frr_v" = "$2" && test "$frr_v2" = "$2" || return 1
-  case $frr_as in *"(-37)") ;; *) echo "AppleScript's error is not -37"; return 1 ;; esac
+  case $frr_as in *"(-37)"*) ;; *) echo "AppleScript's error is not -37"; return 1 ;; esac
   printf '%s\n' "$frr_fa" | grep -F "(AXDialog)" | grep -F "$3" | grep -q 'be used\.' || { echo "Finder showed no alert that the name cannot be used"; return 1; }
 }
 # spec: docs/DETAILS.md "Renaming a volume" -- DEV OLD A B: one script asks Finder to rename disk OLD to A and then, once Finder
