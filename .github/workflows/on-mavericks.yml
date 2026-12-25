@@ -136,7 +136,7 @@ jobs:
           echo "7c5fc4cfb073b1f47e0ffdcbbebec76c56a87145f3bda6b895b3585a450bce7a  deps/MIP.dmg" | sha256sum -c -
       # spec: tests/erase-mavericks.sh detect_usb_disk -- usb-disk-mb attaches a throwaway 640 MiB usb-storage disk (serial MVM-SCRATCH-USB, beside
       #       the OpenCore usb-storage image); LINUXFS_ERASE_REQUIRE_USB=1 makes its absence a failure, not a skipped USB matrix.
-      - uses: Mavergreen/mavericks-vm@v1
+      - uses: Mavergreen/mavericks-vm@v1.0.131
         env:
           LINUXFS_VERSION: ${{ inputs.version }}
           LINUXFS_ERASE_REQUIRE_MIP: '1'
@@ -258,7 +258,7 @@ jobs:
           shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
           rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
           sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
-      - uses: Mavergreen/mavericks-vm@v1
+      - uses: Mavergreen/mavericks-vm@v1.0.131
         env:
           LINUXFS_VERSION: ${{ inputs.version }}
           LINUXFS_SMOKE_PART: ${{ matrix.part }}
