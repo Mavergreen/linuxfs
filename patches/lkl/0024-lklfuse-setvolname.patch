@@ -5,8 +5,9 @@ refused it outright (-69886, "Invalid request"). Finder's rename reached DiskArb
 setattrlist(ATTR_VOL_NAME) on the mount point failed with ENOTSUP (dtrace, 10.9.5, ext4, 2026-12-24). Both
 happened because macFUSE offers a rename (VOL_CAP_INT_VOL_RENAME, which the volume's capabilities lacked: 0xc0342
 where FAT's 0x380 has it) only to a filesystem that asks for FUSE_DARWIN_CAP_SETVOLNAME. lklfuse asks for it on a
-read-write mount of a filesystem whose Linux driver sets a mounted volume's label (FS_IOC_SETFSLABEL: btrfs,
-exfat, ext4, f2fs, ntfs3, xfs; linux-apfs-rw has none). Its setvolname sets that label, as e2label and the rest
+read-write mount of a filesystem whose Linux driver sets a mounted volume's label (FS_IOC_SETFSLABEL: apfs,
+with linuxfs's components/linux-apfs/patches/0002, btrfs, exfat, ext4, f2fs, ntfs3, xfs; linuxfs mounts APFS without
+the driver's readwrite only with ro). Its setvolname sets that label, as e2label and the rest
 do on Linux, so the new name is the filesystem's own and survives a remount. It takes the names Disk Utility and
 Erase take (linuxfs's tools/fsrules.c fsrules_label_ok, linked in on Darwin): the filesystem's own length, and
 nothing linuxfs's mount would show differently; any other is refused with EINVAL.
@@ -25,7 +26,7 @@ nothing linuxfs's mount would show differently; any other is refused with EINVAL
 +/* The filesystems whose Linux driver sets a mounted volume's label (FS_IOC_SETFSLABEL, in their ioctl handlers). */
 +static int lklfuse_can_set_label(void)
 +{
-+	static const char *const types[] = { "btrfs", "exfat", "ext4", "f2fs", "ntfs3", "xfs" };
++	static const char *const types[] = { "apfs", "btrfs", "exfat", "ext4", "f2fs", "ntfs3", "xfs" };
 +	size_t i;
 +
 +	if (lklfuse.ro || !lklfuse.type)

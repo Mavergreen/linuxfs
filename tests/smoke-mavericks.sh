@@ -760,9 +760,7 @@ da_cycle() {
     fi
   fi
   # spec: patches/lkl/0024-lklfuse-setvolname.patch -- after the icon checks, which find root's lklfuse by its record's mount point
-  if [ "$nm.$kind.$via" = apfs.rw.raw ]; then
-    check "$tag: diskutil rename is refused (no label to set on APFS), and the name stays" sh -c '! diskutil rename "$1" RNAPFS > /dev/null 2>&1 && test "$(diskutil info "$1" | sed -n "s/^ *Volume Name: *//p")" != RNAPFS' _ "$dev"
-  elif [ "$kind.$via" = rw.raw ]; then
+  if [ "$kind.$via" = rw.raw ]; then
     # platform: diskutil rename takes a third-party filesystem's name only as 1-11 printable uppercase ASCII characters (DiskManagement's
     #       isValidName: "RNext4 does not appear to be a valid volume name for its file system", run 51655137938)
     rn=RN$(printf '%s' "$nm" | tr a-z A-Z)

@@ -1818,9 +1818,20 @@ static void volname_label(char *label)
 	}
 }
 
+static long volname_put_back(char *label)
+{
+	long fd = lkl_sys_open("/", LKL_O_RDONLY | LKL_O_DIRECTORY, 0), r;
+
+	if (fd < 0)
+		return fd;
+	r = lkl_sys_ioctl(fd, LKL_FS_IOC_SETFSLABEL, (long)label);
+	lkl_sys_close(fd);
+	return r;
+}
+
 static void volname_tests(void)
 {
-	const char *t[] = { "ext4", "btrfs", "xfs", "f2fs", "ntfs3", "exfat" };
+	const char *t[] = { "ext4", "btrfs", "xfs", "f2fs", "ntfs3", "exfat", "apfs" };
 	char was[LKL_FSLABEL_MAX], now[LKL_FSLABEL_MAX];
 	size_t i;
 	int ro = lklfuse.ro;
@@ -1833,7 +1844,6 @@ static void volname_tests(void)
 		snprintf(what, sizeof(what), "volname_init: %s, read-only: init does not ask", t[i]);
 		is(volname_wants(t[i], 1), 0, what);
 	}
-	is(volname_wants("apfs", 0), 0, "volname_init: apfs (no label setter in linux-apfs-rw): init does not ask");
 	is(volname_wants("vfat", 0), 0, "volname_init: vfat (no FS_IOC_SETFSLABEL): init does not ask");
 	volname_label(was);
 	is(lklfuse_setvolname("Renamed"), 0, "volname_set: setvolname on the ext4 image succeeds");
@@ -1849,7 +1859,9 @@ static void volname_tests(void)
 	lklfuse.ro = 1;
 	is(lklfuse_setvolname("RO"), -ENOTSUP, "volname_ro: on a read-only mount, setvolname is refused (ENOTSUP)");
 	lklfuse.ro = ro;
-	is(lklfuse_setvolname(was), 0, "volname_restore: the image's label put back, so later tests see it as before");
+	is(volname_put_back(was), 0, "volname_restore: the image's label put back, so later tests see it as before (through the ioctl: mkfs.ext4 gave it none, a name setvolname refuses)");
+	volname_label(now);
+	is(strcmp(now, was), 0, "volname_restore: and it reads back as it was");
 }
 
 static void destroy_tests(const char *image)

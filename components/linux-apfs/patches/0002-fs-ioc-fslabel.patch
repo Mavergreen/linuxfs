@@ -1,0 +1,103 @@
+linux-apfs-rw: set and read a volume's name with FS_IOC_SETFSLABEL and FS_IOC_GETFSLABEL (linuxfs)
+
+linux-apfs-rw has no way to rename a mounted volume, so lklfuse's setvolname (patches/lkl/0024), which renames
+a volume on the Mac through FS_IOC_SETFSLABEL as e2label does on Linux, could not offer APFS. The volume's
+name is apfs_volname in its volume superblock: GET copies it out; SET, on the root directory of a read-write
+(readwrite) mount, writes a name of at most APFS_VOLNAME_LEN - 1 bytes there in a transaction committed at
+once, as a snapshot is. A longer name is EINVAL, a read-only mount EROFS.
+
+--- a/inode.c
++++ b/inode.c
+@@ -2599,6 +2599,81 @@
+ 
+ #endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(5, 3, 0) */
+ 
++/**
++ * apfs_ioc_getfslabel - Ioctl handler for FS_IOC_GETFSLABEL
++ * @file:	affected file
++ * @user_label:	ioctl argument, FSLABEL_MAX bytes
++ *
++ * Returns 0 on success, or a negative error code in case of failure.
++ */
++static int apfs_ioc_getfslabel(struct file *file, char __user *user_label)
++{
++	struct super_block *sb = file_inode(file)->i_sb;
++	struct apfs_nxsb_info *nxi = APFS_NXI(sb);
++	char label[FSLABEL_MAX];
++
++	BUILD_BUG_ON(APFS_VOLNAME_LEN > FSLABEL_MAX);
++	memset(label, 0, sizeof(label));
++	down_read(&nxi->nx_big_sem);
++	memcpy(label, APFS_SB(sb)->s_vsb_raw->apfs_volname, APFS_VOLNAME_LEN);
++	up_read(&nxi->nx_big_sem);
++	label[APFS_VOLNAME_LEN - 1] = '\0';
++
++	if (copy_to_user(user_label, label, sizeof(label)))
++		return -EFAULT;
++	return 0;
++}
++
++/**
++ * apfs_ioc_setfslabel - Ioctl handler for FS_IOC_SETFSLABEL
++ * @file:	affected file
++ * @user_label:	ioctl argument, FSLABEL_MAX bytes
++ *
++ * Sets the volume's name (apfs_volname in the volume superblock), at most
++ * APFS_VOLNAME_LEN - 1 bytes. Returns 0 on success, or a negative error code
++ * in case of failure.
++ */
++static int apfs_ioc_setfslabel(struct file *file, const char __user *user_label)
++{
++	struct super_block *sb = file_inode(file)->i_sb;
++	struct apfs_superblock *vsb_raw = NULL;
++	char label[FSLABEL_MAX];
++	size_t len;
++	int err;
++
++	if (!capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	if (copy_from_user(label, user_label, sizeof(label)))
++		return -EFAULT;
++	len = strnlen(label, sizeof(label));
++	if (len >= APFS_VOLNAME_LEN)
++		return -EINVAL;
++
++	err = mnt_want_write_file(file);
++	if (err)
++		return err;
++	if (sb->s_flags & SB_RDONLY) {
++		err = -EROFS;
++		goto out;
++	}
++
++	err = apfs_transaction_start(sb, APFS_TRANS_REG);
++	if (err)
++		goto out;
++	vsb_raw = APFS_SB(sb)->s_vsb_raw;
++	apfs_assert_in_transaction(sb, &vsb_raw->apfs_o);
++	memset(vsb_raw->apfs_volname, 0, APFS_VOLNAME_LEN);
++	memcpy(vsb_raw->apfs_volname, label, len);
++
++	APFS_NXI(sb)->nx_transaction.t_state |= APFS_NX_TRANS_FORCE_COMMIT;
++	err = apfs_transaction_commit(sb);
++	if (err)
++		apfs_transaction_abort(sb);
++out:
++	mnt_drop_write_file(file);
++	return err;
++}
++
+ long apfs_dir_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+ {
+ 	void __user *argp = (void __user *)arg;
+@@ -2618,6 +2693,10 @@
+ 		return apfs_ioc_get_class(file, argp);
+ 	case APFS_IOC_TAKE_SNAPSHOT:
+ 		return apfs_ioc_take_snapshot(file, argp);
++	case FS_IOC_GETFSLABEL:
++		return apfs_ioc_getfslabel(file, argp);
++	case FS_IOC_SETFSLABEL:
++		return apfs_ioc_setfslabel(file, argp);
+ 	default:
+ 		return -ENOTTY;
+ 	}
