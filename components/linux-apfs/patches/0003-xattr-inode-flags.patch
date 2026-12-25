@@ -1,0 +1,134 @@
+linux-apfs-rw: keep an inode's xattr flags in step with its xattrs (linuxfs)
+
+apfsck (apfsprogs v0.2.1) requires an inode's internal flags to agree with some of its xattrs:
+APFS_INODE_HAS_FINDER_INFO is set if and only if the inode has Finder info, as a com.apple.FinderInfo xattr or a
+Finder-info xfield (apfsck/inode.c:48-58); APFS_INODE_HAS_RSRC_FORK if and only if it has com.apple.ResourceFork
+(inode.c:107-109), and never with APFS_INODE_NO_RSRC_FORK (inode.c:778-779), which every new inode has;
+APFS_INODE_HAS_SECURITY_EA if and only if it has com.apple.system.Security (inode.c:110-112). linux-apfs-rw
+v0.3.22 defines the flags but never changes them, so a volume the Mac had written these xattrs on, mounted
+read-write, failed apfsck: "Inode record: wrong setting for finder info flag.", "wrong flag for resource
+fork.", "wrong flag for access control list." apfs_xattr_set() now sets each flag (clearing NO_RSRC_FORK) when
+it creates or replaces the xattr and clears it when it removes it, except that HAS_FINDER_INFO stays while the
+inode record still has a Finder-info xfield (new apfs_inode_has_xfield()). The inode joins the transaction that
+changed the xattr, so the flags are written with it.
+
+--- a/apfs.h
++++ b/apfs.h
+@@ -1054,6 +1054,7 @@
+ /* inode.c */
+ extern struct inode *apfs_iget(struct super_block *sb, u64 cnid);
+ extern int apfs_update_inode(struct inode *inode, char *new_name);
++extern int apfs_inode_has_xfield(struct inode *inode, u8 xtype);
+ extern void apfs_schedule_orphan_cleanup(struct super_block *sb);
+ extern void apfs_orphan_cleanup_work(struct work_struct *work);
+ extern void apfs_evict_inode(struct inode *inode);
+--- a/inode.c
++++ b/inode.c
+@@ -934,6 +934,32 @@
+ }
+ 
+ /**
++ * apfs_inode_has_xfield - Check if an inode record has a given xfield
++ * @inode:	the vfs inode
++ * @xtype:	type of the xfield
++ *
++ * Returns 1 if it does, 0 if it doesn't, or a negative error code in case of
++ * failure.
++ */
++int apfs_inode_has_xfield(struct inode *inode, u8 xtype)
++{
++	struct apfs_query *query;
++	struct apfs_inode_val *inode_val;
++	char *raw, *xval = NULL;
++	int ret = 0;
++
++	query = apfs_inode_lookup(inode);
++	if (IS_ERR(query))
++		return PTR_ERR(query);
++	raw = query->node->object.data;
++	inode_val = (struct apfs_inode_val *)(raw + query->off);
++	if (query->len >= sizeof(*inode_val))
++		ret = apfs_find_xfield(inode_val->xfields, query->len - sizeof(*inode_val), xtype, &xval) > 0;
++	apfs_free_query(query);
++	return ret;
++}
++
++/**
+  * apfs_test_inode - Check if the inode matches a 64-bit inode number
+  * @inode:	inode to test
+  * @cnid:	pointer to the inode number
+--- a/xattr.c
++++ b/xattr.c
+@@ -693,6 +693,53 @@
+ }
+ 
+ /**
++ * apfs_xattr_update_inode_flags - Keep the inode flags that report some xattrs
++ * @inode:	inode whose xattr was just created, replaced or removed
++ * @name:	name of the xattr
++ * @present:	does the xattr exist now?
++ *
++ * apfsck requires APFS_INODE_HAS_FINDER_INFO to be set if and only if the
++ * inode has finder info, in a xattr or in a xfield; APFS_INODE_HAS_RSRC_FORK
++ * and APFS_INODE_HAS_SECURITY_EA if and only if it has the matching xattr; and
++ * never APFS_INODE_HAS_RSRC_FORK together with APFS_INODE_NO_RSRC_FORK.
++ *
++ * Returns 0 on success, or a negative error code in case of failure.
++ */
++static int apfs_xattr_update_inode_flags(struct inode *inode, const char *name, bool present)
++{
++	struct apfs_inode_info *ai = APFS_I(inode);
++	u64 old_flags = ai->i_int_flags;
++	int ret;
++
++	if (strcmp(name, APFS_XATTR_NAME_FINDER_INFO) == 0) {
++		if (present) {
++			ai->i_int_flags |= APFS_INODE_HAS_FINDER_INFO;
++		} else {
++			ret = apfs_inode_has_xfield(inode, APFS_INO_EXT_TYPE_FINDER_INFO);
++			if (ret < 0)
++				return ret;
++			if (!ret)
++				ai->i_int_flags &= ~APFS_INODE_HAS_FINDER_INFO;
++		}
++	} else if (strcmp(name, APFS_XATTR_NAME_RSRC_FORK) == 0) {
++		if (present) {
++			ai->i_int_flags |= APFS_INODE_HAS_RSRC_FORK;
++			ai->i_int_flags &= ~APFS_INODE_NO_RSRC_FORK;
++		} else {
++			ai->i_int_flags &= ~APFS_INODE_HAS_RSRC_FORK;
++		}
++	} else if (strcmp(name, APFS_XATTR_NAME_SECURITY) == 0) {
++		if (present)
++			ai->i_int_flags |= APFS_INODE_HAS_SECURITY_EA;
++		else
++			ai->i_int_flags &= ~APFS_INODE_HAS_SECURITY_EA;
++	}
++	if (ai->i_int_flags != old_flags)
++		apfs_inode_join_transaction(inode->i_sb, inode);
++	return 0;
++}
++
++/**
+  * apfs_xattr_set - Write a named attribute
+  * @inode:	inode the attribute will belong to
+  * @name:	name for the attribute
+@@ -747,6 +794,8 @@
+ 		ret = apfs_delete_xattr(query);
+ 		if (ret)
+ 			apfs_err(sb, "xattr deletion failed");
++		else
++			ret = apfs_xattr_update_inode_flags(inode, name, false);
+ 		goto done;
+ 	} else {
+ 		/* Remember the old dstream to clean it up later */
+@@ -784,6 +833,9 @@
+ 		apfs_err(sb, "insertion/update failed for id 0x%llx (%s)", cnid, name);
+ 		goto done;
+ 	}
++	ret = apfs_xattr_update_inode_flags(inode, name, true);
++	if (ret)
++		goto done;
+ 
+ 	if (old_dstream) {
+ 		ret = apfs_truncate(old_dstream, 0);
