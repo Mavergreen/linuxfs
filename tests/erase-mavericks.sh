@@ -46,6 +46,8 @@ root_bsd=
 root_whole=
 old_ntfs_takeover=
 ntfs_takeover_saved=
+old_apfs_write=
+apfs_write_saved=
 du_launched=
 du_abort=
 finish_ready=
@@ -154,6 +156,18 @@ restore_ntfs_takeover() {
   fi
 }
 
+restore_apfs_write() {
+  [ -n "$apfs_write_saved" ] || return 0
+  if [ -n "$old_apfs_write" ]; then
+    case "$old_apfs_write" in
+      1|true|TRUE|YES|yes) defaults write dev.mavergreen.linuxfs APFSWrite -bool true > /dev/null 2>&1 ;;
+      *) defaults write dev.mavergreen.linuxfs APFSWrite -bool false > /dev/null 2>&1 ;;
+    esac
+  else
+    defaults delete dev.mavergreen.linuxfs APFSWrite > /dev/null 2>&1
+  fi
+}
+
 quit_disk_utility() {
   [ -n "$du_launched" ] || return 0
   du_launched=
@@ -167,6 +181,7 @@ finish() {
   cleanup_disk
   cleanup_disk2
   restore_ntfs_takeover
+  restore_apfs_write
   [ "$(crashes)" = "$CRASH0" ] || {
     notok "no new panic or lklfuse crash report"
     ls -l "$HOME"/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>&1 | sed 's/^/# /'
@@ -450,6 +465,7 @@ run_scheme_case() {
   rs_scheme=$3
   rs_fs=$4
   rs_target_disk=$5
+  rs_rw=${6:-yes}
   rs_pers=$(fs_pers "$rs_fs")
   rs_label=$(fs_cli_label "$rs_fs")
   rs_export="erase-${rs_tag}-${rs_fs}"
@@ -471,11 +487,11 @@ run_scheme_case() {
     rs_rc=1
   elif ! da_wait_dev "$rs_part" 300; then
     rs_rc=1
-  elif ! verify_mounted_fs "$rs_fs" "$rs_part" "$mp" "$rs_label" yes; then
+  elif ! verify_mounted_fs "$rs_fs" "$rs_part" "$mp" "$rs_label" "$rs_rw"; then
     rs_rc=1
   elif ! unmount_clean "$rs_part" "$mp"; then
     rs_rc=1
-  elif ! export_slice "$rs_part" "$rs_export"; then
+  elif [ "$rs_rw" = yes ] && ! export_slice "$rs_part" "$rs_export"; then
     rs_rc=1
   fi
 
@@ -1610,12 +1626,23 @@ echo "# root volume: /dev/$root_bsd (whole boot disk: /dev/$root_whole)"
 old_ntfs_takeover=$(defaults read dev.mavergreen.linuxfs NTFSTakeover 2>/dev/null || true)
 ntfs_takeover_saved=1
 defaults write dev.mavergreen.linuxfs NTFSTakeover -bool true || die "cannot enable NTFSTakeover"
+old_apfs_write=$(defaults read dev.mavergreen.linuxfs APFSWrite 2>/dev/null || true)
+apfs_write_saved=1
+if defaults read dev.mavergreen.linuxfs APFSWrite > /dev/null 2>&1; then
+  defaults delete dev.mavergreen.linuxfs APFSWrite || die "cannot unset APFSWrite"
+fi
 
 check "create ${SCRATCH_MB}m disposable raw scratch disk image" bounded 600 mkfile "${SCRATCH_MB}m" "$SCRATCH" || die "cannot create scratch image"
 
 for fs in ext4 ntfs f2fs btrfs apfs; do
   check "disk-image GPT ($fs): eraseDisk, auto-mount, rw/ro, export" run_scheme_case gpt image GPT "$fs" ""
 done
+if defaults write dev.mavergreen.linuxfs APFSWrite -bool false; then
+  check "disk-image GPT (apfs, APFSWrite off): eraseDisk, auto-mount, ro" run_scheme_case gpt image GPT apfs "" no
+  defaults delete dev.mavergreen.linuxfs APFSWrite || die "cannot unset APFSWrite"
+else
+  notok "cannot set APFSWrite off"
+fi
 for fs in ext4 ntfs f2fs btrfs; do
   check "disk-image MBR ($fs): eraseDisk, auto-mount, rw, export" run_scheme_case mbr image MBR "$fs" ""
 done
