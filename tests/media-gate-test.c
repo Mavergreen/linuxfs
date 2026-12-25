@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +20,9 @@
 
 #ifndef O_EXLOCK
 #define O_EXLOCK 0x40000000
+#endif
+#ifndef O_SHLOCK
+#define O_SHLOCK 0x20000000
 #endif
 #ifndef O_CLOEXEC
 #define O_CLOEXEC 0x01000000
@@ -498,6 +502,13 @@ static int fake_lstat(const char *path, struct stat *st)
 static int fake_fcntl(int fd, int cmd, ...)
 {
 	if (fd < 3 || fd >= MAX_FDS || !fds[fd].used) { errno = EBADF; return -1; }
+	if (cmd == F_SETFL) {
+		va_list ap;
+		va_start(ap, cmd);
+		fds[fd].flags = va_arg(ap, int);
+		va_end(ap);
+		return 0;
+	}
 	assert(cmd == F_GETFL);
 	return fds[fd].flags;
 }
@@ -1144,6 +1155,55 @@ static void test_formatter_file_wipes_first_writer_once(void)
 	fake_close(fd);
 }
 
+/* spec: tools/media-darwin.c media_darwin_checker_file -- First Aid's checkers get the formatter's admission without its wipe:
+ * read-only opens take no lock, read-write ones O_EXLOCK without retrying, and the startup volume or a mounted one is refused. */
+static void test_checker_file_admits_without_writing(void)
+{
+	int fd;
+	char err[512];
+
+	reset_world();
+	setup_boot_disk();
+	add_disk_with_slice("IOSCSIPeripheralDeviceType00", "IOGUIDPartitionScheme", "disk1", "disk1s1", 2, 512, 512);
+	pwrite_calls = fsync_calls = 0;
+
+	fd = media_darwin_checker_file("/dev/rdisk1s1", O_RDONLY, 0);
+	assert(fd >= 3 && !(fds[fd].flags & (O_EXLOCK | O_NONBLOCK)) && (fds[fd].flags & O_NOFOLLOW));
+	fake_close(fd);
+	fd = media_darwin_checker_file("/dev/rdisk1s1", O_RDWR, 0);
+	assert(fd >= 3 && (fds[fd].flags & O_EXLOCK) && !(fds[fd].flags & O_NONBLOCK));
+	fake_close(fd);
+	assert(!pwrite_calls && !fsync_calls);
+
+	errno = 0;
+	assert(media_darwin_checker_file("/dev/rdisk1s1", O_RDWR | O_CREAT, 0600) == -1 && errno == EINVAL);
+
+	reset_stderr();
+	sleep_calls = 0;
+	fail_exlock_count = 1;
+	fail_exlock_errno = EAGAIN;
+	errno = 0;
+	assert(media_darwin_checker_file("/dev/rdisk1s1", O_RDWR, 0) == -1);
+	assert(errno == EBUSY && sleep_calls == 0);
+	read_stderr(err, sizeof(err));
+	assert(strstr(err, "a linuxfs formatter or checker has it") != NULL);
+	fail_exlock_count = 0;
+
+	reset_stderr();
+	errno = 0;
+	assert(media_darwin_checker_file("/dev/rdisk0s2", O_RDONLY, 0) == -1 && errno == EBUSY);
+	read_stderr(err, sizeof(err));
+	assert(strstr(err, "startup volume") != NULL);
+
+	add_mount("macfuse_ext4", "/dev/disk1s1", "/Volumes/data", FAKE_MNT_LOCAL, (int32_t)fake_makedev(3, 1));
+	reset_stderr();
+	errno = 0;
+	assert(media_darwin_checker_file("/dev/rdisk1s1", O_RDONLY, 0) == -1 && errno == EBUSY);
+	read_stderr(err, sizeof(err));
+	assert(strstr(err, "mounted") != NULL);
+	assert(!pwrite_calls && !fsync_calls);
+}
+
 int main(void)
 {
 	test_admits_usb_and_dmg_transports();
@@ -1153,8 +1213,9 @@ int main(void)
 	test_mount_overlap_ignores_virtual_protects_corestorage();
 	test_exlock_transient_retry();
 	test_formatter_file_wipes_first_writer_once();
+	test_checker_file_admits_without_writing();
 	assert_no_iter_leaks();
 	fclose(fake_stderr);
-	puts("7 expanded media gate integration tests passed");
+	puts("8 expanded media gate integration tests passed");
 	return 0;
 }
