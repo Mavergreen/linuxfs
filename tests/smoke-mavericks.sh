@@ -317,8 +317,9 @@ finder_rename_refused() {  # DEV OLD NAME
   case $frr_as in *"(-37)") ;; *) echo "AppleScript's error is not -37"; return 1 ;; esac
   printf '%s\n' "$frr_fa" | grep -F "(AXDialog)" | grep -F "$3" | grep -q 'be used\.' || { echo "Finder showed no alert that the name cannot be used"; return 1; }
 }
-# spec: docs/DETAILS.md "Renaming a volume" -- DEV OLD A B: Finder renames disk OLD to A and, as soon as it shows A, to B: B wins,
-#       on the disk and at its mount point, and stays
+# spec: docs/DETAILS.md "Renaming a volume" -- DEV OLD A B: one script asks Finder to rename disk OLD to A and then, once Finder
+#       has a disk named A (at once in run 51742208954: "Finder showed Fn one after 0.0 s", so A need not have reached the
+#       filesystem yet), to B: B wins, on the disk and at its mount point, and stays
 finder_rename_twice() {
   frt_o=$(bounded 300 "$AQUA" osascript -e 'on run argv
 	tell application "Finder"

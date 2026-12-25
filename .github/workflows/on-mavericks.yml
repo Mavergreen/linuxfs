@@ -167,21 +167,8 @@ jobs:
             sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
             test -f /usr/share/mip/loader.dylib || { echo "MIP loader missing at /usr/share/mip/loader.dylib"; exit 1; }
             test -f /usr/share/mip/Bundles/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility || { echo "LinuxFSDiskUtility.bundle missing from /usr/share/mip/Bundles"; exit 1; }
-            # platform: 10.9 grants assistive access per client in the system TCC.db (no .AccessibilityAPIEnabled); run 50494595041
-            #           failed with "UI elements enabled is false". Schema and admin version 7 MEASURED on a local 10.9.5 Mac.
-            #           Which client 10.9 checks for osascript under launchctl bsexec is UNVERIFIED, so both are allowed.
-            tcc="/Library/Application Support/com.apple.TCC"
-            sudo mkdir -p "$tcc"
-            sudo sqlite3 "$tcc/TCC.db" "CREATE TABLE IF NOT EXISTS admin (key TEXT PRIMARY KEY NOT NULL, value INTEGER NOT NULL);
-              CREATE TABLE IF NOT EXISTS access (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, allowed INTEGER NOT NULL, prompt_count INTEGER NOT NULL, csreq BLOB, CONSTRAINT key PRIMARY KEY (service, client, client_type));
-              CREATE TABLE IF NOT EXISTS access_times (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, last_used_time INTEGER NOT NULL, CONSTRAINT key PRIMARY KEY (service, client, client_type));
-              CREATE TABLE IF NOT EXISTS access_overrides (service TEXT PRIMARY KEY NOT NULL);
-              INSERT OR IGNORE INTO admin VALUES ('version', 7);
-              INSERT OR REPLACE INTO access VALUES ('kTCCServiceAccessibility', '/usr/bin/osascript', 1, 1, 1, NULL);
-              INSERT OR REPLACE INTO access VALUES ('kTCCServiceAccessibility', 'com.apple.systemevents', 0, 1, 1, NULL);" \
-              || echo "::warning::LINUXFS-TCC-GRANT-FAILED: sqlite3 could not grant assistive access in $tcc/TCC.db; Disk Utility GUI checks will fail on AX"
-            # platform: tccd caches decisions; drop it and System Events so the new rows are read (UNVERIFIED on 10.9)
-            sudo killall tccd "System Events" 2> /dev/null || true
+            # spec: tests/lib/tcc-grant.sh -- System Events needs assistive access for the Disk Utility clicks
+            sh tests/lib/tcc-grant.sh "Disk Utility GUI checks will fail on AX"
             status=0; sh tests/erase-mavericks.sh "$LINUXFS_VERSION" images-after || status=$?
             [ "$status" -eq 0 ] || { echo "tests/erase-mavericks.sh exited $status (77 is a skip, a failure here)"; exit 1; }
       - uses: actions/upload-artifact@v7
@@ -275,19 +262,9 @@ jobs:
             sh deps/install.sh || exit 1
             sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
             # spec: tests/smoke-mavericks.sh finder_rename_refused -- the smoke part types a rename into Finder through System Events, which
-            #       needs assistive access: the Erase job's grant (above), on that part only, so the census's guests stay as they were
+            #       needs assistive access (tests/lib/tcc-grant.sh, as the Erase job), on that part only, so the census's guests stay as they were
             if [ "$LINUXFS_SMOKE_PART" = smoke ]; then
-              tcc="/Library/Application Support/com.apple.TCC"
-              sudo mkdir -p "$tcc"
-              sudo sqlite3 "$tcc/TCC.db" "CREATE TABLE IF NOT EXISTS admin (key TEXT PRIMARY KEY NOT NULL, value INTEGER NOT NULL);
-                CREATE TABLE IF NOT EXISTS access (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, allowed INTEGER NOT NULL, prompt_count INTEGER NOT NULL, csreq BLOB, CONSTRAINT key PRIMARY KEY (service, client, client_type));
-                CREATE TABLE IF NOT EXISTS access_times (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, last_used_time INTEGER NOT NULL, CONSTRAINT key PRIMARY KEY (service, client, client_type));
-                CREATE TABLE IF NOT EXISTS access_overrides (service TEXT PRIMARY KEY NOT NULL);
-                INSERT OR IGNORE INTO admin VALUES ('version', 7);
-                INSERT OR REPLACE INTO access VALUES ('kTCCServiceAccessibility', '/usr/bin/osascript', 1, 1, 1, NULL);
-                INSERT OR REPLACE INTO access VALUES ('kTCCServiceAccessibility', 'com.apple.systemevents', 0, 1, 1, NULL);" \
-                || echo "::warning::LINUXFS-TCC-GRANT-FAILED: sqlite3 could not grant assistive access in $tcc/TCC.db; the Finder rename's window path will say so"
-              sudo killall tccd "System Events" 2> /dev/null || true
+              sh tests/lib/tcc-grant.sh "the Finder rename's window path will say so"
             fi
             # spec: tests/smoke-mavericks.sh header -- over ssh, as the guest's user: the smoke goes through guest-macosx-aqua for what needs the console session, and
             #       ends with the before-login checks (it logs the console user out and does not bring the session back); LINUXFS_SMOKE_PART says which part
