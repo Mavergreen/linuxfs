@@ -146,10 +146,7 @@ jobs:
         run: sh tests/lib/mip-fetch.sh deps/MIP.dmg
       # spec: tests/erase-mavericks.sh detect_usb_disk -- usb-disk-mb attaches a throwaway 640 MiB usb-storage disk (serial MVM-SCRATCH-USB, beside
       #       the OpenCore usb-storage image); LINUXFS_ERASE_REQUIRE_USB=1 makes its absence a failure, not a skipped USB matrix.
-      # spec: mavergreen-conventions SKILL.md "Pinning shipyard" -- held at v1.0.131: v1.0.132's guest-macosx-aqua joins the login's audit
-      #       session, and since then the keychain keeper's lookup of a password the smoke added through it fails with
-      #       OSStatus -25308 (runs 51711932755, 51721520023; v1.0.131 passes, run 51745233484). Back to @v1 once mavericks-vm fixes that.
-      - uses: Mavergreen/mavericks-vm@v1.0.131
+      - uses: Mavergreen/mavericks-vm@v1
         env:
           LINUXFS_VERSION: ${{ inputs.version }}
           LINUXFS_ERASE_REQUIRE_MIP: '1'
@@ -168,7 +165,9 @@ jobs:
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
             sh deps/install.sh || exit 1
             sh tests/lib/mip-install.sh deps/MIP.dmg || exit 1
-            sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
+            # spec: Mavergreen/mavericks-vm README.md "guest-macosx-aqua" -- the pkg loads linuxfs-agent, and 10.9 gives an agent the security
+            #       session of whoever ran installer; from ssh's session its keychain lookups fail with OSStatus -25308 (run 51721520023)
+            /usr/local/bin/guest-macosx-aqua sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
             test -f /usr/share/mip/Bundles/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility || { echo "LinuxFSDiskUtility.bundle missing from /usr/share/mip/Bundles"; exit 1; }
             # spec: tests/lib/tcc-grant.sh -- System Events needs assistive access for the Disk Utility clicks
             sh tests/lib/tcc-grant.sh "Disk Utility GUI checks will fail on AX"
@@ -251,10 +250,7 @@ jobs:
       # spec: tests/lib/mip-fetch.sh -- the pinned MIP.dmg, which linuxfs requires (packaging/preflight-hook)
       - name: The pinned MIP.dmg
         run: sh tests/lib/mip-fetch.sh deps/MIP.dmg
-      # spec: mavergreen-conventions SKILL.md "Pinning shipyard" -- held at v1.0.131: v1.0.132's guest-macosx-aqua joins the login's audit
-      #       session, and since then the keychain keeper's lookup of a password the smoke added through it fails with
-      #       OSStatus -25308 (runs 51711932755, 51721520023; v1.0.131 passes, run 51745233484). Back to @v1 once mavericks-vm fixes that.
-      - uses: Mavergreen/mavericks-vm@v1.0.131
+      - uses: Mavergreen/mavericks-vm@v1
         env:
           LINUXFS_VERSION: ${{ inputs.version }}
           LINUXFS_SMOKE_PART: ${{ matrix.part }}
@@ -270,7 +266,9 @@ jobs:
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
             sh deps/install.sh || exit 1
             sh tests/lib/mip-install.sh deps/MIP.dmg || exit 1
-            sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
+            # spec: Mavergreen/mavericks-vm README.md "guest-macosx-aqua" -- the pkg loads linuxfs-agent, and 10.9 gives an agent the security
+            #       session of whoever ran installer; from ssh's session its keychain lookups fail with OSStatus -25308 (run 51721520023)
+            /usr/local/bin/guest-macosx-aqua sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
             # spec: tests/smoke-mavericks.sh finder_rename_refused -- the smoke part types a rename into Finder through System Events, which
             #       needs assistive access (tests/lib/tcc-grant.sh, as the Erase job), on that part only, so the census's guests stay as they were
             if [ "$LINUXFS_SMOKE_PART" = smoke ]; then
