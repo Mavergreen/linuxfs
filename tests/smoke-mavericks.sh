@@ -200,6 +200,112 @@ finder_rename() {
   bounded 120 "${AQUA:-/usr/local/bin/guest-macosx-aqua}" osascript -e "tell application \"Finder\" to set name of disk \"$2\" to \"$3\"" > /dev/null || return 1
   fr_i=0; until [ "$(info "$1" 'Volume Name')" = "$3" ]; do fr_i=$((fr_i + 1)); [ $fr_i -le 30 ] || return 1; sleep 1; done
 }
+# spec: docs/DETAILS.md "Renaming a volume" -- a refused rename in Finder: what Finder says is recorded in OUT/finder-rename.log
+#       (measured: lines) with a screenshot of each attempt, and the volume keeps its name. finder_alerts LABEL lists Finder's
+#       windows and sheets as System Events sees them; finder_restart closes what it left up and waits for Finder to show disk NAME
+finder_alerts_osa='set o to ""
+tell application "System Events"
+	tell process "Finder"
+		set AppleScript'"'"'s text item delimiters to " | "
+		repeat with w in (every window)
+			set sr to "?"
+			set t to ""
+			set bs to ""
+			try
+				set sr to (subrole of w) as text
+			end try
+			try
+				set t to (value of every static text of w) as text
+			end try
+			try
+				set bs to (name of every button of w) as text
+			end try
+			set o to o & "window (" & sr & "): " & t & " [" & bs & "]" & linefeed
+			try
+				repeat with s in (every sheet of w)
+					set o to o & "  sheet: " & ((value of every static text of s) as text) & " [" & ((name of every button of s) as text) & "]" & linefeed
+				end repeat
+			end try
+		end repeat
+	end tell
+end tell
+return o'
+finder_alerts() {
+  fa_o=$(bounded 300 "$AQUA" osascript -e "$finder_alerts_osa" 2>&1 < /dev/null) || fa_o="System Events could not: $fa_o"
+  printf '%s\n' "$fa_o" | sed '/^ *$/d' | sed "s/^/measured: $1: Finder's windows: /"
+}
+finder_restart() {
+  bounded 300 "$AQUA" killall Finder > /dev/null 2>&1 < /dev/null; sleep 3
+  fs_i=0; until bounded 100 "$AQUA" osascript -e "tell application \"Finder\" to return exists disk \"$1\"" 2> /dev/null < /dev/null | grep -q true; do
+    fs_i=$((fs_i + 1)); [ $fs_i -le 30 ] || return 1; sleep 1
+  done
+}
+# spec: docs/DETAILS.md "Renaming a volume" -- as a user does it: the disk selected in a Computer window, Return, the name typed, Return
+finder_ui_rename_osa='on run argv
+	tell application "Finder"
+		activate
+		close every Finder window
+		set w to make new Finder window
+		set target of w to computer container
+		delay 1
+		select disk (item 1 of argv)
+		delay 1
+		set r to "selected: " & (name of item 1 of (get selection))
+	end tell
+	tell application "System Events"
+		tell process "Finder"
+			set frontmost to true
+			keystroke return
+			delay 1
+			keystroke (item 2 of argv)
+			delay 0.5
+			keystroke return
+		end tell
+	end tell
+	delay 3
+	return r
+end run'
+finder_rename_refused() {  # DEV OLD NAME
+  frr_n=$((${frr_n:-0} + 1))
+  frr_as=$(bounded 120 "$AQUA" osascript -e "tell application \"Finder\" to set name of disk \"$2\" to \"$3\"" 2>&1 < /dev/null); frr_rc=$?
+  echo "measured: '$3' AppleScript (set name of disk): exit $frr_rc: $frr_as"
+  bounded 600 "$AQUA" screencapture -x "$OUT/finder-rename-refused-$frr_n-as.png" > /dev/null 2>&1
+  finder_alerts "'$3' AppleScript"
+  sleep 10
+  frr_v=$(info "$1" 'Volume Name'); echo "measured: '$3' AppleScript: 10 s later the Volume Name is '$frr_v'"
+  finder_restart "$2" || echo "Finder did not show disk $2 again within 30 s"
+  frr_ui=$(bounded 300 "$AQUA" osascript -e "$finder_ui_rename_osa" "$2" "$3" 2>&1 < /dev/null); frr_uirc=$?
+  echo "measured: '$3' Finder's window (Return, typed, Return): exit $frr_uirc: $frr_ui"
+  bounded 600 "$AQUA" screencapture -x "$OUT/finder-rename-refused-$frr_n-ui.png" > /dev/null 2>&1
+  finder_alerts "'$3' Finder's window"
+  sleep 10
+  bounded 600 "$AQUA" screencapture -x "$OUT/finder-rename-refused-$frr_n-ui-10s.png" > /dev/null 2>&1
+  frr_v2=$(info "$1" 'Volume Name'); echo "measured: '$3' Finder's window: 10 s later the Volume Name is '$frr_v2'"
+  finder_restart "$2" || echo "Finder did not show disk $2 again within 30 s"
+  test "$frr_v" = "$2" && test "$frr_v2" = "$2"
+}
+# spec: docs/DETAILS.md "Renaming a volume" -- DEV OLD A B: Finder renames disk OLD to A and, as soon as it shows A, to B: B wins,
+#       on the disk and at its mount point, and stays
+finder_rename_twice() {
+  frt_o=$(bounded 300 "$AQUA" osascript -e 'on run argv
+	tell application "Finder"
+		set name of disk (item 1 of argv) to (item 2 of argv)
+		set k to 0
+		repeat until (exists disk (item 2 of argv)) or k > 100
+			delay 0.1
+			set k to k + 1
+		end repeat
+		set name of disk (item 2 of argv) to (item 3 of argv)
+		return "Finder showed " & (item 2 of argv) & " after " & (k / 10) & " s"
+	end tell
+end run' "$2" "$3" "$4" 2>&1 < /dev/null); frt_rc=$?
+  echo "measured: twice: exit $frt_rc: $frt_o"
+  test "$frt_rc" = 0 || return 1
+  frt_i=0; until [ "$(info "$1" 'Volume Name')" = "$4" ]; do frt_i=$((frt_i + 1)); [ $frt_i -le 30 ] || { echo "Volume Name: $(info "$1" 'Volume Name')"; return 1; }; sleep 1; done
+  sleep 5
+  echo "Volume Name: $(info "$1" 'Volume Name'), Mount Point: $(info "$1" 'Mount Point')"
+  [ "$(info "$1" 'Volume Name')" = "$4" ] && [ "$(info "$1" 'Mount Point')" = "/Volumes/$4" ]
+}
 unmount_and_wait() {  # IMAGE MOUNTPOINT
   p=$(pid_of "$1")
   settle "$2"
@@ -768,6 +874,14 @@ da_cycle() {
     mp=$(info "$dev" 'Mount Point')
     if test "$nm" = ext4; then
       check "$tag: Finder renames it (Fn ext4)" finder_rename "$dev" "$rn" "Fn ext4"; mp=$(info "$dev" 'Mount Point')
+      # spec: tools/fsrules.c fsrules_label_ok -- a comma, and 17 bytes (ext4 takes 16)
+      for rr in 'a,b' seventeen-bytes-x; do
+        check "$tag: Finder's rename to '$rr' is refused, and the name stays Fn ext4" finder_rename_refused "$dev" "Fn ext4" "$rr"
+        sed -n 's/^measured: //p' "$CK_LOG" | tee -a "$OUT/finder-rename.log" | sed 's/^/# /'
+      done
+      check "$tag: Finder renames it twice in quick succession (Fn one, then Fn two): the second wins" finder_rename_twice "$dev" "Fn ext4" "Fn one" "Fn two"
+      sed -n 's/^measured: //p' "$CK_LOG" | tee -a "$OUT/finder-rename.log" | sed 's/^/# /'
+      mp=$(info "$dev" 'Mount Point')
       check "$tag: linuxfs status shows its mount point now ($mp)" sh -c '"$1" status | awk -F"	" -v m="$2" "\$3 == m { f = 1 } END { exit !f }"' _ "$L" "$mp"
     fi
   fi
