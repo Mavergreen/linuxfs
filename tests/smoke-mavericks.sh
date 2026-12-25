@@ -1149,6 +1149,8 @@ if gunzip -c "$IN/gpt-enc.img.gz" > "$W/gpt-enc.img"; then
   if [ -n "$kc_ok" ]; then
     bounded 600 "$AQUA" security find-generic-password -s dev.mavergreen.linuxfs -a "$UUID_PART" > "$W/kc-find.log" 2>&1; echo "# DEBUG find-generic-password rc=$? $(grep -v 'password:' "$W/kc-find.log" | tr '\n' ' ' | cut -c1-300)"
     bounded 600 "$AQUA" security show-keychain-info login.keychain 2>&1 | sed 's/^/# DEBUG kc-info: /'
+    bounded 600 "$AQUA" security dump-keychain -a login.keychain 2>&1 | awk '/dev.mavergreen.linuxfs/{f=1} f&&n<60{print "# DEBUG acl: " $0; n++}'
+    ps -axo pid,lstart,command | grep '[l]inuxfs-agent' | sed 's/^/# DEBUG agent: /'; ls -li "$P/libexec/linuxfs-agent" | sed 's/^/# DEBUG agent file: /'
     if da_attach "$W/gpt-enc.img"; then
       echo "# DEBUG partition UUID: $(diskutil info "$disk"s1 2> /dev/null | grep -i 'uuid' | tr '\n' ' ')"
       if da_wait 300; then
