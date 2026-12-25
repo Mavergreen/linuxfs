@@ -1,0 +1,58 @@
+linux-apfs-rw: keep an inode's Finder-info flag in step with com.apple.FinderInfo (linuxfs)
+
+apfsck (apfsprogs v0.2.1, apfsck/inode.c:48-58, check_finder_info) requires APFS_INODE_HAS_FINDER_INFO to be
+set if and only if the inode has Finder info, as an xfield or a com.apple.FinderInfo xattr. linux-apfs-rw
+v0.3.22 defines the flag but never sets or clears it, so a volume the Mac's Finder had written Finder info on,
+mounted read-write, failed apfsck: "Inode record: wrong setting for finder info flag." apfs_xattr_set() now
+sets the flag when it creates or replaces com.apple.FinderInfo and clears it when it removes it, and joins the
+inode to the transaction that changed the xattr so the flag is written with it.
+
+--- a/xattr.c
++++ b/xattr.c
+@@ -693,6 +693,29 @@
+ }
+ 
+ /**
++ * apfs_xattr_update_finder_info_flag - Keep the inode flag for finder info
++ * @inode:	inode whose xattr was just created, replaced or removed
++ * @name:	name of the xattr
++ * @present:	does the xattr exist now?
++ *
++ * apfsck requires the flag to be set if and only if the inode has finder info.
++ */
++static void apfs_xattr_update_finder_info_flag(struct inode *inode, const char *name, bool present)
++{
++	struct apfs_inode_info *ai = APFS_I(inode);
++	u64 old_flags = ai->i_int_flags;
++
++	if (strcmp(name, APFS_XATTR_NAME_FINDER_INFO) != 0)
++		return;
++	if (present)
++		ai->i_int_flags |= APFS_INODE_HAS_FINDER_INFO;
++	else
++		ai->i_int_flags &= ~APFS_INODE_HAS_FINDER_INFO;
++	if (ai->i_int_flags != old_flags)
++		apfs_inode_join_transaction(inode->i_sb, inode);
++}
++
++/**
+  * apfs_xattr_set - Write a named attribute
+  * @inode:	inode the attribute will belong to
+  * @name:	name for the attribute
+@@ -747,6 +770,8 @@
+ 		ret = apfs_delete_xattr(query);
+ 		if (ret)
+ 			apfs_err(sb, "xattr deletion failed");
++		else
++			apfs_xattr_update_finder_info_flag(inode, name, false);
+ 		goto done;
+ 	} else {
+ 		/* Remember the old dstream to clean it up later */
+@@ -784,6 +809,7 @@
+ 		apfs_err(sb, "insertion/update failed for id 0x%llx (%s)", cnid, name);
+ 		goto done;
+ 	}
++	apfs_xattr_update_finder_info_flag(inode, name, true);
+ 
+ 	if (old_dstream) {
+ 		ret = apfs_truncate(old_dstream, 0);
