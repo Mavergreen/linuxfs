@@ -1102,7 +1102,7 @@ ok $? "root plan (helper stand-in): cli-pgid: one cli-pgid N line, N the CLI sta
 FA=$D/fa; rm -rf "$FA"; mkdir -p "$FA/bin" "$FA/stub"; : > "$FA/mnttab"
 for fs in ext4 ntfs f2fs btrfs apfs; do cp "$DM" "$FA/bin/fsck_macfuse_$fs"; done
 for c in e2fsck ntfsfix fsck.f2fs btrfs apfsck; do
-  printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/ran"\nexit $(cat "%s/rc" 2>/dev/null || echo 0)\n' "$FA" "$FA" > "$FA/stub/$c"; chmod 755 "$FA/stub/$c"
+  printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/ran"\nenv > "%s/env"\nexit $(cat "%s/rc" 2>/dev/null || echo 0)\n' "$FA" "$FA" "$FA" > "$FA/stub/$c"; chmod 755 "$FA/stub/$c"
 done
 fa() { # FS ARGS...: fsck_macfuse_FS, its output in $FA/out; a stand-in checker exits $STUB_RC (fsck_macfuse_FS gives it no environment)
   fa_fs=$1; shift; rm -f "$FA/ran"; echo "${STUB_RC:-0}" > "$FA/rc"; STUB_RC=
@@ -1119,13 +1119,38 @@ STUB_RC=1 fa ext4 -y "/dev/r$E"; rc=$?
 [ $rc = 0 ] && [ "$(ran)" = "e2fsck -f -y /dev/r$E" ]; ok $? "-y runs e2fsck -f -y; corrected (1) is exit 0 (rc $rc, ran '$(ran)')"
 STUB_RC=4 fa ext4 -y "/dev/r$E"; rc=$?
 [ $rc = 8 ]; ok $? "e2fsck -y leaving problems (4) is exit 8 (rc $rc)"
-for c in "f2fs -n fsck.f2fs -f --dry-run" "f2fs -y fsck.f2fs -f -y" "ntfs -n ntfsfix -n" "ntfs -y ntfsfix" "btrfs -n btrfs check --readonly" "apfs -n apfsck"; do
+for c in "f2fs -n fsck.f2fs -f --dry-run" "f2fs -y fsck.f2fs -f -y" "btrfs -n btrfs check --readonly" "apfs -n apfsck -u"; do
   set -- $c; f=$1 flag=$2; shift 2
   fa "$f" "$flag" "/dev/r$E"; rc=$?
   [ $rc = 0 ] && [ "$(ran)" = "$* /dev/r$E" ]; ok $? "fsck_macfuse_$f $flag runs '$*' (rc $rc, ran '$(ran)')"
 done
-fa ntfs -y "/dev/r$E"
-grep -q 'chkdsk' "$FA/out"; ok $? "ntfs -y says ntfsfix fixes only basic damage, run chkdsk on Windows ($(cat "$FA/out"))"
+grep -q "not supported" "$FA/out"; ok $? "apfs -n says what apfsck's 'not supported' means ($(cat "$FA/out"))"
+# spec: tools/media-darwin.h MEDIA_CHECKER_DEVICE -- the one device a checker may open; e2fsck reads no configuration or blkid cache file as root
+fa ext4 -y "/dev/$E"
+[ "$(grep -v '^_=\|^PWD=\|^SHLVL=\|^OLDPWD=' "$FA/env" | sort | tr '\n' ' ')" = "BLKID_FILE=/dev/null E2FSCK_CONFIG=/dev/null LC_ALL=C LINUXFS_CHECKER_DEVICE=/dev/r$E PATH=/usr/bin:/bin:/usr/sbin:/sbin " ]
+ok $? "a checker's environment is only the device it may open, no configuration files, PATH and LC_ALL ($(tr '\n' ' ' < "$FA/env"))"
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Important 3 and 5 -- NTFS: Repair leaves a healthy volume alone;
+#       a dirty one is never called clean, nor one ntfsfix changed. ntfsfix is a stand-in here; $T is a clean NTFS image, $TD a dirty one (tests/lib/probe-images.sh)
+fa ntfs -n "/dev/r$T"; rc=$?
+[ $rc = 0 ] && [ "$(ran)" = "ntfsfix -n /dev/r$T" ] && grep -q 'only' "$FA/out" && grep -q chkdsk "$FA/out"
+ok $? "ntfs -n on a clean volume exits 0 and says how little was checked (rc $rc, ran '$(ran)', '$(cat "$FA/out")')"
+fa ntfs -y "/dev/r$T"; rc=$?
+[ $rc = 0 ] && [ "$(ran)" = "ntfsfix -n /dev/r$T" ] && grep -q 'not changed' "$FA/out"
+ok $? "ntfs -y on a healthy volume only verifies: ntfsfix without -n never runs, exit 0 (rc $rc, ran '$(ran)', '$(cat "$FA/out")')"
+fa ntfs -n "/dev/r$TD"; rc=$?
+[ $rc = 8 ] && [ "$(ran)" = "ntfsfix -n /dev/r$TD" ] && grep -q 'marked dirty.*chkdsk' "$FA/out"
+ok $? "ntfs -n on a dirty volume exits 8 and says chkdsk (rc $rc, ran '$(ran)', '$(cat "$FA/out")')"
+fa ntfs -y "/dev/r$TD"; rc=$?
+[ $rc = 8 ] && [ "$(ran | tr '\n' '|')" = "ntfsfix -n /dev/r$TD|ntfsfix /dev/r$TD|" ] && grep -q 'basic damage was fixed.*chkdsk.*read-only' "$FA/out"
+ok $? "ntfs -y on a dirty volume runs ntfsfix, exits 8 and says chkdsk must finish it, read-only until then (rc $rc, ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
+STUB_RC=1 fa ntfs -y "/dev/r$T"; rc=$?
+[ $rc = 8 ] && [ "$(ran | tr '\n' '|')" = "ntfsfix -n /dev/r$T|ntfsfix /dev/r$T|" ] && ! grep -q 'was fixed' "$FA/out" && grep -q chkdsk "$FA/out"
+ok $? "ntfs -y, ntfsfix failing: exit 8, and it does not say anything was fixed (rc $rc, '$(cat "$FA/out")')"
+fa ntfs -n "/dev/r$E"; rc=$?
+[ $rc = 8 ]; ok $? "ntfs -n where the dirty flag cannot be read is exit 8, never clean (rc $rc, '$(cat "$FA/out")')"
+# spec: docs/DETAILS.md "First Aid" -- apfsck calls an encrypted volume's keybag damaged ("Keybag entry: is too big"): it is refused instead
+fa apfs -n "/dev/r$AE"; rc=$?
+[ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'encrypted' "$FA/out"; ok $? "apfs -n refuses an encrypted volume, saying so, and never runs apfsck (rc $rc, '$(cat "$FA/out")')"
 fa btrfs -y "/dev/r$B"; rc=$?
 [ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'btrfs check --repair is not safe; use a Linux machine' "$FA/out"; ok $? "btrfs -y runs nothing, exits 8 and says why (rc $rc, '$(cat "$FA/out")')"
 fa apfs -y "/dev/r$E"; rc=$?
@@ -1137,6 +1162,13 @@ for node in "/dev/r$E" "/dev/$E"; do
   kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
   [ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'open in another program' "$FA/out"
   ok $? "fsck_refuses_open_device: with $node held open by another process (exec 3<), exits 8, says so and never runs the checker (rc $rc, '$(cat "$FA/out")')"
+done
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Minor 1 -- a scan that fails part-way refuses
+cc -arch x86_64 -mmacosx-version-min=10.9 -Wall -Werror -dynamiclib -o "$D/io-fault.dylib" "$ROOT/tests/lib/io-fault.c" || exit 1
+for f in list fds fd; do
+  ( DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_PROC=$f; export DYLD_INSERT_LIBRARIES IOF_PROC; fa ext4 -n "/dev/r$E" ); rc=$?
+  [ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'cannot tell whether another program' "$FA/out"
+  ok $? "a failed scan of open files ($f) refuses the check (rc $rc, '$(cat "$FA/out")')"
 done
 Gp=${G}s1
 sh -c 'exec sleep 30 3< "$1"' _ "/dev/r$G" & hp=$!; sleep 1
@@ -1166,38 +1198,82 @@ rm "$FA/stub/fsck.f2fs"
 fa f2fs -n "/dev/r$E"; rc=$?
 [ $rc = 8 ] && grep -q 'missing' "$FA/out"; ok $? "a missing checker exits 8 and says so (rc $rc)"
 # spec: tools/media-darwin.c media_darwin_checker_file -- the real checkers, on Linux-made clean and damaged images. Their device
-#       admission needs root (it opens the startup disk to compare extents), so here they read the image files, which it passes
-#       through; tests/erase-mavericks.sh runs them through fsck_macfuse_<fs> on attached disks as root
+#       admission needs root (it opens the startup disk to compare extents), so here they read the image files, which it admits
+#       for a user who is not root; tests/erase-mavericks.sh runs them through fsck_macfuse_<fs> on attached disks as root
 CK=${LINUXFS_FS_TEST_CHECKERS:-}
 if [ -z "$CK" ]; then
   CK=$D/checkers
   sh "$ROOT/build/linux-host.sh" sh "$ROOT/build/build-formatters.sh" "$CK" --checkers > "$D/checkers.log" 2>&1 || { tail -n 20 "$D/checkers.log"; exit 1; }
 fi
 sh "$ROOT/build/linux-host.sh" sh "$ROOT/tests/lib/first-aid-images.sh" "$D" > "$D/fa-images.log" 2>&1 || { tail -n 20 "$D/fa-images.log"; exit 1; }
-real() { # FS VERIFY|REPAIR IMAGE: the bundle's checker, with fsck_macfuse_FS's arguments, on IMAGE; output in $FA/out
+real() { # FS VERIFY|REPAIR IMAGE: the bundle's checker, with fsck_macfuse_FS's arguments and environment, on IMAGE; output in $FA/out
+  img=$3
   case $1:$2 in
     ext4:VERIFY) set -- "$CK/e2fsck" -f -n "$3" ;; ext4:REPAIR) set -- "$CK/e2fsck" -f -y "$3" ;;
     f2fs:VERIFY) set -- "$CK/fsck.f2fs" -f --dry-run "$3" ;; f2fs:REPAIR) set -- "$CK/fsck.f2fs" -f -y "$3" ;;
     ntfs:VERIFY) set -- "$CK/ntfsfix" -n "$3" ;; ntfs:REPAIR) set -- "$CK/ntfsfix" "$3" ;;
     btrfs:VERIFY) set -- "$CK/btrfs" check --readonly "$3" ;;
-    apfs:VERIFY) set -- "$CK/apfsck" "$3" ;;
+    apfs:VERIFY) set -- "$CK/apfsck" -u "$3" ;;
   esac
-  "$@" > "$FA/out" 2>&1 < /dev/null
+  LINUXFS_CHECKER_DEVICE=${ONLY-$img} E2FSCK_CONFIG=${CONF:-/dev/null} BLKID_FILE=/dev/null "$@" > "$FA/out" 2>&1 < /dev/null
 }
+said() { tail -n 3 "$FA/out" | tr '\n' ' '; }
+sha() { shasum "$1" | cut -d ' ' -f 1; }
 for fs in ext4 f2fs ntfs btrfs apfs; do
+  ( ONLY=; real "$fs" VERIFY "$D/fa-$fs.img" ); rc=$?
+  [ $rc != 0 ] && grep -q 'not the device being checked' "$FA/out"; ok $? "$fs: its checker opens nothing but the device it was given (rc $rc: $(said))"
   real "$fs" VERIFY "$D/fa-$fs.img"; rc=$?
-  [ $rc = 0 ]; ok $? "$fs: Verify of a clean image exits 0 (rc $rc: $(tail -n 2 "$FA/out" | tr '\n' ' '))"
+  [ $rc = 0 ]; ok $? "$fs: Verify of a clean image exits 0 (rc $rc: $(said))"
   real "$fs" VERIFY "$D/fa-$fs-bad.img"; rc=$?
-  [ $rc != 0 ]; ok $? "$fs: Verify of a damaged image finds it (rc $rc: $(tail -n 2 "$FA/out" | tr '\n' ' '))"
+  [ $rc != 0 ]; ok $? "$fs: Verify of a damaged image finds it (rc $rc: $(said))"
   case $fs in
   ext4|f2fs|ntfs)
+    cp "$D/fa-$fs-bad.img" "$D/fa-$fs-io.img"
     real "$fs" REPAIR "$D/fa-$fs-bad.img"; rc=$?
-    [ $rc = 0 ] || [ $rc = 1 ]; ok $? "$fs: Repair of the damaged image fixes it (rc $rc: $(tail -n 2 "$FA/out" | tr '\n' ' '))"
+    [ $rc = 0 ] || [ $rc = 1 ]; ok $? "$fs: Repair of the damaged image fixes it (rc $rc: $(said))"
     real "$fs" VERIFY "$D/fa-$fs-bad.img"; rc=$?
-    [ $rc = 0 ]; ok $? "$fs: and Verify then exits 0 (rc $rc: $(tail -n 2 "$FA/out" | tr '\n' ' '))" ;;
+    [ $rc = 0 ]; ok $? "$fs: and Verify then exits 0 (rc $rc: $(said))" ;;
   esac
-  rm -f "$D/fa-$fs.img" "$D/fa-$fs-bad.img"
 done
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Critical 1 -- a volume that names another device or file: the paths in
+#       fa-f2fs-two.img are relative, so its checker runs beside it
+for m in VERIFY REPAIR; do
+  a=$(sha "$D/fa-f2fs-two.img") b=$(sha "$D/fa-f2fs-2nd.img")
+  ( cd "$D" && real f2fs $m fa-f2fs-two.img ); rc=$?
+  [ $rc = 8 ] && grep -q 'names a second device' "$FA/out"; ok $? "f2fs: $m of a volume naming a second file is refused with 8 and says so (rc $rc: $(said))"
+  [ "$(sha "$D/fa-f2fs-two.img")" = "$a" ] && [ "$(sha "$D/fa-f2fs-2nd.img")" = "$b" ]; ok $? "f2fs: and neither file is changed"
+  a=$(sha "$D/fa-ext4-jdev.img")
+  real ext4 $m "$D/fa-ext4-jdev.img"; rc=$?
+  [ $rc = 8 ] && grep -q 'journal on another device' "$FA/out" && [ "$(sha "$D/fa-ext4-jdev.img")" = "$a" ]
+  ok $? "ext4: $m of a volume whose journal is on another device is refused with 8, says so and changes nothing (rc $rc: $(said))"
+done
+real btrfs VERIFY "$D/fa-btrfs-two.img"; rc=$?
+[ $rc != 0 ] && grep -q 'more than one device' "$FA/out"; ok $? "btrfs: one device of two is refused and says so (rc $rc: $(said))"
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Important 2 -- E2FSCK_CONFIG, as fsck_macfuse_ext4 sets it, is the file e2fsck reads
+printf '[options]\n\tlog_filename = %s\n' "$D/e2fsck-wrote" > "$D/e2fsck.conf"
+( CONF=$D/e2fsck.conf; real ext4 VERIFY "$D/fa-ext4.img" ); rc=$?
+[ $rc = 0 ] && [ -s "$D/e2fsck-wrote" ]; ok $? "e2fsck would write the log its configuration file names (rc $rc)"
+rm -f "$D/e2fsck-wrote"
+real ext4 VERIFY "$D/fa-ext4.img"; rc=$?
+[ $rc = 0 ] && [ ! -e "$D/e2fsck-wrote" ]; ok $? "and with E2FSCK_CONFIG=/dev/null it runs without one (rc $rc)"
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Important 4 -- a block e2fsck cannot read or write ends the run with 8:
+#       never "repaired", never rewritten. fa-ext4-root-inode: the offset and length of the block with the root directory's damaged inode
+fault() { DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_OP=$1 IOF_FILE=$2 IOF_OFF=$3 IOF_LEN=$4 IOF_COUNT=${5:-0} IOF_LOG=$D/iof.log; export DYLD_INSERT_LIBRARIES IOF_OP IOF_FILE IOF_OFF IOF_LEN IOF_COUNT IOF_LOG; : > "$IOF_LOG"; }
+read -r ioff ilen < "$D/fa-ext4-root-inode"
+for op in read write; do
+  cp "$D/fa-ext4-io.img" "$D/fa-io.img"
+  ( fault $op "$D/fa-io.img" "$ioff" "$ilen"; real ext4 REPAIR "$D/fa-io.img" ); rc=$?
+  grep -q "^failed $op" "$D/iof.log" && [ $((rc & 8)) = 8 ] && grep -q 'read or write errors' "$FA/out"
+  ok $? "e2fsck -y: a $op error in the root directory's inode ends the run with 8 (rc $rc, $(grep -c '^failed' "$D/iof.log") failed: $(said))"
+  if [ $op = read ]; then ! grep -q '^write.* in' "$D/iof.log" || false; ok $? "and the block it could not read is never written"; fi
+done
+( fault read "$D/fa-ext4.img" "$ioff" "$ilen"; real ext4 VERIFY "$D/fa-ext4.img" ); rc=$?
+[ $((rc & 8)) = 8 ]; ok $? "e2fsck -n: a read error ends with 8 too (rc $rc: $(said))"
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Minor 4 -- ntfsfix -n whose first mount fails (one failed read) mounts again
+( fault read "$D/fa-ntfs.img" 0 1048576 1; real ntfs VERIFY "$D/fa-ntfs.img" ); rc=$?
+grep -q '^failed read' "$D/iof.log" && grep -q 'Attempting to correct errors' "$FA/out" && ! grep -q '^open rw' "$D/iof.log"
+ok $? "ntfsfix -n never opens the volume read-write, not even after its first mount fails (rc $rc, $(tr '\n' '|' < "$D/iof.log"))"
+rm -f "$D"/fa-*.img
 ! strings "$D/linuxfs-fs" | grep -qE 'LINUXFS_FS_TEST|unmount-attempt' || false; ok $? "the shipped build carries no LINUXFS_FS_TEST_* code and no unmount-attempt line"
 ! grep -q 'LINUXFS_FS_TEST' "$ROOT"/build/*.sh || false; ok $? "no build script defines LINUXFS_FS_TEST_DROP"
 echo "1..$n"; exit $bad

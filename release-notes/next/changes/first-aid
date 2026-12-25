@@ -1,1 +1,1 @@
-Disk Utility's First Aid can verify ext4, NTFS, F2FS, btrfs and APFS volumes, and repair ext4, F2FS and basic NTFS damage.
+Disk Utility's First Aid can verify ext4, F2FS, btrfs and unencrypted APFS volumes, and repair ext4 and F2FS. On NTFS it checks and fixes only basic damage.

@@ -1,0 +1,125 @@
+/* spec: tests/fs-test.sh First Aid -- inserted (DYLD_INSERT_LIBRARIES) into a checker or the drop build to make a system call fail.
+ * IOF_FILE: the file watched. IOF_OP (read or write) of any byte of [IOF_OFF, IOF_OFF + IOF_LEN) in it fails with EIO, IOF_COUNT
+ * times (0: every time). IOF_LOG gets "failed read|write OFF LEN", "write OFF LEN in" for a write there that went ahead, and
+ * "open rw" for each read-write open of it. IOF_PROC makes libproc's scan fail part-way: list (the second proc_listallpids), fds
+ * (a second PROC_PIDLISTFDS) or fd (a proc_pidfdinfo). */
+#include <errno.h>
+#include <fcntl.h>
+#include <libproc.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define INTERPOSE(mine, real) \
+	__attribute__((used)) static const struct { const void *m, *r; } ip_##real \
+	__attribute__((section("__DATA,__interpose"))) = { (const void *)mine, (const void *)real }
+
+static void note(const char *what, long long off, long long len, const char *tail)
+{
+	char line[128];
+	const char *log = getenv("IOF_LOG");
+	int fd, n;
+
+	if (!log || (fd = open(log, O_WRONLY | O_CREAT | O_APPEND, 0644)) < 0)
+		return;
+	n = len < 0 ? snprintf(line, sizeof line, "%s\n", what) : snprintf(line, sizeof line, "%s %lld %lld%s\n", what, off, len, tail);
+	(void)write(fd, line, (size_t)n);
+	close(fd);
+}
+
+static int watched(int fd)
+{
+	const char *f = getenv("IOF_FILE");
+	struct stat a, b;
+
+	return f && fstat(fd, &a) == 0 && stat(f, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+static int fails(const char *op, int fd, long long off, long long len)
+{
+	static int done;
+	const char *want = getenv("IOF_OP"), *o = getenv("IOF_OFF"), *l = getenv("IOF_LEN"), *c = getenv("IOF_COUNT");
+	long long from, count = c ? atoll(c) : 0;
+	int saved = errno, hit;
+
+	if (!want || !o || !l || !watched(fd)) {
+		errno = saved;
+		return 0;
+	}
+	from = atoll(o);
+	hit = off < from + atoll(l) && off + len > from;
+	if (hit && strcmp(want, op) == 0 && (!count || done < count)) {
+		done++;
+		note(op[0] == 'r' ? "failed read" : "failed write", off, len, "");
+		errno = EIO;
+		return 1;
+	}
+	if (hit && op[0] == 'w')
+		note("write", off, len, " in");
+	errno = saved;
+	return 0;
+}
+
+static ssize_t my_pread(int fd, void *b, size_t n, off_t o) { return fails("read", fd, o, (long long)n) ? -1 : pread(fd, b, n, o); }
+static ssize_t my_pwrite(int fd, const void *b, size_t n, off_t o) { return fails("write", fd, o, (long long)n) ? -1 : pwrite(fd, b, n, o); }
+static ssize_t my_read(int fd, void *b, size_t n) { return fails("read", fd, lseek(fd, 0, SEEK_CUR), (long long)n) ? -1 : read(fd, b, n); }
+static ssize_t my_write(int fd, const void *b, size_t n) { return fails("write", fd, lseek(fd, 0, SEEK_CUR), (long long)n) ? -1 : write(fd, b, n); }
+
+static int my_open(const char *path, int flags, ...)
+{
+	va_list ap;
+	mode_t mode = 0;
+	int fd;
+
+	if (flags & O_CREAT) {
+		va_start(ap, flags);
+		mode = (mode_t)va_arg(ap, int);
+		va_end(ap);
+	}
+	fd = open(path, flags, mode);
+	if (fd >= 0 && (flags & O_ACCMODE) == O_RDWR && watched(fd))
+		note("open rw", 0, -1, "");
+	return fd;
+}
+
+static int proc_fault(const char *which)
+{
+	const char *p = getenv("IOF_PROC");
+
+	return p && strcmp(p, which) == 0;
+}
+
+static int my_listallpids(void *b, int n)
+{
+	return b && proc_fault("list") ? 0 : proc_listallpids(b, n);
+}
+
+static int my_pidinfo(int pid, int flavor, uint64_t arg, void *b, int n)
+{
+	if (b && flavor == PROC_PIDLISTFDS && proc_fault("fds")) {
+		errno = ENOMEM;
+		return 0;
+	}
+	return proc_pidinfo(pid, flavor, arg, b, n);
+}
+
+static int my_pidfdinfo(int pid, int fd, int flavor, void *b, int n)
+{
+	if (proc_fault("fd")) {
+		errno = ENOMEM;
+		return 0;
+	}
+	return proc_pidfdinfo(pid, fd, flavor, b, n);
+}
+
+INTERPOSE(my_pread, pread);
+INTERPOSE(my_pwrite, pwrite);
+INTERPOSE(my_read, read);
+INTERPOSE(my_write, write);
+INTERPOSE(my_open, open);
+INTERPOSE(my_listallpids, proc_listallpids);
+INTERPOSE(my_pidinfo, proc_pidinfo);
+INTERPOSE(my_pidfdinfo, proc_pidfdinfo);

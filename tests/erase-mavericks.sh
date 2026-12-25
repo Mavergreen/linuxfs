@@ -1714,7 +1714,7 @@ run_first_aid() {
   fi
   check "First Aid Verify on a fresh volume ($fa_fs): diskutil verifyVolume passes and mounts it again" fa_cli verifyVolume "$fa_part"
   check "First Aid Verify on a fresh volume ($fa_fs): the checker ran (no fsck_macfuse_$fa_fs refusal)" sh -c '
-    printf "%s\n" "$1" | grep -q "Finished file system verification" && ! printf "%s\n" "$1" | grep -q "fsck_macfuse_"' _ "$FA_OUT"
+    printf "%s\n" "$1" | grep -q "Finished file system verification" && ! printf "%s\n" "$1" | grep -q "fsck_macfuse_[a-z0-9]*: disk"' _ "$FA_OUT"
   case $fa_fs in
     btrfs|apfs)
       fa_rc=0
@@ -1725,13 +1725,48 @@ run_first_aid() {
       ;;
     *)
       check "First Aid Repair on a fresh volume ($fa_fs): diskutil repairVolume passes and mounts it again" fa_cli repairVolume "$fa_part"
+      check "First Aid Repair on a fresh volume ($fa_fs): and it is still writable" sh -c 'echo repaired > "$1/after-repair" && [ "$(cat "$1/after-repair")" = repaired ]' _ "$(info "$fa_part" 'Mount Point')"
       ;;
   esac
   if [ -z "${du_abort:-}" ] && [ -f /usr/share/mip/loader.dylib ]; then
     check "First Aid Verify on a fresh volume ($fa_fs): Disk Utility's Verify Disk passes and mounts it again" fa_gui "$fa_part" "$fa_label"
   fi
   unmount_clean "$fa_part" "$(info "$fa_part" 'Mount Point')" > /dev/null 2>&1 || true
+  if [ "$fa_fs" = ext4 ]; then
+    # spec: tools/media-darwin.c checker_disk_refused -- the whole disk of a partitioned one is never checked, let alone repaired
+    for fa_flag in -n -y; do
+      fa_rc=0
+      bounded 3000 sudo -n /System/Library/Filesystems/macfuse_ext4.fs/Contents/Resources/fsck_macfuse_ext4 $fa_flag "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fa_rc=$?
+      check "First Aid (ext4): fsck_macfuse_ext4 $fa_flag refuses a partitioned whole disk (rc $fa_rc: $(tail -n 4 "$W/fa.out" | tr '\n' ' '))" \
+        sh -c '[ "$1" = 8 ] && grep -q "whole disk has partitions" "$2"' _ "$fa_rc" "$W/fa.out"
+    done
+  fi
   cleanup_disk
+}
+
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Critical 1 -- an F2FS volume whose superblocks name its own raw device
+#       and a file of root's: First Aid refuses it, and the file is not touched. devs[0].path is 2201 bytes into each superblock (at 1024
+#       and 5120), devs[1].path 68 after it (tests/lib/first-aid-images.sh's fa-f2fs-two.img, made by mkfs.f2fs -c)
+run_first_aid_two_devices() {
+  ft_img=$W/fa-f2fs-two.img ft_second=/private/tmp/linuxfs-fa-second
+  gzip -dc "$1/fa-f2fs-two.img.gz" > "$ft_img" && gzip -dc "$1/fa-f2fs-2nd.img.gz" > "$W/fa-second" &&
+    sudo -n cp "$W/fa-second" "$ft_second" && sudo -n chmod 600 "$ft_second" && attach_nomount "$ft_img" ||
+    { notok "First Aid (f2fs): cannot set up the two-device volume"; return 0; }
+  for ft_sb in 1024 5120; do
+    perl -e 'print pack("a64", $ARGV[0])' "/dev/r$disk" | sudo -n dd of="/dev/$disk" bs=1 seek=$((ft_sb + 2201)) conv=notrunc 2> /dev/null
+    perl -e 'print pack("a64", $ARGV[0])' "$ft_second" | sudo -n dd of="/dev/$disk" bs=1 seek=$((ft_sb + 2269)) conv=notrunc 2> /dev/null
+  done
+  ft_was=$(sudo -n shasum "$ft_second")
+  for ft_flag in -n -y; do
+    ft_rc=0
+    bounded 3000 sudo -n /System/Library/Filesystems/macfuse_f2fs.fs/Contents/Resources/fsck_macfuse_f2fs $ft_flag "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || ft_rc=$?
+    check "First Aid (f2fs): fsck_macfuse_f2fs $ft_flag refuses a volume naming a second file (rc $ft_rc: $(tail -n 3 "$W/fa.out" | tr '\n' ' '))" \
+      sh -c '[ "$1" = 8 ] && grep -q "names a second device" "$2"' _ "$ft_rc" "$W/fa.out"
+  done
+  check "First Aid (f2fs): and the file it names is not changed" [ "$(sudo -n shasum "$ft_second")" = "$ft_was" ]
+  cleanup_disk
+  sudo -n rm -f "$ft_second"
+  rm -f "$ft_img" "$W/fa-second"
 }
 
 # spec: tests/erase-mavericks.sh run_first_aid_images -- each bundle's fsck_macfuse_<fs>, as First Aid runs it (root, the block device),
@@ -1754,6 +1789,14 @@ run_first_aid_images() {
         fi_rc=0
         bounded 3000 sudo -n "$fi_ck" -y "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fi_rc=$?
         case $fi_fs in
+          ntfs)
+            # spec: docs/DETAILS.md "First Aid" -- ntfsfix leaves the volume dirty, for chkdsk to finish: never "repaired"
+            check "First Aid (ntfs): fsck_macfuse_ntfs -y fixes the basic damage, exits 8 and says chkdsk (rc $fi_rc: $(tail -n 1 "$W/fa.out"))" \
+              sh -c '[ "$1" = 8 ] && grep -q "basic damage was fixed.*chkdsk" "$2"' _ "$fi_rc" "$W/fa.out"
+            fi_rc=0
+            bounded 3000 sudo -n "$fi_ck" -n "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fi_rc=$?
+            check "First Aid (ntfs): and -n then exits 8, for the dirty flag alone (rc $fi_rc: $(tail -n 1 "$W/fa.out"))" \
+              sh -c '[ "$1" = 8 ] && grep -q "marked dirty" "$2" && grep -q "processed successfully" "$2"' _ "$fi_rc" "$W/fa.out" ;;
           btrfs|apfs)
             check "First Aid ($fi_fs): fsck_macfuse_$fi_fs -y has no repair, exits 8 and says why (rc $fi_rc: $(tail -n 1 "$W/fa.out"))" \
               sh -c '[ "$1" = 8 ] && grep -q "no repair\|not safe" "$2"' _ "$fi_rc" "$W/fa.out" ;;
@@ -1964,6 +2007,7 @@ for fs in ext4 ntfs f2fs btrfs apfs; do
 done
 if [ -n "${LINUXFS_FA_IMAGES:-}" ]; then
   run_first_aid_images "$LINUXFS_FA_IMAGES"
+  run_first_aid_two_devices "$LINUXFS_FA_IMAGES"
 fi
 check "APFS renamed and written to keeps its new name when attached again" run_apfs_rename_reattach
 

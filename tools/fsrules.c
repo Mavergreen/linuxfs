@@ -482,11 +482,11 @@ int fsrules_node_owner_ok(uid_t node, uid_t peer)
 static const struct { const char *fs; struct fscheck verify, repair; } checkers[] = {
 	{ "ext4", { "e2fsck", { "-f", "-n", NULL }, NULL, NULL }, { "e2fsck", { "-f", "-y", NULL }, NULL, NULL } },
 	{ "f2fs", { "fsck.f2fs", { "-f", "--dry-run", NULL }, NULL, NULL }, { "fsck.f2fs", { "-f", "-y", NULL }, NULL, NULL } },
-	{ "ntfs", { "ntfsfix", { "-n", NULL }, NULL, NULL },
-	  { "ntfsfix", { NULL }, NULL, "ntfsfix fixes only basic damage; run chkdsk on Windows to check the volume fully" } },
+	{ "ntfs", { "ntfsfix", { "-n", NULL }, NULL, "ntfsfix checks only the boot sector and the start of the MFT; run chkdsk on Windows to check the rest" },
+	  { "ntfsfix", { NULL }, NULL, NULL } },
 	{ "btrfs", { "btrfs", { "check", "--readonly", NULL }, NULL, NULL },
 	  { NULL, { NULL }, "btrfs check --repair is not safe; use a Linux machine", NULL } },
-	{ "apfs", { "apfsck", { NULL }, NULL, NULL },
+	{ "apfs", { "apfsck", { "-u", NULL }, NULL, "'not supported' from apfsck means it could not check the volume, not that it is damaged" },
 	  { NULL, { NULL }, "apfsprogs has no repair; repair APFS on a Mac that has it (OS X 10.13 or later)", NULL } },
 };
 
@@ -502,6 +502,8 @@ const struct fscheck *fsrules_checker(const char *fs, int repair)
 
 int fsrules_checker_status(const char *fs, int repair, int rc)
 {
+	if (repair && fs && strcmp(fs, "ntfs") == 0)
+		return 8;	/* ntfsfix leaves the volume dirty, for chkdsk to finish */
 	if (rc == 0)
 		return 0;
 	if (repair && fs && strcmp(fs, "ext4") == 0)

@@ -116,12 +116,12 @@ static void checker_tests(void)
 		{ "ext4", 0, "e2fsck -f -n" }, { "ext4", 1, "e2fsck -f -y" },
 		{ "f2fs", 0, "fsck.f2fs -f --dry-run" }, { "f2fs", 1, "fsck.f2fs -f -y" },
 		{ "ntfs", 0, "ntfsfix -n" }, { "ntfs", 1, "ntfsfix" },
-		{ "btrfs", 0, "btrfs check --readonly" }, { "apfs", 0, "apfsck" },
+		{ "btrfs", 0, "btrfs check --readonly" }, { "apfs", 0, "apfsck -u" },
 	};
 	static const struct { const char *fs; int repair, rc, want; } status[] = {
 		{ "ext4", 0, 0, 0 }, { "ext4", 0, 4, 8 }, { "ext4", 0, 8, 8 }, { "ext4", 1, 0, 0 }, { "ext4", 1, 1, 0 }, { "ext4", 1, 2, 0 },
 		{ "ext4", 1, 4, 8 }, { "f2fs", 0, 0, 0 }, { "f2fs", 0, 1, 8 }, { "f2fs", 0, 4, 8 }, { "f2fs", 1, 1, 0 }, { "f2fs", 1, 4, 8 },
-		{ "ntfs", 0, 0, 0 }, { "ntfs", 0, 1, 8 }, { "ntfs", 1, 0, 0 }, { "ntfs", 1, 1, 8 }, { "btrfs", 0, 0, 0 }, { "btrfs", 0, 1, 8 },
+		{ "ntfs", 0, 0, 0 }, { "ntfs", 0, 1, 8 }, { "ntfs", 1, 0, 8 }, { "ntfs", 1, 1, 8 }, { "btrfs", 0, 0, 0 }, { "btrfs", 0, 1, 8 },
 		{ "apfs", 0, 0, 0 }, { "apfs", 0, 1, 8 }, { "ext4", 0, -1, 8 }, { "ext4", 1, -1, 8 }, { "ext4", 1, 3, 8 },
 	};
 	static const struct { const char *dev, *bsd; } devs[] = {
@@ -149,8 +149,11 @@ static void checker_tests(void)
 	   "btrfs -y has no checker, and says btrfs check --repair is not safe");
 	c = fsrules_checker("apfs", 1);
 	is(c && !c->prog && c->none && strstr(c->none, "apfsprogs has no repair") != NULL, 1, "apfs -y has no checker: apfsprogs has no repair");
-	c = fsrules_checker("ntfs", 1);
-	is(c && c->note && strstr(c->note, "chkdsk") != NULL, 1, "ntfs -y notes that ntfsfix fixes only basic damage (chkdsk on Windows)");
+	c = fsrules_checker("ntfs", 0);
+	is(c && c->note && strstr(c->note, "only") != NULL && strstr(c->note, "chkdsk") != NULL, 1,
+	   "ntfs -n notes the little ntfsfix checks (chkdsk on Windows checks the rest)");
+	c = fsrules_checker("apfs", 0);
+	is(c && c->note && strstr(c->note, "not supported") != NULL, 1, "apfs -n notes that 'not supported' is not damage");
 	c = fsrules_checker("ext4", 1);
 	is(c && c->note == NULL, 1, "ext4 -y has no note");
 	is(fsrules_checker("xfs", 0) == NULL && fsrules_checker("hfs", 0) == NULL && fsrules_checker(NULL, 0) == NULL, 1,

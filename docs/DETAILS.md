@@ -199,13 +199,14 @@ filesystem's own checker:
 | --- | --- | --- |
 | ext4 | `e2fsck -f -n` | `e2fsck -f -y` |
 | F2FS | `fsck.f2fs -f --dry-run` | `fsck.f2fs -f -y` |
-| NTFS | `ntfsfix -n` | `ntfsfix`: it fixes only basic damage; run `chkdsk` on Windows to check the volume fully |
+| NTFS | `ntfsfix -n`, and whether the volume is marked dirty: a check of the basics only | `ntfsfix`, only when Verify finds something: it fixes basic damage, and `chkdsk` on Windows must finish the job |
 | btrfs | `btrfs check --readonly` | none: `btrfs check --repair` is not safe; use a Linux machine |
-| APFS | `apfsck` | none: apfsprogs has no repair; use OS X 10.13 or later |
+| APFS | `apfsck -u`; not encrypted volumes | none: apfsprogs has no repair; use OS X 10.13 or later |
 | XFS | none yet | none yet |
 
-`fsck_macfuse_<fs>` exits 0 when the volume is clean or was repaired, and 8 when
-problems remain or the filesystem has no repair, with a one-line reason. Disk
+`fsck_macfuse_<fs>` exits 0 when its checker finds the volume clean or repairs it,
+and 8, with a one-line reason, when problems remain, the check could not be done,
+or the filesystem has no repair. Disk
 Utility then reports that the disk needs repair. Measured on Linux with the pinned
 tools on clean and damaged images (`tests/lib/first-aid-images.sh`):
 
@@ -214,6 +215,20 @@ tools on clean and damaged images (`tests/lib/first-aid-images.sh`):
   it exits 4. `-f -y` exits 1 (fixed). `-n` is not an f2fs option.
 - `ntfsfix -n` exits 1 on a damaged `$MFTMirr`; `ntfsfix` fixes it.
 - `btrfs check --readonly` and `apfsck` exit 1 on damage.
+
+What a clean result does not cover:
+
+- NTFS: `ntfsfix` looks only at the boot sector and the start of the MFT. Verify
+  says so, and never passes a volume Windows left dirty. Repair leaves a healthy
+  volume alone. When it does run `ntfsfix`, that marks the volume dirty; linuxfs
+  keeps the mark, exits 8, and mounts the volume read-only until `chkdsk` has run.
+- APFS: `apfsck -u` stops at a feature it does not know and says "not supported",
+  which is not damage. It raised no false alarm on a fresh `mkapfs` volume or on the
+  eight that linuxfs wrote in CI run 51815134292. It cannot check an encrypted volume
+  (it calls the keybag of a macOS-made one damaged), so linuxfs refuses those. An
+  unencrypted volume written by macOS is UNVERIFIED.
+- ext4: a block `e2fsck` cannot read or write ends the run with exit 8. Upstream's
+  `-y` ignores the error, writes over a block it could not read, and exits 1 (fixed).
 
 Before the checker runs, Disk Utility and `diskutil` unmount the volume, then
 mount it again afterwards. They pass the block device (`/dev/diskNsM`);
@@ -224,8 +239,13 @@ in CI run 51764827149, job 160034553193, with a stub checker:
 `fsck_macfuse_<fs>` refuses, with exit 8 and a reason, to check a volume that is
 still mounted, a device another program has open (including the whole disk it
 is on), or a device that overlaps the startup volume. It also refuses when its
-checker is missing or not owned by root alone. A checker opens the device through
-the same admission as Erase, minus the wipe.
+checker is missing or not owned by root alone.
+
+A checker opens the device through the same admission as Erase, minus the wipe: a
+partition, or a whole disk with no partitions, whose layout overlaps nothing. It
+opens that one device and nothing else, so a volume that names another device is
+refused, for Verify too: F2FS or btrfs on several devices, and ext4 with its
+journal on another one. It reads no configuration file.
 
 ## Spotlight and fsevents
 

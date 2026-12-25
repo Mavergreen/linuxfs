@@ -80,3 +80,113 @@
  		fs_type = blkid_get_tag_value(cache, "TYPE", device);
  		if (fs_type)
  			fs_label = blkid_get_tag_value(cache, "LABEL", device);
+--- a/e2fsck/ehandler.c
++++ b/e2fsck/ehandler.c
+@@ -20,6 +20,19 @@
+ 
+ static const char *operation;
+ 
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++/* A block could not be read or written: main ends with FSCK_ERROR, never "corrected" */
++int linuxfs_io_failed;
++
++static errcode_t linuxfs_io_stop(e2fsck_t ctx, errcode_t error)
++{
++	linuxfs_io_failed = 1;
++	ctx->flags |= E2F_FLAG_ABORT;
++	printf("\nlinuxfs checker: stopping: the disk has read or write errors.\n");
++	return error;
++}
++#endif
++
+ static errcode_t e2fsck_handle_read_error(io_channel channel,
+ 					  unsigned long block,
+ 					  int count,
+@@ -35,8 +48,12 @@
+ 	e2fsck_t ctx;
+ 
+ 	ctx = (e2fsck_t) fs->priv_data;
+-	if (ctx->flags & E2F_FLAG_EXITING)
++	if (ctx->flags & E2F_FLAG_EXITING) {
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++		linuxfs_io_failed = 1;
++#endif
+ 		return 0;
++	}
+ 	/*
+ 	 * If more than one block was read, try reading each block
+ 	 * separately.  We could use the actual bytes read to figure
+@@ -58,6 +75,9 @@
+ 	else
+ 		printf(_("Error reading block %lu (%s).  "), block,
+ 		       error_message(error));
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++	return linuxfs_io_stop(ctx, error);
++#endif
+ 	preenhalt(ctx);
+ 
+ 	/* Don't rewrite a block past the end of the FS. */
+@@ -92,8 +112,12 @@
+ 	e2fsck_t ctx;
+ 
+ 	ctx = (e2fsck_t) fs->priv_data;
+-	if (ctx->flags & E2F_FLAG_EXITING)
++	if (ctx->flags & E2F_FLAG_EXITING) {
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++		linuxfs_io_failed = 1;
++#endif
+ 		return 0;
++	}
+ 
+ 	/*
+ 	 * If more than one block was written, try writing each block
+@@ -117,6 +141,9 @@
+ 	else
+ 		printf(_("Error writing block %lu (%s).  "), block,
+ 		       error_message(error));
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++	return linuxfs_io_stop(ctx, error);
++#endif
+ 	preenhalt(ctx);
+ 	if (ask(ctx, _("Ignore error"), 1))
+ 		return 0;
+--- a/e2fsck/unix.c
++++ b/e2fsck/unix.c
+@@ -55,6 +55,10 @@
+ #include "support/devname.h"
+ #include "e2fsck.h"
+ #include "problem.h"
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++#include "uuid/uuid.h"
++extern int linuxfs_io_failed;
++#endif
+ #include "jfs_user.h"
+ #include "../version.h"
+ 
+@@ -1708,6 +1712,13 @@
+ 	ctx->fs = fs;
+ 	fs->now = ctx->now;
+ 	sb = fs->super;
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++	/* e2fsck_get_journal would look for an external journal on every disk, and open it read-write even with -n */
++	if (sb->s_journal_dev || !uuid_is_null(sb->s_journal_uuid)) {
++		printf("linuxfs checker: refusing: this volume keeps its journal on another device; use a Linux machine\n");
++		exit(FSCK_ERROR);
++	}
++#endif
+ 
+ 	if (sb->s_rev_level > E2FSCK_CURRENT_REV) {
+ 		com_err(ctx->program_name, EXT2_ET_REV_TOO_HIGH,
+@@ -2166,7 +2177,12 @@
+ 
+ 	print_resource_track(ctx, NULL, &ctx->global_rtrack, ctx->fs->io);
+ 
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++	if (ext2fs_close_free(&ctx->fs) || linuxfs_io_failed)
++		exit_value |= FSCK_ERROR;
++#else
+ 	ext2fs_close_free(&ctx->fs);
++#endif
+ 	free(ctx->journal_name);
+ 
+ 	if (ctx->logf)

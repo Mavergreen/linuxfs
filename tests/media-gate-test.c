@@ -446,6 +446,13 @@ static unsigned int find_bsd(const char *path, int *is_raw)
 	return 0;
 }
 
+static uid_t fake_uid;
+
+static uid_t fake_geteuid(void)
+{
+	return fake_uid;
+}
+
 static int fake_open(const char *path, int flags, ...)
 {
 	int is_raw = 0, i;
@@ -600,6 +607,7 @@ static int fake_media_gpt_slice_usable(const unsigned char *h, const unsigned ch
 #define pwrite fake_pwrite
 #define fsync fake_fsync
 #define media_gpt_slice_usable fake_media_gpt_slice_usable
+#define geteuid fake_geteuid
 #ifdef stderr
 #undef stderr
 #endif
@@ -619,6 +627,7 @@ static int fake_media_gpt_slice_usable(const unsigned char *h, const unsigned ch
 #undef pwrite
 #undef fsync
 #undef media_gpt_slice_usable
+#undef geteuid
 #undef stderr
 
 static void setup_boot_disk(void)
@@ -1149,6 +1158,33 @@ static void test_formatter_file_wipes_first_writer_once(void)
 
 /* spec: tools/media-darwin.c media_darwin_checker_file -- First Aid's checkers get the formatter's admission without its wipe:
  * read-only opens take no lock, read-write ones O_EXLOCK (and keep O_NONBLOCK) without retrying, and the startup volume or a mounted one is refused. */
+static void reset_checker(void)
+{
+	memset(&checker_expected, 0, sizeof(checker_expected));
+}
+
+/* Whether the checker's seam refuses PATH with ERR and WHY on stderr, opening nothing it keeps */
+static int refuses(const char *path, int flags, int err, const char *why)
+{
+	char msg[512];
+	int i, open_fds = 0, fd;
+
+	reset_stderr();
+	errno = 0;
+	fd = media_darwin_checker_file(path, flags, 0);
+	if (fd != -1 || errno != err) {
+		printf("%s: fd %d errno %d, want errno %d\n", path, fd, errno, err);
+		return 0;
+	}
+	for (i = 3; i < MAX_FDS; i++) open_fds += fds[i].used;
+	read_stderr(msg, sizeof(msg));
+	if (open_fds || !strstr(msg, why)) {
+		printf("%s: %d left open, said '%s', want '%s'\n", path, open_fds, msg, why);
+		return 0;
+	}
+	return 1;
+}
+
 static void test_checker_file_admits_without_writing(void)
 {
 	int fd;
@@ -1158,6 +1194,7 @@ static void test_checker_file_admits_without_writing(void)
 	setup_boot_disk();
 	add_disk_with_slice("IOSCSIPeripheralDeviceType00", "IOGUIDPartitionScheme", "disk1", "disk1s1", 2, 512, 512);
 	pwrite_calls = fsync_calls = 0;
+	setenv("LINUXFS_CHECKER_DEVICE", "/dev/rdisk1s1", 1);
 
 	fd = media_darwin_checker_file("/dev/rdisk1s1", O_RDONLY, 0);
 	assert(fd >= 3 && !(fds[fd].flags & (O_EXLOCK | O_NONBLOCK)) && (fds[fd].flags & O_NOFOLLOW));
@@ -1181,12 +1218,17 @@ static void test_checker_file_admits_without_writing(void)
 	assert(strstr(err, "a linuxfs formatter or checker has it") != NULL);
 	fail_exlock_count = 0;
 
+	assert(refuses("/dev/rdisk0s2", O_RDONLY, EPERM, "not the device being checked"));
+	setenv("LINUXFS_CHECKER_DEVICE", "/dev/rdisk0s2", 1);
+	reset_checker();
 	reset_stderr();
 	errno = 0;
 	assert(media_darwin_checker_file("/dev/rdisk0s2", O_RDONLY, 0) == -1 && errno == EBUSY);
 	read_stderr(err, sizeof(err));
 	assert(strstr(err, "startup volume") != NULL);
 
+	setenv("LINUXFS_CHECKER_DEVICE", "/dev/rdisk1s1", 1);
+	reset_checker();
 	add_mount("macfuse_ext4", "/dev/disk1s1", "/Volumes/data", FAKE_MNT_LOCAL, (int32_t)fake_makedev(3, 1));
 	reset_stderr();
 	errno = 0;
@@ -1194,6 +1236,94 @@ static void test_checker_file_admits_without_writing(void)
 	read_stderr(err, sizeof(err));
 	assert(strstr(err, "mounted") != NULL);
 	assert(!pwrite_calls && !fsync_calls);
+}
+
+/* spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Critical 1 -- one device, the one fsck_macfuse_<fs> names */
+static void test_checker_file_opens_only_its_device(void)
+{
+	unsigned int n;
+	int fd;
+
+	reset_world();
+	setup_boot_disk();
+	add_disk_with_slice("IOSCSIPeripheralDeviceType00", "IOGUIDPartitionScheme", "disk1", "disk1s1", 2, 512, 512);
+	add_disk_with_slice("IOHDIXHDDrive", "IOGUIDPartitionScheme", "disk2", "disk2s1", 3, 512, 512);
+	reset_checker();
+	fake_uid = 0;
+
+	unsetenv("LINUXFS_CHECKER_DEVICE");
+	assert(refuses("/dev/rdisk1s1", O_RDONLY, EPERM, "not the device being checked"));
+	assert(refuses("/private/tmp/file", O_RDWR, EPERM, "not the device being checked"));
+	setenv("LINUXFS_CHECKER_DEVICE", "/dev/rdisk1s1", 1);
+	assert(refuses("/dev/rdisk2s1", O_RDWR, EPERM, "not the device being checked"));
+	assert(refuses("/dev/disk1s1", O_RDWR, EPERM, "not the device being checked"));
+	assert(refuses("/private/tmp/file", O_RDWR, EPERM, "not the device being checked"));
+	assert(refuses("/private/tmp/file", O_RDONLY, EPERM, "not the device being checked"));
+
+	setenv("LINUXFS_CHECKER_DEVICE", "/private/tmp/file", 1);
+	assert(refuses("/private/tmp/file", O_RDWR, EPERM, "not a disk"));
+	assert(refuses("/private/tmp/file", O_RDONLY, EPERM, "not a disk"));
+	fake_uid = 501;
+	assert(refuses("/private/tmp/file", O_RDONLY, ENOENT, "cannot open"));
+	assert(refuses("/private/tmp/other", O_RDONLY, EPERM, "not the device being checked"));
+
+	fake_uid = 0;
+	setenv("LINUXFS_CHECKER_DEVICE", "/dev/rdisk1s1", 1);
+	fd = media_darwin_checker_file("/dev/rdisk1s1", O_RDONLY, 0);
+	assert(fd >= 3);
+	fake_close(fd);
+	n = find_bsd("/dev/rdisk1s1", &fd);
+	nodes[n].id += 1000;
+	assert(refuses("/dev/rdisk1s1", O_RDWR, EBUSY, "device changed between opens"));
+}
+
+/* spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Important 1 -- the formatter's leaf, layout and GPT checks */
+static void test_checker_file_checks_the_layout(void)
+{
+	static const int modes[] = { O_RDONLY, O_RDWR };
+	unsigned int prov, drv, whole, scheme, sib;
+	size_t i;
+	int fd;
+
+	for (i = 0; i < 2; i++) {
+		reset_world();
+		setup_boot_disk();
+		reset_checker();
+		add_disk_with_slice("IOSCSIPeripheralDeviceType00", "IOGUIDPartitionScheme", "disk1", "disk1s1", 2, 512, 512);
+		prov = add_node("IOHDIXHDDrive", "IOBlockStorageDevice", NULL, 0, 0, 0, -1, -1, 0, 512, 512);
+		drv = add_node("IOBlockStorageDriver", NULL, NULL, 0, 0, 0, -1, -1, 0, 512, 512);
+		whole = add_node("IOMedia", NULL, "disk3", 4, 0, 1000 * 512, 1, 1, 0, 512, 512);
+		link_parent(drv, prov);
+		link_parent(whole, drv);
+
+		setenv("LINUXFS_CHECKER_DEVICE", "/dev/rdisk3", 1);
+		fd = media_darwin_checker_file("/dev/rdisk3", modes[i], 0);
+		assert(fd >= 3);
+		fake_close(fd);
+
+		reset_checker();
+		setenv("LINUXFS_CHECKER_DEVICE", "/dev/rdisk1", 1);
+		assert(refuses("/dev/rdisk1", modes[i], ENOTSUP, "whole disk has partitions"));
+
+		reset_checker();
+		setenv("LINUXFS_CHECKER_DEVICE", "/dev/rdisk1s1", 1);
+		fake_gpt_usable = 0;
+		assert(refuses("/dev/rdisk1s1", modes[i], ERANGE, "partition table"));
+		fake_gpt_usable = 1;
+
+		scheme = nodes[find_bsd("/dev/rdisk1s1", &fd)].parents[0];
+		sib = add_node("IOMedia", NULL, "disk1s2", 2, 2, 800 * 512, 0, 1, 200 * 512, 512, 512);
+		link_parent(sib, scheme);
+		reset_checker();
+		assert(refuses("/dev/rdisk1s1", modes[i], EBUSY, "overlaps a sibling"));
+
+		reset_world();
+		setup_boot_disk();
+		reset_checker();
+		add_disk_with_slice("IOSCSIPeripheralDeviceType00", "IOGUIDPartitionScheme", "disk1", "disk1s1", 2, 8192, 8192);
+		assert(refuses("/dev/rdisk1s1", modes[i], ENOTSUP, "sector size"));
+	}
+	unsetenv("LINUXFS_CHECKER_DEVICE");
 }
 
 int main(void)
@@ -1206,8 +1336,10 @@ int main(void)
 	test_exlock_transient_retry();
 	test_formatter_file_wipes_first_writer_once();
 	test_checker_file_admits_without_writing();
+	test_checker_file_opens_only_its_device();
+	test_checker_file_checks_the_layout();
 	assert_no_iter_leaks();
 	fclose(fake_stderr);
-	puts("8 expanded media gate integration tests passed");
+	puts("10 expanded media gate integration tests passed");
 	return 0;
 }

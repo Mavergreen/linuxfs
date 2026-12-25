@@ -42,3 +42,17 @@
  	}
  	if (fd < 0) {
  		MSG(0, "\tError: Failed to open the device!\n");
+--- a/fsck/mount.c
++++ b/fsck/mount.c
+@@ -1076,6 +1076,11 @@
+ 			break;
+ 
+ 		if (i) {
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++			/* spec: build/build-formatters.sh -- the checker opens only the device it was given, never a path the volume names */
++			MSG(0, "linuxfs checker: refusing: this F2FS volume names a second device; use a Linux machine\n");
++			exit(FSCK_OPERATIONAL_ERROR);
++#endif
+ 			c.devices[i].path = strdup((char *)sb->devs[i].path);
+ 			if (get_device_info(i))
+ 				ASSERT(0);

@@ -61,9 +61,9 @@ Mavericks' own rule: 1–11 uppercase ASCII characters without spaces. See
 
 ### First Aid
 
-Disk Utility's **First Aid** verifies ext4, NTFS, F2FS, btrfs and APFS volumes,
-and repairs ext4, F2FS and basic NTFS damage. For btrfs or APFS repair, use Linux
-or a newer macOS. [More on First Aid](docs/DETAILS.md#first-aid).
+Disk Utility's **First Aid** verifies ext4, F2FS, btrfs and unencrypted APFS
+volumes, and repairs ext4 and F2FS. On NTFS it checks and fixes only the basics;
+Windows' `chkdsk` does the rest. For btrfs or APFS repair, use Linux or a newer macOS. [More on First Aid](docs/DETAILS.md#first-aid).
 
 ### Renaming a volume
 

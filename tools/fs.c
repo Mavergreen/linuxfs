@@ -58,6 +58,7 @@
 #include <syslog.h>
 #include <unistd.h>
 #include "fsrules.h"
+#include "media-darwin.h"
 #include "mountd.h"
 #include "plist.h"
 #include "probe.h"
@@ -1759,14 +1760,21 @@ static int check_refuse(const char *fs, const char *bsd, const char *why)
 	return 8;
 }
 
+/* Whether ERR, from libproc, is a process that ended or one this user, not root, may not read */
+static int scan_gone(int err)
+{
+	return err == 0 || err == ESRCH || (err == EPERM && geteuid() != 0);
+}
+
 /* Whether a process other than this one has the disk BSD open, by its block or raw node, or its whole disk's: 0 none; 1 one has
  * (its pid and name in *who and name); -1 when it cannot be told. Every process's descriptors are read through libproc, as lsof
- * does; a process gone meanwhile is passed over, and so is one this user may not read, but only when this user is not root. */
+ * does; a process or descriptor gone meanwhile is passed over, and so is one this user may not read, but only when this user is
+ * not root. Any other failure, or a list with no room to spare (it may be cut short), is -1. */
 static int device_held(const char *bsd, pid_t *who, char *name, size_t namelen)
 {
 	char path[64], whole[40];
 	dev_t node[4];
-	int nodes = 0, i, j, k, n, fdn;
+	int nodes = 0, i, j, k, n, cap, fdn;
 	pid_t *pids;
 	struct stat st;
 
@@ -1789,35 +1797,53 @@ static int device_held(const char *bsd, pid_t *who, char *name, size_t namelen)
 	pids = calloc((size_t)n, sizeof *pids);
 	if (!pids)
 		return -1;
-	n = proc_listallpids(pids, n * (int)sizeof *pids);
+	cap = n;
+	n = proc_listallpids(pids, cap * (int)sizeof *pids);
+	if (n <= 0 || n >= cap) {
+		free(pids);
+		return -1;
+	}
 	for (i = 0; i < n; i++) {
 		struct proc_fdinfo *fds;
-		int size;
+		int size, room;
 
 		if (pids[i] <= 0 || pids[i] == getpid())
 			continue;
 		errno = 0;
 		size = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, NULL, 0);
 		if (size <= 0) {
-			if (errno == 0 || errno == ESRCH || (errno == EPERM && geteuid() != 0))
+			if (scan_gone(errno))
 				continue;
 			free(pids);
 			return -1;
 		}
-		size += 32 * (int)sizeof *fds;
-		fds = malloc((size_t)size);
+		room = size + 32 * (int)sizeof *fds;
+		fds = malloc((size_t)room);
 		if (!fds) {
 			free(pids);
 			return -1;
 		}
-		size = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, fds, size);
+		errno = 0;
+		size = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, fds, room);
+		if ((size <= 0 && !scan_gone(errno)) || size >= room) {
+			free(fds);
+			free(pids);
+			return -1;
+		}
 		fdn = size > 0 ? size / (int)sizeof *fds : 0;
 		for (j = 0; j < fdn; j++) {
 			struct vnode_fdinfowithpath vi;
 
-			if (fds[j].proc_fdtype != PROX_FDTYPE_VNODE ||
-			    proc_pidfdinfo(pids[i], fds[j].proc_fd, PROC_PIDFDVNODEPATHINFO, &vi, sizeof vi) != (int)sizeof vi)
+			if (fds[j].proc_fdtype != PROX_FDTYPE_VNODE)
 				continue;
+			errno = 0;
+			if (proc_pidfdinfo(pids[i], fds[j].proc_fd, PROC_PIDFDVNODEPATHINFO, &vi, sizeof vi) != (int)sizeof vi) {
+				if (scan_gone(errno) || errno == EBADF || errno == ENOENT)
+					continue;
+				free(fds);
+				free(pids);
+				return -1;
+			}
 			for (k = 0; k < nodes; k++) {
 				mode_t m = (mode_t)vi.pvip.vip_vi.vi_stat.vst_mode;
 
@@ -1837,20 +1863,104 @@ static int device_held(const char *bsd, pid_t *who, char *name, size_t namelen)
 	return 0;
 }
 
+/* Runs C's checker from FS's bundle on /dev/rBSD and waits for it: its exit status, -1 when a signal ended it, or -2 with *why. The
+ * environment is bare: no configuration or blkid cache file for e2fsck, and the one device the checker's media gate opens. */
+static int run_checker(const char *fs, const struct fscheck *c, const char *bsd, const char **why)
+{
+	char dir[160], prog[256], real[PATH_MAX], dev[64], only[96];
+	const char *args[8];
+	char *const envp[] = { "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C", "E2FSCK_CONFIG=/dev/null", "BLKID_FILE=/dev/null", only, NULL };
+	int i, k = 0, st;
+	pid_t pid;
+
+	snprintf(prog, sizeof prog, "%s/%s", checker_dir(fs, dir, sizeof dir), c->prog);
+	if (path_trusted(prog, real, sizeof real) != 0) {
+		*why = "its checker is missing or not root's alone";
+		return -2;
+	}
+	snprintf(dev, sizeof dev, "/dev/r%s", bsd);
+	snprintf(only, sizeof only, "%s=%s", MEDIA_CHECKER_DEVICE, dev);
+	args[k++] = c->prog;
+	for (i = 0; c->args[i] && k < 6; i++)
+		args[k++] = c->args[i];
+	args[k++] = dev;
+	args[k] = NULL;
+	syslog(LOG_NOTICE, "fsck_%s: %s: running %s %s", fs, bsd, c->prog, c->args[0] ? c->args[0] : "");
+	fflush(stdout);
+	fflush(stderr);
+	pid = fork();
+	if (pid < 0) {
+		*why = "cannot start its checker";
+		return -2;
+	}
+	if (pid == 0) {
+		int nul = open("/dev/null", O_RDONLY);
+
+		if (nul < 0 || dup2(nul, 0) < 0)
+			_exit(127);
+		execve(real, (char *const *)args, envp);
+		_exit(127);
+	}
+	while (waitpid(pid, &st, 0) < 0)
+		if (errno != EINTR) {
+			*why = "lost its checker";
+			return -2;
+		}
+	st = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+	syslog(LOG_NOTICE, "fsck_%s: %s: %s exited %d", fs, bsd, c->prog, st);
+	return st;
+}
+
+/* NTFS's check, C for -n and REPAIR for -y: ntfsfix sees only basic damage and not that Windows left the volume dirty, so its word is
+ * never enough for "clean"; and it marks what it touches dirty, so a healthy volume is only verified */
+static int fsck_ntfs(const char *bsd, const struct fscheck *verify, const struct fscheck *repair)
+{
+	char label[256];
+	const char *type, *why;
+	int rc, dirty;
+
+	type = probe_bsd(bsd, label, sizeof label);
+	dirty = !type || strcmp(type, "ntfs3") != 0 ? -1 :
+	    (fsrules_probe_flags(linuxfs_probe_extra(), linuxfs_probe_flags()) & FSF_DIRTY) != 0;
+	rc = run_checker("ntfs", verify, bsd, &why);
+	if (rc == -2)
+		return check_refuse("ntfs", bsd, why);
+	if (rc == 0 && dirty == 0) {
+		if (repair)
+			printf("fsck_macfuse_ntfs: no basic damage found, so the volume was not changed\n");
+		printf("fsck_macfuse_ntfs: %s\n", verify->note);
+		return 0;
+	}
+	if (!repair) {
+		if (dirty > 0)
+			return check_refuse("ntfs", bsd, "it is marked dirty: run chkdsk on Windows");
+		if (rc == 0)
+			return check_refuse("ntfs", bsd, "cannot tell whether it is marked dirty: run chkdsk on Windows");
+		return check_refuse("ntfs", bsd, "it is damaged: run chkdsk on Windows");
+	}
+	rc = run_checker("ntfs", repair, bsd, &why);
+	if (rc == -2)
+		return check_refuse("ntfs", bsd, why);
+	check_refuse("ntfs", bsd, rc == 0 ?
+	    "basic damage was fixed, but Windows' chkdsk must finish the job; until then linuxfs mounts it read-only" :
+	    "ntfsfix could not repair it: run chkdsk on Windows");
+	return fsrules_checker_status("ntfs", 1, rc);
+}
+
 /* fsck_macfuse_<fs> -q|-n|-y DEV. -q: 0 (a quick check has nothing to do). -n (verify) and -y (repair) run FS's checker
- * (fsrules_checker) from its bundle's Resources on /dev/rBSD, as root, with a bare environment, and exit as
- * fsrules_checker_status says. Refused, with exit 8 and a line saying why, before the checker runs: no checker for that mode;
+ * (fsrules_checker) from its bundle's Resources on /dev/rBSD, as root, with a bare environment (run_checker), and exit as
+ * fsrules_checker_status says (NTFS: fsck_ntfs). Refused, with exit 8 and a line saying why, before the checker runs: no checker for that mode;
  * DEV not /dev/BSD or /dev/rBSD; BSD, its whole disk or a partition of it mounted; BSD or its whole disk open in another process
- * (device_held: lklfuse serving it, say); the checker not root's alone (path_trusted). */
+ * (device_held: lklfuse serving it, say); an encrypted APFS volume, which apfsck calls damaged; the checker not root's alone
+ * (path_trusted). */
 static int fsck(const char *fs, int argc, char **argv)
 {
 	const struct fscheck *c;
 	struct statfs *m;
-	char bsd[40], dir[160], prog[256], real[PATH_MAX], dev[64], who_name[64], why[160];
-	const char *args[8];
-	char *const envp[] = { "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C", NULL };
-	int repair, i, k, n, st, rc;
-	pid_t who = 0, pid;
+	char bsd[40], who_name[64], why[160], label[256];
+	const char *type, *refused;
+	int repair, i, n, rc;
+	pid_t who = 0;
 
 	if (argc >= 2 && argc <= 3 && strcmp(argv[1], "-q") == 0)
 		return 0;
@@ -1887,37 +1997,16 @@ static int fsck(const char *fs, int argc, char **argv)
 	default:
 		return check_refuse(fs, bsd, "cannot tell whether another program has it open");
 	}
-	snprintf(prog, sizeof prog, "%s/%s", checker_dir(fs, dir, sizeof dir), c->prog);
-	if (path_trusted(prog, real, sizeof real) != 0)
-		return check_refuse(fs, bsd, "its checker is missing or not root's alone");
-	snprintf(dev, sizeof dev, "/dev/r%s", bsd);
-	k = 0;
-	args[k++] = c->prog;
-	for (i = 0; c->args[i] && k < 6; i++)
-		args[k++] = c->args[i];
-	args[k++] = dev;
-	args[k] = NULL;
-	syslog(LOG_NOTICE, "fsck_%s: %s: running %s %s", fs, bsd, c->prog, repair ? "to repair" : "to verify");
-	fflush(stdout);
-	fflush(stderr);
-	pid = fork();
-	if (pid < 0)
-		return check_refuse(fs, bsd, "cannot start its checker");
-	if (pid == 0) {
-		int nul = open("/dev/null", O_RDONLY);
-
-		if (nul < 0 || dup2(nul, 0) < 0)
-			_exit(127);
-		execve(real, (char *const *)args, envp);
-		_exit(127);
-	}
-	while (waitpid(pid, &st, 0) < 0)
-		if (errno != EINTR)
-			return check_refuse(fs, bsd, "lost its checker");
-	rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+	if (strcmp(fs, "ntfs") == 0)
+		return fsck_ntfs(bsd, fsrules_checker(fs, 0), repair ? c : NULL);
+	if (strcmp(fs, "apfs") == 0 && (type = probe_bsd(bsd, label, sizeof label)) != NULL && strcmp(type, "apfs") == 0 &&
+	    (fsrules_probe_flags(linuxfs_probe_extra(), linuxfs_probe_flags()) & FSF_ENCRYPTED))
+		return check_refuse(fs, bsd, "it is encrypted, which linuxfs cannot check; use a Mac with OS X 10.13 or later");
+	rc = run_checker(fs, c, bsd, &refused);
+	if (rc == -2)
+		return check_refuse(fs, bsd, refused);
 	if (c->note)
 		printf("fsck_macfuse_%s: %s\n", fs, c->note);
-	syslog(LOG_NOTICE, "fsck_%s: %s: %s exited %d", fs, bsd, c->prog, rc);
 	return fsrules_checker_status(fs, repair, rc);
 }
 

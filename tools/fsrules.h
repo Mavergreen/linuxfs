@@ -116,7 +116,8 @@ struct fscheck { const char *prog; const char *args[4]; const char *none, *note;
 const struct fscheck *fsrules_checker(const char *fs, int repair);
 
 /* fsck_macfuse_<fs>'s exit status for its checker's, RC (negative when the checker did not run or was killed): 0 when the
- * volume is clean, or REPAIR and the checker corrected everything it found; 8 otherwise. */
+ * volume is clean, or REPAIR and the checker corrected everything it found; 8 otherwise, and always for an NTFS REPAIR (ntfsfix fixes
+ * only basic damage, and leaves the volume dirty). */
 int fsrules_checker_status(const char *fs, int repair, int rc);
 
 /* The BSD name of the device fsck_macfuse_<fs> is given, /dev/BSD or /dev/rBSD (fsrules_valid_bsd), into OUT: 1, or 0 for any

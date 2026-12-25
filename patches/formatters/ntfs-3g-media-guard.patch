@@ -67,3 +67,17 @@
  		ntfs_log_perror("Could not unlock %s", dev->d_name);
  	if (close(DEV_FD(dev))) {
  		ntfs_log_perror("Failed to close device %s", dev->d_name);
+--- a/ntfsprogs/ntfsfix.c
++++ b/ntfsprogs/ntfsfix.c
+@@ -1646,7 +1646,11 @@
+ 				ntfs_log_info("No change made\n");
+ 			exit(1);
+ 		}
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++		vol = ntfs_mount(opt.volume, flags);
++#else
+ 		vol = ntfs_mount(opt.volume, 0);
++#endif
+ 		if (!vol) {
+ 			ntfs_log_perror("Remount failed");
+ 			exit(1);

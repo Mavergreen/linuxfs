@@ -937,19 +937,57 @@ int media_darwin_formatter_file(const char *path, int flags, mode_t mode)
 	return -1;
 }
 
+/* The first instance a checker opened: every later open in the process must be the same one */
+static struct media_node checker_expected;
+
+/* Why the disk FD (PATH, resolved as N) may not be checked, its errno in *err; NULL when it may */
+static const char *checker_disk_refused(int fd, const char *path, const struct media_node *n, int *err)
+{
+	enum media_overlap ov;
+	uint32_t physical;
+
+	*err = EBUSY;
+	if (checker_expected.id && !same_node(checker_expected, *n)) return "device changed between opens";
+	ov = root_overlap(*n, path);
+	if (ov != MEDIA_DISJOINT) return ov == MEDIA_OVERLAP ? "overlaps startup volume" : "cannot verify startup volume";
+	*err = ENOTSUP;
+	if (!n->leaf) return n->is_whole ? "whole disk has partitions" : "device is not a leaf volume";
+	if (!media_valid_block_size(n->logical_block) || !read_physical_block(fd, path, n->logical_block, &physical, 0))
+		return "unsupported sector size";
+	*err = EBUSY;
+	if (slice_layout(fd, path, n) != MEDIA_DISJOINT) return "partition overlaps a sibling or layout is unreadable";
+	ov = mount_overlap(fd, path, 0);
+	if (ov != MEDIA_DISJOINT)
+		return ov == MEDIA_OVERLAP ? "device or backing extent is mounted" : "cannot verify mounted volumes";
+	if (n->is_gpt && !usable_gpt_slice(*n)) {
+		*err = ERANGE;
+		return "GPT slice overlaps partition table metadata";
+	}
+	if (slice_layout(fd, path, n) != MEDIA_DISJOINT) return "partition layout changed during admission";
+	return NULL;
+}
+
 int media_darwin_checker_file(const char *path, int flags, mode_t mode)
 {
+	const char *only = getenv(MEDIA_CHECKER_DEVICE), *why = NULL;
 	struct media_node n;
-	enum media_overlap ov;
-	const char *why = NULL;
-	int fd, err, acc = flags & O_ACCMODE;
+	struct stat st;
+	int fd, err = EPERM, disk, acc = flags & O_ACCMODE;
 
-	if (!path) { errno = EINVAL; return -1; }
-	if (!disk_name(path, 0) && !disk_name(path, 1)) return open(path, flags, mode);
-	if ((flags & (O_TRUNC | O_CREAT)) || (acc != O_RDONLY && acc != O_RDWR)) { errno = EINVAL; return -1; }
+	(void)mode;
+	if (!path || (flags & (O_TRUNC | O_CREAT)) || (acc != O_RDONLY && acc != O_RDWR)) { errno = EINVAL; return -1; }
+	disk = disk_name(path, 0) || disk_name(path, 1);
+	if (!only || strcmp(path, only) != 0) why = "it is not the device being checked";
+	else if (!disk && geteuid() == 0) why = "it is not a disk";
+	if (why) {
+		fprintf(stderr, "linuxfs checker: refusing %s: %s\n", path, why);
+		errno = err;
+		return -1;
+	}
 	/* platform: 10.9 refuses fcntl(F_SETFL) clearing O_NONBLOCK on /dev/rdisk (CI run 51776233394, job 160072109352: "cannot clear
 	 * O_NONBLOCK"), so a writer keeps it, as the formatter's does; a reader takes no lock and so needs none */
-	fd = open(path, (flags & ~(O_SHLOCK | O_EXLOCK | O_EXCL | O_NONBLOCK)) | O_NOFOLLOW | (acc == O_RDWR ? O_EXLOCK | O_NONBLOCK : 0));
+	fd = open(path, (flags & ~(O_SHLOCK | O_EXLOCK | O_EXCL | O_NONBLOCK)) | O_NOFOLLOW |
+	    (disk && acc == O_RDWR ? O_EXLOCK | O_NONBLOCK : 0));
 	if (fd < 0) {
 		err = errno;
 		if (err == EAGAIN || err == EWOULDBLOCK)
@@ -959,22 +997,20 @@ int media_darwin_checker_file(const char *path, int flags, mode_t mode)
 		errno = err == EAGAIN || err == EWOULDBLOCK ? EBUSY : err;
 		return -1;
 	}
-	if (!extent(fd, path, &n)) {
-		fprintf(stderr, "linuxfs checker: unsupported or unresolved device %s\n", path);
-		close(fd);
-		errno = ENOTSUP;
-		return -1;
-	}
-	ov = root_overlap(n, path);
-	if (ov != MEDIA_DISJOINT)
-		why = ov == MEDIA_OVERLAP ? "overlaps startup volume" : "cannot verify startup volume";
-	else if ((ov = mount_overlap(fd, path, 0)) != MEDIA_DISJOINT)
-		why = ov == MEDIA_OVERLAP ? "device or backing extent is mounted" : "cannot verify mounted volumes";
+	if (!disk) {
+		err = ENOTSUP;
+		if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) why = "it is not a regular file";
+	} else if (!extent(fd, path, &n)) {
+		err = ENOTSUP;
+		why = "unsupported or unresolved device";
+	} else
+		why = checker_disk_refused(fd, path, &n, &err);
 	if (why) {
 		fprintf(stderr, "linuxfs checker: refusing %s: %s\n", path, why);
 		close(fd);
-		errno = EBUSY;
+		errno = err;
 		return -1;
 	}
+	if (disk) checker_expected = n;
 	return fd;
 }
