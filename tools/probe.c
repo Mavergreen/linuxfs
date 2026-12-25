@@ -302,63 +302,113 @@ static void exfat_label(char *out, size_t outlen)
 	free(c);
 }
 
+/* An APFS object whose Fletcher-64 checksum (o_cksum at 0, over the rest of the block) holds and whose o_type (at 24, its low 16 bits)
+ * is TYPE, or any type when TYPE is 0 */
+static int apfs_object(const unsigned char *b, uint32_t bs, unsigned type)
+{
+	uint64_t s1 = 0, s2 = 0, lo, hi;
+	size_t i;
+
+	for (i = 8; i + 4 <= bs; i += 4) {
+		s1 = (s1 + get32(b, i)) % 0xffffffffu;
+		s2 = (s2 + s1) % 0xffffffffu;
+	}
+	lo = 0xffffffffu - (s1 + s2) % 0xffffffffu;
+	hi = 0xffffffffu - (s1 + lo) % 0xffffffffu;
+	return get64(b, 0) == (lo | hi << 32) && (!type || (get32(b, 24) & 0xffff) == type);
+}
+
+/*
+ * The container superblock in force: the newest (highest o_xid at 16) valid one in the checkpoint descriptor area
+ * (nx_xp_desc_blocks at 104, nx_xp_desc_base at 112), else block 0's. Block 0 is only a copy: linux-apfs-rw leaves it
+ * as it was (measured on a USB stick written by run 51805524707's lklfuse: block 0 at xid 1 named omap block 5700, by
+ * then reused for file data; the live checkpoint was xid 16, omap 1933312). An area whose nx_xp_desc_blocks has its high
+ * bit set is a B-tree, not contiguous blocks, and is not read. Into NX (BS bytes); 0, or -1 when there is none.
+ */
+static int apfs_nx(unsigned char *nx, uint32_t bs)
+{
+	uint32_t n = le32(104), i;
+	uint64_t base = get64(buf, 112), xid = 0;
+	unsigned char *b = malloc(bs);
+	int found = 0;
+
+	if (b && !(n & 0x80000000u) && n <= 4096)
+		for (i = 0; i < n; i++)
+			if (read_block(b, bs, base + i) == 0 && memcmp(b + 32, "NXSB", 4) == 0 && get32(b, 36) == bs &&
+			    apfs_object(b, bs, 1) && get64(b, 16) > xid) {
+				xid = get64(b, 16);
+				memcpy(nx, b, bs);
+				found = 1;
+			}
+	free(b);
+	return found ? 0 : read_block(nx, bs, 0);
+}
+
 /*
  * APFS volume 0's name: the container's object map (a B-tree of virtual oid -> physical block) gives the block of
  * the volume superblock, which holds the name and whether the volume is encrypted. Apple's "Apple File System Reference" layouts: nx_superblock_t
- * (nx_block_size at 36, nx_omap_oid at 160, nx_fs_oid[] at 184), omap_phys_t (om_tree_oid at 48),
- * btree_node_phys_t (flags at 32, level at 34, nkeys at 36, table space at 40, entries from 56; a root node keeps a
- * 40-byte btree_info_t at its end), omap keys {oid, xid} and values {flags, size, paddr}, apfs_superblock_t ("APSB"
+ * (nx_block_size at 36, nx_omap_oid at 160, nx_fs_oid[] at 184; apfs_nx says which), omap_phys_t (type 0xb, om_tree_oid at 48),
+ * btree_node_phys_t (type 2 or 3, flags at 32, level at 34, nkeys at 36, table space at 40, entries from 56; a root node keeps a
+ * 40-byte btree_info_t at its end), omap keys {oid, xid} and values {flags, size, paddr}, apfs_superblock_t (type 0xd, "APSB"
  * at 32, apfs_incompatible_features at 56, whose APFS_INCOMPAT_CASE_INSENSITIVE (1) set makes the whole volume
  * case-insensitive (the flag "nocase"), apfs_fs_flags at 264, whose APFS_FS_UNENCRYPTED (1)
- * clear is what linux-apfs-rw asks a password for, apfs_volname at 704). Leaves the label empty, and the flags, on anything
+ * clear is what linux-apfs-rw asks a password for, apfs_volname at 704). The mapping taken is the newest no newer than the
+ * container superblock's xid. Every object read must pass apfs_object. Leaves the label empty, and the flags, on anything
  * unexpected.
  */
 static void apfs_label(char *out, size_t outlen)
 {
 	uint32_t bs = le32(36);
-	uint64_t want = get64(buf, 184), node, best;
-	unsigned char *b;
+	uint64_t want, nxid, node, best, bestx;
+	unsigned char *b, *nx = NULL;
 	int depth;
 
 	out[0] = '\0';
-	if (probe_fd < 0 || bs < 4096 || bs > 65536 || (bs & (bs - 1)) || !want || !(b = malloc(bs)))
+	if (probe_fd < 0 || bs < 4096 || bs > 65536 || (bs & (bs - 1)) || !(b = malloc(bs)))
 		return;
-	if (read_block(b, bs, get64(buf, 160)) < 0)
+	if (!(nx = malloc(bs)) || apfs_nx(nx, bs) < 0)
+		goto done;
+	want = get64(nx, 184);
+	nxid = get64(nx, 16);
+	if (!want || read_block(b, bs, get64(nx, 160)) < 0 || !apfs_object(b, bs, 0xb))
 		goto done;
 	node = get64(b, 48);
 	for (depth = 0; depth < 8; depth++) {
-		unsigned flags, level, toff, tlen, nkeys, i;
+		unsigned flags, level, toff, tlen, nkeys, i, type;
 		size_t keys, vend;
 
-		if (read_block(b, bs, node) < 0)
+		if (read_block(b, bs, node) < 0 || !apfs_object(b, bs, 0))
 			goto done;
+		type = get32(b, 24) & 0xffff;
 		flags = b[32] | b[33] << 8;
 		level = b[34] | b[35] << 8;
 		nkeys = get32(b, 36);
 		toff = b[40] | b[41] << 8;
 		tlen = b[42] | b[43] << 8;
-		if (!(flags & 4) || 56 + toff + tlen > bs || nkeys > tlen / 4)
+		if ((type != 2 && type != 3) || !(flags & 4) || 56 + toff + tlen > bs || nkeys > tlen / 4)
 			goto done;	/* omap trees use fixed-size keys and values */
 		keys = 56 + toff + tlen;
 		vend = (flags & 1) ? bs - 40 : bs;
-		best = 0;
+		best = bestx = 0;
 		for (i = 0; i < nkeys; i++) {
 			size_t e = 56 + toff + 4 * i;
 			size_t k = keys + (b[e] | b[e + 1] << 8), v = vend - (b[e + 2] | b[e + 3] << 8);
-			uint64_t oid;
+			uint64_t oid, kx;
 
 			if (k + 16 > bs || v + 16 > bs || v < keys)
 				goto done;
 			oid = get64(b, k);
-			if (level == 0 && oid == want)
-				best = get64(b, v + 8);		/* the latest xid comes last */
-			else if (level > 0 && oid <= want)
+			kx = get64(b, k + 8);
+			if (level == 0 && oid == want && kx <= nxid && kx >= bestx) {
+				best = get64(b, v + 8);
+				bestx = kx;
+			} else if (level > 0 && (oid < want || (oid == want && kx <= nxid)))
 				best = get64(b, v);		/* the child that may hold it */
 		}
 		if (!best)
 			goto done;
 		if (level == 0) {
-			if (read_block(b, bs, best) == 0 && memcmp(b + 32, "APSB", 4) == 0) {
+			if (read_block(b, bs, best) == 0 && memcmp(b + 32, "APSB", 4) == 0 && apfs_object(b, bs, 0xd)) {
 				int enc = !(b[264] & 1), nocase = b[56] & 1;
 
 				label_bytes(b + 704, 256, out, outlen);
@@ -370,6 +420,7 @@ static void apfs_label(char *out, size_t outlen)
 		node = best;
 	}
 done:
+	free(nx);
 	free(b);
 }
 

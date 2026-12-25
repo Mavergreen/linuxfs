@@ -1787,6 +1787,36 @@ run_first_aid_images() {
   rm -f "$fi_img"
 }
 
+# spec: tools/probe.c apfs_nx -- an APFS volume renamed and written to keeps its new name once attached again: linux-apfs-rw leaves
+#       block 0 stale, so a name read through it comes back empty and the volume mounts as "Linux" (run 51796772017)
+run_apfs_rename_reattach() {
+  attach_nomount "$SCRATCH" || { echo "cannot attach the scratch image"; return 1; }
+  ar_rc=0
+  if ! bounded 1200 diskutil eraseDisk APFS APFSBEFORE GPT "/dev/$disk" || ! ar_part=$(data_part_of "$disk") ||
+     ! da_wait_dev "$ar_part" 300; then
+    echo "cannot make a mounted APFS volume"; ar_rc=1
+  elif ! bounded 300 diskutil rename "/dev/$ar_part" APFSAFTER || [ "$(info "$ar_part" 'Volume Name')" != APFSAFTER ]; then
+    echo "diskutil rename to APFSAFTER failed (Volume Name '$(info "$ar_part" 'Volume Name')')"; ar_rc=1
+  else
+    ar_mp=$(info "$ar_part" 'Mount Point')
+    for ar_i in 1 2 3 4 5 6 7 8; do
+      dd if=/dev/urandom of="$ar_mp/f$ar_i" bs=1048576 count=4 2> /dev/null || { echo "cannot write $ar_mp/f$ar_i"; ar_rc=1; break; }
+    done
+    rm -f "$ar_mp/f1" "$ar_mp/f3" "$ar_mp/f5"
+    sync
+    unmount_clean "$ar_part" "$ar_mp" || ar_rc=1
+  fi
+  cleanup_disk
+  [ "$ar_rc" = 0 ] || return 1
+  attach_automount "$SCRATCH" || { echo "cannot attach the scratch image again"; return 1; }
+  ar_part=$(data_part_of "$disk") && da_wait_dev "$ar_part" 300 || { cleanup_disk; return 1; }
+  ar_name=$(info "$ar_part" 'Volume Name') ar_mp=$(info "$ar_part" 'Mount Point')
+  unmount_clean "$ar_part" "$ar_mp" > /dev/null 2>&1 || true
+  cleanup_disk
+  [ "$ar_name" = APFSAFTER ] && [ "$ar_mp" = /Volumes/APFSAFTER ] ||
+    { echo "attached again, the volume is named '$ar_name' on '$ar_mp', not APFSAFTER"; return 1; }
+}
+
 rm -rf "$W"
 mkdir -p "$W" || exit 1
 CRASH0=$(crashes)
@@ -1939,6 +1969,7 @@ done
 if [ -n "${LINUXFS_FA_IMAGES:-}" ]; then
   run_first_aid_images "$LINUXFS_FA_IMAGES"
 fi
+check "APFS renamed and written to keeps its new name when attached again" run_apfs_rename_reattach
 
 run_safety_refusals
 run_f2fs_size_refusal

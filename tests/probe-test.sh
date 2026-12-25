@@ -47,6 +47,10 @@ want f2fs.img "f2fs${T}flash" 0
 #       APFS_INCOMPAT_CASE_INSENSITIVE), mkapfs's default; never for a case-sensitive one (mkapfs -s), nor for any other filesystem
 want apfs.img "apfs${T}Time Machine${T}${T}nocase" 0
 want apfs-cs.img "apfs${T}Sensitive" 0
+# spec: tools/probe.c apfs_nx -- the newest checkpoint's container superblock names the volume, not block 0, which linux-apfs-rw
+#       leaves stale (its object map's block reused); a newer checkpoint whose checksum is wrong is passed over
+want apfs-newer.img "apfs${T}Renamed${T}${T}nocase" 0
+want apfs-torn.img "apfs${T}Renamed${T}${T}nocase" 0
 n=$((n + 1)); m=$("$D/probe" "$D/fusion-ssd.img"); t=$("$D/probe" "$D/fusion-hdd.img")
 u=$(printf '%s\n' "$m" | sed -n "s/^apfs${T}Fused${T}fusion-main \([0-9a-f]\{32\}\)${T}nocase\$/\1/p")
 if [ -n "$u" ] && [ "$t" = "apfs${T}${T}fusion-tier2 $u" ]; then echo "ok $n - a Fusion container's two devices name their roles and the same container"

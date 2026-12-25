@@ -5,6 +5,7 @@
 #          where the filesystem has a label linuxfs-probe reads, plus a short, a cut and an all-zero file. Linux only.
 set -eu
 [ "$(uname -s)" = Linux ] || { echo "probe-images.sh: needs Linux's mkfs tools" >&2; exit 77; }
+HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$1"
 truncate -s 128M ext4.img; mkfs.ext4 -q -F -L "my data" ext4.img
 truncate -s 128M btrfs.img; mkfs.btrfs -q -f -L backup btrfs.img >/dev/null
@@ -17,6 +18,9 @@ truncate -s 128M f2fs.img; mkfs.f2fs -q -l flash f2fs.img >/dev/null
 truncate -s 64M apfs.img; mkapfs -L "Time Machine" apfs.img >/dev/null
 # spec: tools/probe.c apfs_label -- mkapfs makes a case-insensitive volume unless -s asks for a case-sensitive one
 truncate -s 64M apfs-cs.img; mkapfs -s -L Sensitive apfs-cs.img >/dev/null
+# spec: tools/probe.c apfs_nx -- containers as linux-apfs-rw leaves them: block 0 stale, a newer checkpoint (apfs-newer.img),
+#       and beyond it a torn one (apfs-torn.img)
+python3 -I "$HERE/apfs-checkpoint.py" apfs.img apfs-newer.img apfs-torn.img
 # spec: tools/probe.c --
 #       a label that is not UTF-8, and a non-ASCII NTFS label (UTF-16 on disk)
 truncate -s 128M ext4-badlabel.img; mkfs.ext4 -q -F -L "$(printf 'ok\377x')" ext4-badlabel.img
