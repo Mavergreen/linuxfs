@@ -3,8 +3,8 @@ name: on-mavericks
 # spec: mavergreen-conventions SKILL.md "Acceptance on real 10.9" -- the 10.9 acceptance job: Linux makes ext4, btrfs, xfs,
 #       NTFS, exFAT and APFS images (tests/lib/probe-images.sh); a fresh Mac OS X 10.9.5 guest (Mavergreen/mavericks-vm), logged in
 #       to its console (the session DiskArbitration mounts for), installs the pinned Mavergreen macFUSE (and the Recaulk that release was
-#       tested with) and the run's pkg, and runs tests/smoke-mavericks.sh, which mounts, writes, unmounts and reads back each
-#       image through `linuxfs mount`, checks DiskArbitration mounts attached disks (raw and GPT-wrapped) through the six
+#       tested with), the pinned MIP (which linuxfs requires) and the run's pkg, and runs tests/smoke-mavericks.sh,
+#       which mounts, writes, unmounts and reads back each image through `linuxfs mount`, checks DiskArbitration mounts attached disks (raw and GPT-wrapped) through the six
 #       bundles, the password dialog and keychain for encrypted APFS, and the before-login mount (root mounts, lklfuse as _linuxfs serves); then Linux checks every image
 #       the guest wrote with its own fsck (tests/lib/check-fs.sh), and the Unicode names it wrote (tests/lib/check-names.py:
 #       NFC on ext4 and on Apple's FAT32), and the Mac xattrs it wrote, each in its file's scheme (tests/lib/check-xattrs.sh).
@@ -126,14 +126,9 @@ jobs:
           shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
           rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
           sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
-      # spec: Mavergreen/mavericksforever-mirror mip-2026.11.25-7c5fc4cfb073 -- mirrored MIP.dmg (matching Wowfunhappy/MIP commit
-      #       81cedfbc20caafd7315ef3fd52355a475caf30a6; upstream has no releases or tags) so the guest installs MIP cleanly without Xcode.
-      - name: The pinned MIP.dmg for Disk Utility bundle naming
-        run: |
-          set -eu
-          . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
-          shipyard_curl "https://github.com/Mavergreen/mavericksforever-mirror/releases/download/mip-2026.11.25-7c5fc4cfb073/MIP.dmg" deps/MIP.dmg
-          echo "7c5fc4cfb073b1f47e0ffdcbbebec76c56a87145f3bda6b895b3585a450bce7a  deps/MIP.dmg" | sha256sum -c -
+      # spec: tests/lib/mip.sh -- the pinned MIP.dmg, which linuxfs requires (packaging/preflight-hook)
+      - name: The pinned MIP.dmg
+        run: sh tests/lib/mip.sh fetch deps/MIP.dmg
       # spec: tests/erase-mavericks.sh detect_usb_disk -- usb-disk-mb attaches a throwaway 640 MiB usb-storage disk (serial MVM-SCRATCH-USB, beside
       #       the OpenCore usb-storage image); LINUXFS_ERASE_REQUIRE_USB=1 makes its absence a failure, not a skipped USB matrix.
       - uses: Mavergreen/mavericks-vm@v1
@@ -153,19 +148,8 @@ jobs:
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
             sh deps/install.sh || exit 1
-            mip_mnt=/private/tmp/mip-mnt
-            rm -rf "$mip_mnt" && mkdir -p "$mip_mnt"
-            mip_rc=0
-            if hdiutil attach -nobrowse -readonly -mountpoint "$mip_mnt" deps/MIP.dmg; then
-              sudo installer -pkg "$mip_mnt/MIP.pkg" -target / || mip_rc=$?
-              hdiutil detach "$mip_mnt" || hdiutil detach -force "$mip_mnt" || true
-            else
-              mip_rc=$?
-            fi
-            rmdir "$mip_mnt" 2>/dev/null || true
-            [ "$mip_rc" -eq 0 ] || { echo "MIP.pkg installation failed ($mip_rc)"; exit 1; }
+            sh tests/lib/mip.sh install deps/MIP.dmg || exit 1
             sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
-            test -f /usr/share/mip/loader.dylib || { echo "MIP loader missing at /usr/share/mip/loader.dylib"; exit 1; }
             test -f /usr/share/mip/Bundles/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility || { echo "LinuxFSDiskUtility.bundle missing from /usr/share/mip/Bundles"; exit 1; }
             # spec: tests/lib/tcc-grant.sh -- System Events needs assistive access for the Disk Utility clicks
             sh tests/lib/tcc-grant.sh "Disk Utility GUI checks will fail on AX"
@@ -245,6 +229,9 @@ jobs:
           shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
           rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
           sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
+      # spec: tests/lib/mip.sh -- the pinned MIP.dmg, which linuxfs requires (packaging/preflight-hook)
+      - name: The pinned MIP.dmg
+        run: sh tests/lib/mip.sh fetch deps/MIP.dmg
       - uses: Mavergreen/mavericks-vm@v1
         env:
           LINUXFS_VERSION: ${{ inputs.version }}
@@ -260,6 +247,7 @@ jobs:
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
             sh deps/install.sh || exit 1
+            sh tests/lib/mip.sh install deps/MIP.dmg || exit 1
             sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
             # spec: tests/smoke-mavericks.sh finder_rename_refused -- the smoke part types a rename into Finder through System Events, which
             #       needs assistive access (tests/lib/tcc-grant.sh, as the Erase job), on that part only, so the census's guests stay as they were

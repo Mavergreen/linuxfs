@@ -78,10 +78,6 @@ if [ "${3:-/}" = / ]; then
     launchctl bsexec "$lw" sudo -u "$user" launchctl load -S Aqua /Library/LaunchAgents/dev.mavergreen.linuxfs.agent.plist || :
   fi
 fi
-# linuxfs: Disk Utility volume naming uses LinuxFSDiskUtility.bundle when MIP is installed; log a note otherwise.
-if [ "${3:-/}" = / ] && [ ! -f /usr/share/mip/loader.dylib ]; then
-  echo "linuxfs: note: MIP is not installed (/usr/share/mip/loader.dylib absent); install MIP from https://mavericksforever.com for full Disk Utility volume naming" >&2
-fi
 # linuxfs: each bundle's volume icon (docs/DETAILS.md, Volume icon): this Mac's own external-disk icon with Tux in its corner, made here
 # so no Apple artwork is shipped; linuxfs hands it to lklfuse as volicon=. One that cannot be made is said (install.log) and skipped:
 # its volumes show macFUSE's icon, as before. Only on the running system.

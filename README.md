@@ -11,8 +11,9 @@ and FUSE.
 ## Usage
 
 1. Install [macFUSE for Mavericks](https://github.com/Mavergreen/macfuse/releases/latest)
-2. Install this
-3. Connect any supported filesystem, use normally, eject normally
+2. Install [MIP](https://mavericksforever.com) (linuxfs's installer refuses without it)
+3. Install this
+4. Connect any supported filesystem, use normally, eject normally
 
 General CLI options:
 
@@ -47,17 +48,14 @@ disk images) with 512-byte or 4K sectors, and reformats non-blank partitions dir
 - Formatting leaves `APFSWrite` and `NTFSTakeover` unchanged (both on by default,
   so a new APFS volume, or NTFS on a removable disk, mounts read-write). XFS remains mount-only.
 
-Install [MIP](https://mavericksforever.com) (`mavericksforever.com`) so Disk Utility
-accepts filesystem-native volume names (lowercase, spaces, UTF-8, and each
-filesystem's real length limit). Without MIP, Mavericks' built-in Disk Utility
-restricts third-party names to 1–11 uppercase ASCII characters without spaces, and
-`diskutil` on the command line enforces the same built-in check. See
+With MIP, Disk Utility takes filesystem-native volume names (lowercase, spaces, UTF-8,
+and each filesystem's real length limit). `diskutil` on the command line keeps
+Mavericks' own rule: 1–11 uppercase ASCII characters without spaces. See
 [Erase formatters](docs/DETAILS.md#erase-formatters) for exact limits and details.
 
 1. Check the disk and its size. To replace a volume, select the indented partition
    under its disk. Use whole-disk Erase only when you mean to replace the entire disk.
-2. Choose **Erase** and select the format marked **(linuxfs)**. Enter a volume name
-   (or a short uppercase ASCII name such as `ARCHIVE` if MIP is not installed).
+2. Choose **Erase** and select the format marked **(linuxfs)**. Enter a volume name.
 3. Check the target in the confirmation dialog. Cancel if it names the entire
    disk when you intended to erase a partition.
 

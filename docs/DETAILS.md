@@ -63,11 +63,14 @@ Verify or Repair support.
 
 ### Volume naming and MIP
 
-To use filesystem-native volume names in Disk Utility (lowercase, spaces, UTF-8,
-and full lengths), install [MIP](https://mavericksforever.com) from
-`mavericksforever.com`. linuxfs installs `LinuxFSDiskUtility.bundle` into
-`/usr/share/mip/Bundles/` without modifying Apple binaries on disk; linuxfs
-installs, runs, and uninstalls cleanly whether or not MIP is present.
+linuxfs requires [MIP](https://mavericksforever.com) (`mavericksforever.com`); its
+installer refuses a volume without `/usr/share/mip/loader.dylib`, leaving any installed
+linuxfs as it was. Without MIP, Mavericks' DiskManagement takes a third-party
+filesystem's volume name only as 1–11 printable uppercase ASCII characters without
+spaces (its `isValidName`: "RNext4 does not appear to be a valid volume name for its
+file system", run 51655137938), and nothing in a filesystem bundle can change that.
+linuxfs installs `LinuxFSDiskUtility.bundle` into `/usr/share/mip/Bundles/`, which
+MIP loads into Disk Utility, without modifying Apple binaries on disk.
 
 With MIP installed, Disk Utility, the formatters and a rename (below) take the same names, which linuxfs shows exactly as
 typed (one rule set, `fsrules_label_ok` in `tools/fsrules.c`):
@@ -84,10 +87,8 @@ The common set: NUL, control characters and DEL, `/ : , = \`, and a leading `.`.
 differently (`-` for the five characters, the dot dropped) and cuts a name at 200 characters, so none is taken. A volume
 made elsewhere keeps whatever label it has; only how the Mac shows it changes.
 
-Without MIP, Mavericks' built-in Disk Utility restricts third-party names to
-1–11 printable uppercase ASCII characters without spaces. `diskutil` on the
-command line (`diskutil eraseDisk` / `diskutil eraseVolume`) remains subject to
-Mavericks' built-in name check; invoking a bundle's `newfs_linuxfs_<fs>` wrapper
+`diskutil` on the command line (`diskutil eraseDisk` / `diskutil eraseVolume`)
+keeps DiskManagement's 1–11 uppercase rule; invoking a bundle's `newfs_linuxfs_<fs>` wrapper
 directly uses the native rules above (with `LC_ALL=C` UTF-8 handling), except
 that rejecting a leading `.` is enforced by Disk Utility / the MIP bundle (not
 by `newfs_linuxfs_<fs>` when invoked directly).

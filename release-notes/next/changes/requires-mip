@@ -1,0 +1,1 @@
+linuxfs now requires MIP, so Disk Utility's Erase takes real volume names; the installer says so if MIP is missing.

@@ -122,6 +122,35 @@ if ROOT="$T/vol" sh "$comp/Scripts/preinstall" "$pkg" "$T/vol" "$T/vol" "$T/vol"
 else
   grep -q macfuse "$T/pre.out" || fail "the preinstall's refusal does not name macfuse: $(cat "$T/pre.out")"
 fi
+# spec: packaging/preflight-hook -- the preinstall refuses a volume without MIP's loader.dylib, naming MIP and its URL,
+#       before it unlinks or clears anything; with the loader there it passes
+grep -qF 'usr/share/mip/loader.dylib' "$comp/Scripts/preinstall" || fail "the preinstall does not check for MIP's loader.dylib"
+mipmsg() { printf 'linuxfs needs MIP (https://mavericksforever.com): /usr/share/mip/loader.dylib is not on %s\n' "$1"; }
+preflight() { (set -e; ROOT="$1"; . "$REPO_ROOT/packaging/preflight-hook") > "$T/pf.out" 2> "$T/pf.err"; }
+mkdir -p "$T/nomip"
+if preflight "$T/nomip"; then fail "preflight_refuses_without_mip: the preflight passes without loader.dylib"
+else grep -qxF "$(mipmsg "$T/nomip")" "$T/pf.err" || fail "preflight_refuses_without_mip: stderr is not the MIP message: $(cat "$T/pf.err")"; fi
+mkdir -p "$T/withmip/usr/share/mip" && : > "$T/withmip/usr/share/mip/loader.dylib"
+preflight "$T/withmip" || fail "preflight_passes_with_mip: the preflight refuses with loader.dylib present: $(cat "$T/pf.err")"
+[ ! -s "$T/pf.out" ] && [ ! -s "$T/pf.err" ] || fail "preflight_passes_with_mip: the preflight says something: $(cat "$T/pf.out" "$T/pf.err")"
+# platform: the preinstall reads macfuse's version with PlistBuddy, which only macOS has
+if [ -x /usr/libexec/PlistBuddy ]; then
+  r="$T/kept"
+  mkdir -p "$r/usr/local/mavergreen/macfuse" "$r/usr/local/mavergreen/linuxfs/bin"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>version</key><string>%s</string></dict></plist>\n' \
+    5.5.0-mavericks.30 > "$r/usr/local/mavergreen/macfuse/mavergreen.plist"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>version</key><string>0.0.1</string></dict></plist>\n' \
+    > "$r/usr/local/mavergreen/linuxfs/mavergreen.plist"
+  echo old > "$r/usr/local/mavergreen/linuxfs/bin/linuxfs"
+  before="$(cd "$r" && find . | sort && cat usr/local/mavergreen/linuxfs/bin/linuxfs usr/local/mavergreen/linuxfs/mavergreen.plist)"
+  if ROOT="$r" sh "$comp/Scripts/preinstall" "$pkg" "$r" "$r" "$r" > "$T/kept.out" 2>&1; then
+    fail "preflight_refuses_without_mip_keeps_installed: the preinstall accepts a volume without MIP"
+  else
+    grep -qxF "$(mipmsg "$r")" "$T/kept.out" || fail "preflight_refuses_without_mip_keeps_installed: no MIP message: $(cat "$T/kept.out")"
+  fi
+  after="$(cd "$r" && find . | sort && cat usr/local/mavergreen/linuxfs/bin/linuxfs usr/local/mavergreen/linuxfs/mavergreen.plist)"
+  [ "$before" = "$after" ] || fail "preflight_refuses_without_mip_keeps_installed: the refused install changed the installed linuxfs"
+fi
 
 # spec: build/fs-bundles.sh, build/stage.sh -- six filesystem bundles DiskArbitration runs, and the .d directory the
 #       before-login root path execs; all root:wheel, nothing group- or world-writable (the awk check above)
@@ -275,7 +304,7 @@ run_post() {  # users groups-file-lines gid-or-empty user-exists(1/0)
   [ "$4" != 1 ] || : > "$T/ds/user"
   sed -e "s|/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.helper|$T/pbin/helper|g" \
     -e "s|/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d/linuxfs-volicon|$T/pbin/volicon|g" \
-    -e "s|/usr/share/mip/loader.dylib|$T/mip-loader.dylib|g" "$REPO_ROOT/packaging/postinstall-hook" > "$T/post.sh"
+    "$REPO_ROOT/packaging/postinstall-hook" > "$T/post.sh"
   PH_DIR="$T" PATH="$T/pbin:$PATH" sh "$T/post.sh" > "$T/post.out" 2>&1
 }
 want() { grep -qxF "$1" "$T/calls" || fail "postinstall: $2 (no '$1')"; }
@@ -334,12 +363,6 @@ grep -q 'sudo -u' "$T/calls" && fail "postinstall ran defaults as root for the u
 #       as its last step; a failure is said and the install goes on (the volumes keep macFUSE's icon)
 EXT=/System/Library/Extensions/IOStorageFamily.kext/Contents/Resources/External.icns
 TUXP=/Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d/tux.png
-run_post "root 0" "wheel 0" 250 1 || fail "postinstall failed making the volume icons"
-grep -q 'mavericksforever\.com' "$T/post.out" || fail "postinstall does not mention mavericksforever.com when MIP loader.dylib is absent: $(cat "$T/post.out")"
-: > "$T/mip-loader.dylib"
-run_post "root 0" "wheel 0" 250 1 || fail "postinstall failed with MIP loader.dylib present"
-! grep -q 'mavericksforever\.com' "$T/post.out" || fail "postinstall warns about missing MIP when loader.dylib exists: $(cat "$T/post.out")"
-rm -f "$T/mip-loader.dylib"
 run_post "root 0" "wheel 0" 250 1 || fail "postinstall failed making the volume icons"
 while IFS='	' read -r fs ptype bundle rest; do
   want "volicon $EXT $TUXP /System/Library/Filesystems/$bundle.fs/Contents/Resources/linuxfs.icns" "the volume icon for $bundle"

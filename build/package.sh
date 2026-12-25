@@ -51,7 +51,7 @@ trap 'rm -rf "$W"' EXIT
 root="$W/root"
 COPYFILE_DISABLE=1 cp -pR "$stage" "$root"
 set -- --stage "$root" --product "$short" --name "Mavericks Linux Filesystems" --version "$V" --requires "macfuse>=$MACFUSE_MIN" \
-  --scripts-out "$W/scripts" --postinstall-hook "$REPO_ROOT/packaging/postinstall-hook"
+  --scripts-out "$W/scripts" --preflight-hook "$REPO_ROOT/packaging/preflight-hook" --postinstall-hook "$REPO_ROOT/packaging/postinstall-hook"
 [ -z "$app" ] || set -- "$@" --updater-app "$app"
 sh "$SHIPYARD_SCRIPTS/stage_product.sh" "$@" >&2
 find "$root" -name '._*' -exec rm -f {} +

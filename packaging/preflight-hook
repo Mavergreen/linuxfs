@@ -1,0 +1,6 @@
+# linuxfs: MIP is required (docs/DETAILS.md, Volume naming and MIP): without its loader, the preinstall refuses before anything is
+# unlinked or removed, so an installed linuxfs keeps working.
+[ -f "$ROOT/usr/share/mip/loader.dylib" ] || {
+  echo "linuxfs needs MIP (https://mavericksforever.com): /usr/share/mip/loader.dylib is not on ${ROOT:-/}" >&2
+  exit 1
+}
