@@ -93,10 +93,6 @@ void fsrules_volname(const char *label, char *out, size_t outlen);
  * characters. ntfs and exfat also refuse " * < > ? |. Not valid UTF-8, empty, or an unknown FS: 0. */
 int fsrules_label_ok(const char *fs, const char *name);
 
-/* Whether NAME (UTF-8) is too long to be the label of a volume of FS, as fsrules_label_ok counts it (the filesystem's own length,
- * at most 200 characters), whatever its characters: 1 yes, else 0. Not valid UTF-8, NULL, or an unknown FS: 0. */
-int fsrules_label_too_long(const char *fs, const char *name);
-
 /* NAME made into one fsrules_label_ok takes, as Disk Utility's correctedName: the characters it refuses dropped, cut where the
  * length runs out; into OUT (OUTLEN bytes). Empty when nothing is left, or FS is unknown. */
 void fsrules_label_fix(const char *fs, const char *name, char *out, size_t outlen);

@@ -10,12 +10,11 @@ with linuxfs's components/linux-apfs/patches/0002, btrfs, exfat, ext4, f2fs, ntf
 the driver's readwrite only with ro). Its setvolname sets that label, as e2label and the rest
 do on Linux, so the new name is the filesystem's own and survives a remount. It takes the names Disk Utility and
 Erase take (linuxfs's tools/fsrules.c fsrules_label_ok, linked in on Darwin): the filesystem's own length, and
-nothing linuxfs's mount would show differently; a name too long for it is refused with ENAMETOOLONG, any other
-with EINVAL.
+nothing linuxfs's mount would show differently; any other is refused with EINVAL.
 
 --- a/tools/lkl/lklfuse.c
 +++ b/tools/lkl/lklfuse.c
-@@ -2524,6 +2524,50 @@
+@@ -2524,6 +2524,47 @@
  	return lklfuse_err(lkl_sys_lseek(fi->fh, off, whence));
  }
  
@@ -23,7 +22,6 @@ with EINVAL.
 +/* linuxfs's one rule set for a volume's name (tools/fsrules.c, linked in on Darwin): Disk Utility's and Erase's, which also
 + * keeps out what linuxfs's mount would show differently */
 +int fsrules_label_ok(const char *fs, const char *name);
-+int fsrules_label_too_long(const char *fs, const char *name);
 +
 +/* The filesystems whose Linux driver sets a mounted volume's label (FS_IOC_SETFSLABEL, in their ioctl handlers). */
 +static int lklfuse_can_set_label(void)
@@ -48,9 +46,7 @@ with EINVAL.
 +
 +	if (!lklfuse_can_set_label())
 +		return -ENOTSUP;
-+	if (strlen(name) >= sizeof(label) || fsrules_label_too_long(lklfuse.type, name))
-+		return -ENAMETOOLONG;
-+	if (!fsrules_label_ok(lklfuse.type, name))
++	if (strlen(name) >= sizeof(label) || !fsrules_label_ok(lklfuse.type, name))
 +		return -EINVAL;
 +	memset(label, 0, sizeof(label));
 +	strcpy(label, name);
@@ -66,7 +62,7 @@ with EINVAL.
  static void *lklfuse_init(struct fuse_conn_info *conn, struct fuse_config *cfg)
  {
  	cfg->nullpath_ok = 1;
-@@ -2544,6 +2588,9 @@
+@@ -2544,6 +2585,9 @@
  		fuse_darwin_set_feature_flag(conn, FUSE_DARWIN_CAP_CASE_INSENSITIVE);
  	else
  		fuse_darwin_unset_feature_flag(conn, FUSE_DARWIN_CAP_CASE_INSENSITIVE);
@@ -76,7 +72,7 @@ with EINVAL.
  #endif
  
  	return NULL;
-@@ -2598,6 +2645,7 @@
+@@ -2598,6 +2642,7 @@
  	.lseek = lklfuse_lseek,
  #ifdef __APPLE__
  	.destroy = lklfuse_destroy,

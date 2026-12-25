@@ -1849,7 +1849,7 @@ static void volname_tests(void)
 	is(lklfuse_setvolname("Renamed"), 0, "volname_set: setvolname on the ext4 image succeeds");
 	volname_label(now);
 	is(strcmp(now, "Renamed"), 0, "volname_set: and the filesystem's label is the new name (FS_IOC_GETFSLABEL)");
-	is(lklfuse_setvolname("seventeen-bytes-x"), -ENAMETOOLONG, "volname_long: a name over ext4's 16 bytes is refused with ENAMETOOLONG (fsrules_label_too_long)");
+	is(lklfuse_setvolname("seventeen-bytes-x"), -EINVAL, "volname_long: a name over ext4's 16 bytes is refused with Darwin's EINVAL");
 	volname_label(now);
 	is(strcmp(now, "Renamed"), 0, "volname_long: and the label is unchanged");
 	is(lklfuse_setvolname("a,b"), -EINVAL, "volname_rules: a name linuxfs's mount would show differently is refused (fsrules_label_ok)");

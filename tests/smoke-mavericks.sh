@@ -204,6 +204,9 @@ finder_rename() {
 #       (measured: lines) with a screenshot of each attempt, and the volume keeps its name. What UserNotificationCenter has up (the kext
 #       alert, run 51721651522) is closed first, so no keystroke lands on it. finder_alerts LABEL lists Finder's
 #       windows and sheets as System Events sees them; finder_restart closes what it left up and waits for Finder to show disk NAME
+# platform: setvolname's EINVAL and ENAMETOOLONG look the same in Finder (run 51735509496, a,b with EINVAL, seventeen-bytes-x with
+#           ENAMETOOLONG): AppleScript's set name fails with "The operation can't be completed. (-37)", and Finder's window shows
+#           the alert "The name "NAME" can't be used. Try using a name with fewer characters, or with no punctuation marks." [OK]
 finder_alerts_osa='set o to ""
 tell application "System Events"
 	tell process "Finder"
@@ -305,12 +308,14 @@ finder_rename_refused() {  # DEV OLD NAME
   frr_ui=$(bounded 300 "$AQUA" osascript -e "$finder_ui_rename_osa" "$2" "$3" 2>&1 < /dev/null); frr_uirc=$?
   echo "measured: '$3' Finder's window (Return, typed, Return): exit $frr_uirc: $frr_ui"
   bounded 600 "$AQUA" screencapture -x "$OUT/finder-rename-refused-$frr_n-ui.png" > /dev/null 2>&1
-  finder_alerts "'$3' Finder's window"
+  frr_fa=$(finder_alerts "'$3' Finder's window"); printf '%s\n' "$frr_fa"
   sleep 10
   bounded 600 "$AQUA" screencapture -x "$OUT/finder-rename-refused-$frr_n-ui-10s.png" > /dev/null 2>&1
   frr_v2=$(info "$1" 'Volume Name'); echo "measured: '$3' Finder's window: 10 s later the Volume Name is '$frr_v2'"
   finder_restart "$2" || echo "Finder did not show disk $2 again within 30 s"
-  test "$frr_v" = "$2" && test "$frr_v2" = "$2"
+  test "$frr_v" = "$2" && test "$frr_v2" = "$2" || return 1
+  case $frr_as in *"(-37)") ;; *) echo "AppleScript's error is not -37"; return 1 ;; esac
+  printf '%s\n' "$frr_fa" | grep -F "(AXDialog)" | grep -F "$3" | grep -q 'be used\.' || { echo "Finder showed no alert that the name cannot be used"; return 1; }
 }
 # spec: docs/DETAILS.md "Renaming a volume" -- DEV OLD A B: Finder renames disk OLD to A and, as soon as it shows A, to B: B wins,
 #       on the disk and at its mount point, and stays
@@ -904,7 +909,7 @@ da_cycle() {
       check "$tag: Finder renames it (Fn ext4)" finder_rename "$dev" "$rn" "Fn ext4"; mp=$(info "$dev" 'Mount Point')
       # spec: tools/fsrules.c fsrules_label_ok -- a comma, and 17 bytes (ext4 takes 16)
       for rr in 'a,b' seventeen-bytes-x; do
-        check "$tag: Finder's rename to '$rr' is refused, and the name stays Fn ext4" finder_rename_refused "$dev" "Fn ext4" "$rr"
+        check "$tag: Finder's rename to '$rr' is refused: AppleScript's -37, an alert that the name can't be used, and the name stays Fn ext4" finder_rename_refused "$dev" "Fn ext4" "$rr"
         sed -n 's/^measured: //p' "$CK_LOG" | tee -a "$OUT/finder-rename.log" | sed 's/^/# /'
       done
       check "$tag: Finder renames it twice in quick succession (Fn one, then Fn two): the second wins" finder_rename_twice "$dev" "Fn ext4" "Fn one" "Fn two"

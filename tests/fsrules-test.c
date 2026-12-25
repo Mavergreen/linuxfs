@@ -79,14 +79,6 @@ static void label_tests(void)
 	is(fsrules_label_ok("f2fs", long201), 0, "label: nor does f2fs");
 	is(fsrules_label_ok("hfs", "x"), 0, "label: an unknown filesystem takes nothing");
 	is(fsrules_label_ok(NULL, "x") + fsrules_label_ok("ext4", NULL), 0, "label: NULLs take nothing");
-	is(fsrules_label_too_long("ext4", "seventeen-bytes-x"), 1, "too long: 17 bytes on ext4");
-	is(fsrules_label_too_long("ext4", "0123456789abcdef"), 0, "too long: not 16");
-	is(fsrules_label_too_long("ext4", "a,b") + fsrules_label_too_long("ext4", ".dot"), 0, "too long: a refused character is not a length");
-	is(fsrules_label_too_long("ext4", "seventeen,bytes-x"), 1, "too long: whatever its characters");
-	is(fsrules_label_too_long("ntfs", "0123456789abcdef0123456789abcde\xf0\x9f\x98\x80"), 1, "too long: in UTF-16 units on ntfs");
-	is(fsrules_label_too_long("btrfs", long201), 1, "too long: 201 characters");
-	is(fsrules_label_too_long("btrfs", long201 + 1), 0, "too long: not 200");
-	is(fsrules_label_too_long("ext4", "\xff") + fsrules_label_too_long("hfs", "x") + fsrules_label_too_long(NULL, "x") + fsrules_label_too_long("ext4", NULL), 0, "too long: not UTF-8, an unknown filesystem or NULL: no");
 	for (i = 0; i < sizeof(all) / sizeof(all[0]); i++)
 		for (k = 0; k < sizeof(corpus) / sizeof(corpus[0]); k++) {
 			char what[160];
