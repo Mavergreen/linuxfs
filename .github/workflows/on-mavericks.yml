@@ -61,6 +61,18 @@ jobs:
           #       side by side (tests/lib/twopart-images.sh)
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/twopart-images.sh "$d"
           gzip -c "$d/gpt2-ext4.img" > "$RUNNER_TEMP/up/gpt2-ext4.img.gz"
+      # spec: tests/lib/first-aid-images.sh -- a clean and a damaged image per First Aid filesystem, which the Erase job checks
+      - name: First Aid's clean and damaged images, in the build container
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fa" "$RUNNER_TEMP/fa-up"
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/first-aid-images.sh "$RUNNER_TEMP/fa"
+          for f in "$RUNNER_TEMP"/fa/fa-*.img; do gzip -c "$f" > "$RUNNER_TEMP/fa-up/${f##*/}.gz"; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linuxfs-first-aid-images
+          if-no-files-found: error
+          path: ${{ runner.temp }}/fa-up/*.img.gz
       # spec: tests/lib/ext4-overhead-images.sh -- tests/fixtures/ext4-overhead made again by this mke2fs: the overhead it counts and
       #       records for each layout (expected.txt) is the committed one, so parity-test's proof of ext4_df_kib still stands. The
       #       counts are compared, not the images, which hold mke2fs's timestamps and UUIDs
@@ -97,6 +109,7 @@ jobs:
 
   on-mavericks-erase:
     name: Erase matrix and Disk Utility + MIP on Mac OS X 10.9 (mavericks-vm)
+    needs: [images]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -118,6 +131,8 @@ jobs:
       - uses: Mavergreen/shipyard/.github/actions/install@v1
       - uses: actions/download-artifact@v8
         with: { name: "${{ inputs.artifact }}", path: dist }
+      - uses: actions/download-artifact@v8
+        with: { name: linuxfs-first-aid-images, path: fa-images }
       - name: The pinned Mavergreen macFUSE and its Recaulk
         run: |
           set -eu
@@ -140,14 +155,14 @@ jobs:
           LINUXFS_ERASE_REQUIRE_MIP: '1'
           LINUXFS_ERASE_REQUIRE_USB: '1'
           LINUXFS_DISPOSABLE_GUEST: '1'
-          LINUXFS_FA_SPIKE: '1'
+          LINUXFS_FA_IMAGES: fa-images
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
           usb-disk-mb: '640'
           aqua-session: 'true'
           copyback: 'true'
           debug-on-error: true
-          envs: 'LINUXFS_VERSION LINUXFS_ERASE_REQUIRE_MIP LINUXFS_ERASE_REQUIRE_USB LINUXFS_DISPOSABLE_GUEST LINUXFS_FA_SPIKE'
+          envs: 'LINUXFS_VERSION LINUXFS_ERASE_REQUIRE_MIP LINUXFS_ERASE_REQUIRE_USB LINUXFS_DISPOSABLE_GUEST LINUXFS_FA_IMAGES'
           run: |
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }

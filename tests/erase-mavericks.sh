@@ -16,6 +16,8 @@
 #                                       600..700 MiB, and with no serial match exactly one such USB disk may stand in
 #                                       (tests/lib/usb-detect.sh).
 #            LINUXFS_ERASE_REQUIRE_MIP  If set to 1, fail when MIP, Aqua, or Accessibility is unavailable.
+#            LINUXFS_FA_IMAGES          A directory of tests/lib/first-aid-images.sh's images, gzipped (fa-<fs>.img.gz,
+#                                       fa-<fs>-bad.img.gz): First Aid's checkers are run on them as root.
 #          Exits 77 when prerequisites cannot be met (not 10.9, LINUXFS_DISPOSABLE_GUEST unset, wrong args, product not installed).
 set -u
 exec 3>&1
@@ -1608,40 +1610,12 @@ run_safety_refusals() {
   cleanup_disk2
 }
 
-# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-brief.md Step 1 -- temporary First Aid spike
-fa_spike_stub() {
-  cat <<'STUB'
-#!/bin/sh
-L=/private/tmp/fa-spike.log
-dev=
-for a in "$@"; do dev=$a; done
-{
-  echo "=== $(date '+%H:%M:%S') argv0=$0 args=[$*] argc=$#"
-  echo "id: $(id)"
-  echo "ppid $PPID: $(ps -o pid=,ppid=,user=,command= -p "$PPID" 2>&1)"
-  gp=$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ')
-  [ -z "$gp" ] || echo "gppid $gp: $(ps -o pid=,ppid=,user=,command= -p "$gp" 2>&1)"
-  echo "cwd: $(pwd)"
-  echo "env: $(env | tr '\n' ' ')"
-  b=${dev#/dev/}; b=${b#r}
-  echo "mount for $b: $(mount | grep "/dev/$b " || echo none)"
-  echo "lklfuse: $(ps -axo pid=,user=,command= | grep '[l]klfuse' | head -n 3)"
-  [ "$(id -u)" != 0 ] || echo "lsof $dev: $(lsof "$dev" "/dev/$b" "/dev/r$b" 2>&1 | head -n 10)"
-  echo "stdin: $(ls -l /dev/fd/0 2>&1) tty: $(tty 2>&1)"
-} >> "$L" 2>&1
-chmod 666 "$L" 2>/dev/null
-case "$1" in -q) exit 0 ;; esac
-echo "SPIKE stdout line one ($1)"
-echo "SPIKE stderr line one ($1)" >&2
-sleep 3
-rc=0
-[ ! -f /private/tmp/fa-spike-rc ] || rc=$(cat /private/tmp/fa-spike-rc)
-echo "exit $rc" >> "$L"
-exit "$rc"
-STUB
-}
-
-fa_spike_scripts() {
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-brief.md Step 4 -- First Aid Verify on a fresh volume, per formatter fs
+# platform: MEASURED on 10.9.5 (run 51764827149, job 160034553193, a stub checker): diskutil verifyVolume/repairVolume and Disk
+#           Utility's Verify Disk/Repair Disk all unmount the volume, run <Resources>/fsck_macfuse_<fs> -n|-y /dev/diskNsM as root from
+#           diskmanagementd, print the checker's stdout and stderr, then mount it again; a checker exit 8 makes verifyVolume exit 1
+#           and Disk Utility show "Disk Utility stopped verifying" with "This disk needs to be repaired"
+fa_write_scripts() {
   cat > "$W/fa-click.scpt" <<'OSA' || return 1
 on run argv
   set lib to load script POSIX file (item 2 of argv)
@@ -1677,104 +1651,131 @@ on run argv
         repeat with i from 1 to (count of els)
           try
             set e to item i of els
-            set r to (role of e) as text
-            if r is "AXStaticText" or r is "AXButton" then set sh to sh & " [" & r & "] " & ((value of e) as text) & ((name of e) as text)
+            if ((role of e) as text) is "AXStaticText" then set sh to sh & " " & ((value of e) as text)
           end try
         end repeat
       end if
     end tell
-    set txt to ""
-    set els to (get entire contents of tg)
-    repeat with i from 1 to (count of els)
-      try
-        set e to item i of els
-        set r to (role of e) as text
-        if r is "AXTextArea" or r is "AXStaticText" then set txt to txt & " | " & ((value of e) as text)
-      end try
-    end repeat
   end tell
-  return "enabled=" & en & " " & sh & " TEXT:" & txt
+  return "enabled=" & en & " " & sh
 end run
 OSA
 }
 
-# FA_RUN NAME BUTTON VOL IMAGE: clicks BUTTON on the First Aid tab, waits for it to be enabled again (or 180 s), logs state
+# spec: tests/erase-mavericks.sh fa_cli VERB PART -- diskutil VERB on PART; FA_OUT holds its output, and PART must be mounted again within 30 s
+fa_cli() {
+  fc_rc=0
+  bounded 3000 diskutil "$1" "/dev/$2" > "$W/fa-cli.out" 2>&1 || fc_rc=$?
+  FA_OUT=$(cat "$W/fa-cli.out")
+  sed 's/^/  /' "$W/fa-cli.out"
+  da_wait_dev "$2" 300 > /dev/null || { echo "/dev/$2 was not mounted again within 30 s of diskutil $1"; return 2; }
+  return "$fc_rc"
+}
+
+# spec: tests/erase-mavericks.sh fa_gui PART LABEL -- Verify Disk on the First Aid tab; passes when the button comes back with no sheet and PART is mounted again
 fa_gui() {
-  fg_name=$1 fg_btn=$2 fg_vol=$3 fg_img=$4
-  echo "##### GUI $fg_name: $fg_btn" >> /private/tmp/fa-spike.log
-  du_kill
-  du_launch || { echo "spike $fg_name: du_launch failed"; return 1; }
-  du_select_sidebar_row "$fg_vol" "$fg_img" volume || { echo "spike $fg_name: select failed"; return 1; }
-  bounded 300 "$AQUA" osascript "$W/fa-click.scpt" "$fg_btn" "$W/du-find.scpt" < /dev/null 2>&1
+  du_kill || return 1
+  du_launch || return 1
+  du_select_sidebar_row "$2" "${SCRATCH##*/}" volume || { du_recover; return 1; }
+  bounded 300 "$AQUA" osascript "$W/fa-click.scpt" "Verify Disk" "$W/du-find.scpt" < /dev/null || { du_recover; return 1; }
   fg_i=0
-  while [ "$fg_i" -lt 90 ]; do
+  fg_s=
+  while [ "$fg_i" -lt 120 ]; do
     sleep 2
     fg_i=$((fg_i + 1))
-    fg_s=$(bounded 300 "$AQUA" osascript "$W/fa-state.scpt" "$fg_btn" "$W/du-find.scpt" 2>&1 < /dev/null)
-    echo "t=$((fg_i * 2)) mounted=$(info "$part" Mounted) mp=$(info "$part" 'Mount Point') $fg_s" | tr '\r' '\n'
-    case $fg_i:$fg_s in [3-9]:enabled=true*|[1-9][0-9]:enabled=true*) break ;; esac
+    fg_s=$(bounded 300 "$AQUA" osascript "$W/fa-state.scpt" "Verify Disk" "$W/du-find.scpt" 2>&1 < /dev/null)
+    [ "$fg_i" -lt 3 ] || case $fg_s in enabled=true*) break ;; esac
   done
-  bounded 300 "$AQUA" screencapture -x "$OUT/fa-spike-$fg_name.png" > /dev/null 2>&1 || true
-  du_ui_dump "$OUT/fa-spike-$fg_name-ui.log" firstaid
-  echo "after GUI $fg_name: mounted=$(info "$part" Mounted) mp=$(info "$part" 'Mount Point'); mount: $(mount | grep "/dev/$part " || echo none)"
+  bounded 300 "$AQUA" screencapture -x "$OUT/first-aid-$2.png" > /dev/null 2>&1 || true
   du_kill
+  case $fg_s in
+    "enabled=true no sheet") ;;
+    *) echo "Disk Utility after Verify Disk: $fg_s"; return 1 ;;
+  esac
+  da_wait_dev "$1" 300 > /dev/null || { echo "/dev/$1 was not mounted again within 30 s of Verify Disk"; return 1; }
 }
 
-fa_cli() {
-  echo "##### CLI $1: diskutil $2" >> /private/tmp/fa-spike.log
-  fc_rc=0
-  bounded 1800 diskutil "$2" "/dev/$part" > "$W/fa-cli.out" 2>&1 || fc_rc=$?
-  echo "CLI $1: diskutil $2 /dev/$part exit $fc_rc:"
-  sed 's/^/    /' "$W/fa-cli.out"
-  echo "after CLI $1: mounted=$(info "$part" Mounted) mp=$(info "$part" 'Mount Point')"
-  da_wait_dev "$part" 300 > /dev/null 2>&1 || echo "(not mounted again within 30 s)"
-}
-
-fa_spike() {
-  echo "# SPIKE: First Aid measurement"
-  r=/System/Library/Filesystems/macfuse_ext4.fs/Contents/Resources
-  pl=/System/Library/Filesystems/macfuse_ext4.fs/Contents/Info.plist
-  sudo -n rm -f /private/tmp/fa-spike.log /private/tmp/fa-spike-rc
-  : > /private/tmp/fa-spike.log; chmod 666 /private/tmp/fa-spike.log
-  fa_spike_stub > "$W/stub"
-  sudo -n install -m 755 -o root -g wheel "$W/stub" "$r/fsck_macfuse_ext4" || echo "stub install failed"
-  for k in "FSVerificationExecutable string fsck_macfuse_ext4" "FSVerificationArguments string -n" "FSRepairExecutable string fsck_macfuse_ext4" "FSRepairArguments string -y"; do
-    sudo -n /usr/libexec/PlistBuddy -c "Add :FSPersonalities:ext4:$k" "$pl" || echo "PlistBuddy Add $k failed"
-  done
-  sudo -n /usr/libexec/PlistBuddy -c "Print :FSPersonalities:ext4" "$pl"
-  attach_nomount "$SCRATCH" || { echo "spike: attach failed"; return 1; }
-  bounded 1200 diskutil eraseDisk ext4 FAEXT4 GPT "/dev/$disk" || { echo "spike: eraseDisk failed"; return 1; }
-  part=$(data_part_of "$disk")
-  da_wait_dev "$part" 300 || { echo "spike: no mount"; return 1; }
-  echo "volume /dev/$part on $mp"
-  du_write_scripts && fa_spike_scripts || { echo "spike: scripts"; return 1; }
-  img=${SCRATCH##*/}
-  echo "=========== A: no FSLiveVerificationArguments, stub exit 0"
-  fa_cli A-verify verifyVolume
-  fa_gui A-verify "Verify Disk" FAEXT4 "$img"
-  da_wait_dev "$part" 300 > /dev/null 2>&1 || echo "(not mounted 30 s after A-verify)"
-  fa_cli A-repair repairVolume
-  fa_gui A-repair "Repair Disk" FAEXT4 "$img"
-  da_wait_dev "$part" 300 > /dev/null 2>&1 || echo "(not mounted 30 s after A-repair)"
-  echo "=========== A8: stub exit 8"
-  echo 8 > /private/tmp/fa-spike-rc
-  fa_cli A8-verify verifyVolume
-  fa_gui A8-verify "Verify Disk" FAEXT4 "$img"
-  da_wait_dev "$part" 300 > /dev/null 2>&1 || echo "(not mounted 30 s after A8-verify)"
-  rm -f /private/tmp/fa-spike-rc
-  echo "=========== B: FSLiveVerificationArguments -l"
-  sudo -n /usr/libexec/PlistBuddy -c "Add :FSPersonalities:ext4:FSLiveVerificationArguments string -l" "$pl" || echo "PlistBuddy live failed"
-  fa_cli B-verify verifyVolume
-  fa_gui B-verify "Verify Disk" FAEXT4 "$img"
-  da_wait_dev "$part" 300 > /dev/null 2>&1 || echo "(not mounted 30 s after B-verify)"
-  echo "=========== C: unmounted volume, no live"
-  sudo -n /usr/libexec/PlistBuddy -c "Delete :FSPersonalities:ext4:FSLiveVerificationArguments" "$pl"
-  bounded 600 diskutil unmount "/dev/$part"
-  fa_cli C-verify verifyVolume
-  echo "=========== stub log"
-  cat /private/tmp/fa-spike.log
-  cp /private/tmp/fa-spike.log "$OUT/fa-spike.log"
+# spec: tests/erase-mavericks.sh run_first_aid FS -- on a fresh GPT volume, Verify passes and leaves it mounted; Repair runs where FS has one, else is refused with its reason
+run_first_aid() {
+  fa_fs=$1
+  fa_label=FA$(printf '%s' "$fa_fs" | tr '[:lower:]' '[:upper:]')
+  attach_nomount "$SCRATCH" || { notok "First Aid ($fa_fs): cannot attach the scratch image"; return 0; }
+  if ! bounded 1200 diskutil eraseDisk "$(fs_pers "$fa_fs")" "$fa_label" GPT "/dev/$disk" > "$W/fa-erase.out" 2>&1 ||
+     ! fa_part=$(data_part_of "$disk") || ! da_wait_dev "$fa_part" 300 > /dev/null; then
+    notok "First Aid ($fa_fs): cannot make a fresh mounted volume"
+    sed 's/^/# /' "$W/fa-erase.out"
+    cleanup_disk
+    return 0
+  fi
+  check "First Aid Verify on a fresh volume ($fa_fs): diskutil verifyVolume passes and mounts it again" fa_cli verifyVolume "$fa_part"
+  check "First Aid Verify on a fresh volume ($fa_fs): the checker ran (no fsck_macfuse_$fa_fs refusal)" sh -c '
+    printf "%s\n" "$1" | grep -q "Finished file system verification" && ! printf "%s\n" "$1" | grep -q "fsck_macfuse_"' _ "$FA_OUT"
+  case $fa_fs in
+    btrfs|apfs)
+      fa_rc=0
+      fa_cli repairVolume "$fa_part" || fa_rc=$?
+      check "First Aid Repair ($fa_fs): refused (diskutil exit $fa_rc), and the volume is mounted again" [ "$fa_rc" = 1 ]
+      case $fa_fs in btrfs) fa_why='btrfs check --repair is not safe' ;; apfs) fa_why='apfsprogs has no repair' ;; esac
+      check "First Aid Repair ($fa_fs): says why ($fa_why)" sh -c 'printf "%s\n" "$1" | grep -qF "$2"' _ "$FA_OUT" "$fa_why"
+      ;;
+    *)
+      check "First Aid Repair on a fresh volume ($fa_fs): diskutil repairVolume passes and mounts it again" fa_cli repairVolume "$fa_part"
+      ;;
+  esac
+  if [ -z "${du_abort:-}" ] && [ -f /usr/share/mip/loader.dylib ]; then
+    check "First Aid Verify on a fresh volume ($fa_fs): Disk Utility's Verify Disk passes and mounts it again" fa_gui "$fa_part" "$fa_label"
+  fi
+  unmount_clean "$fa_part" "$(info "$fa_part" 'Mount Point')" > /dev/null 2>&1 || true
   cleanup_disk
+}
+
+# spec: tests/erase-mavericks.sh run_first_aid_images -- each bundle's fsck_macfuse_<fs>, as First Aid runs it (root, the block device),
+#       on the images job's clean and damaged images (tests/lib/first-aid-images.sh): Verify exits 0 and 8, Repair fixes what it can,
+#       and a volume linuxfs has mounted is refused
+run_first_aid_images() {
+  fi_dir=$1
+  for fi_fs in ext4 f2fs ntfs btrfs apfs; do
+    fi_ck=/System/Library/Filesystems/macfuse_$fi_fs.fs/Contents/Resources/fsck_macfuse_$fi_fs
+    for fi_kind in clean bad; do
+      fi_img=$W/fa-$fi_fs-$fi_kind.img
+      case $fi_kind in clean) fi_gz=$fi_dir/fa-$fi_fs.img.gz ;; bad) fi_gz=$fi_dir/fa-$fi_fs-bad.img.gz ;; esac
+      gzip -dc "$fi_gz" > "$fi_img" || { notok "First Aid ($fi_fs): cannot unpack $fi_gz"; continue; }
+      attach_nomount "$fi_img" || { notok "First Aid ($fi_fs): cannot attach $fi_kind image"; rm -f "$fi_img"; continue; }
+      fi_rc=0
+      bounded 3000 sudo -n "$fi_ck" -n "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fi_rc=$?
+      case $fi_kind in clean) fi_want=0 ;; bad) fi_want=8 ;; esac
+      check "First Aid ($fi_fs): fsck_macfuse_$fi_fs -n on a $fi_kind volume exits $fi_want (rc $fi_rc: $(tail -n 2 "$W/fa.out" | tr '\n' ' '))" [ "$fi_rc" = "$fi_want" ]
+      if [ "$fi_kind" = bad ]; then
+        fi_rc=0
+        bounded 3000 sudo -n "$fi_ck" -y "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fi_rc=$?
+        case $fi_fs in
+          btrfs|apfs)
+            check "First Aid ($fi_fs): fsck_macfuse_$fi_fs -y has no repair, exits 8 and says why (rc $fi_rc: $(tail -n 1 "$W/fa.out"))" \
+              sh -c '[ "$1" = 8 ] && grep -q "no repair\|not safe" "$2"' _ "$fi_rc" "$W/fa.out" ;;
+          *)
+            check "First Aid ($fi_fs): fsck_macfuse_$fi_fs -y repairs the damaged volume (rc $fi_rc: $(tail -n 2 "$W/fa.out" | tr '\n' ' '))" [ "$fi_rc" = 0 ]
+            fi_rc=0
+            bounded 3000 sudo -n "$fi_ck" -n "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fi_rc=$?
+            check "First Aid ($fi_fs): and -n then exits 0 (rc $fi_rc: $(tail -n 2 "$W/fa.out" | tr '\n' ' '))" [ "$fi_rc" = 0 ] ;;
+        esac
+      fi
+      cleanup_disk
+      rm -f "$fi_img"
+    done
+  done
+  fi_img=$W/fa-ext4-mounted.img
+  gzip -dc "$fi_dir/fa-ext4.img.gz" > "$fi_img" || { notok "First Aid: cannot unpack the ext4 image"; return 0; }
+  if attach_nomount "$fi_img" && bounded 600 diskutil mount "/dev/$disk" > /dev/null 2>&1 && da_wait_dev "$disk" 300 > /dev/null; then
+    fi_rc=0
+    bounded 3000 sudo -n /System/Library/Filesystems/macfuse_ext4.fs/Contents/Resources/fsck_macfuse_ext4 -n "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fi_rc=$?
+    check "First Aid (ext4): a volume linuxfs has mounted is refused with exit 8, and says so (rc $fi_rc: $(cat "$W/fa.out"))" \
+      sh -c '[ "$1" = 8 ] && grep -q "it is mounted" "$2"' _ "$fi_rc" "$W/fa.out"
+    unmount_clean "$disk" "$mp" > /dev/null 2>&1 || true
+  else
+    notok "First Aid (ext4): cannot attach and mount the clean ext4 image"
+  fi
+  cleanup_disk
+  rm -f "$fi_img"
 }
 
 rm -rf "$W"
@@ -1802,7 +1803,6 @@ if defaults read dev.mavergreen.linuxfs APFSWrite > /dev/null 2>&1; then
 fi
 
 check "create ${SCRATCH_MB}m disposable raw scratch disk image" bounded 600 mkfile "${SCRATCH_MB}m" "$SCRATCH" || die "cannot create scratch image"
-if [ "${LINUXFS_FA_SPIKE:-0}" = 1 ]; then fa_spike; finish; fi
 
 for fs in ext4 ntfs f2fs btrfs apfs; do
   check "disk-image GPT ($fs): eraseDisk, auto-mount, rw/ro, export" run_scheme_case gpt image GPT "$fs" ""
@@ -1922,6 +1922,14 @@ run_f2fs_size_refusal() {
   bounded 300 hdiutil detach -force "/dev/$fz_disk" > /dev/null 2>&1 || true
   rm -f "$fz_img"
 }
+
+du_write_scripts > /dev/null 2>&1 && fa_write_scripts || notok "First Aid: cannot write its AppleScripts"
+for fs in ext4 ntfs f2fs btrfs apfs; do
+  run_first_aid "$fs"
+done
+if [ -n "${LINUXFS_FA_IMAGES:-}" ]; then
+  run_first_aid_images "$LINUXFS_FA_IMAGES"
+fi
 
 run_safety_refusals
 run_f2fs_size_refusal
