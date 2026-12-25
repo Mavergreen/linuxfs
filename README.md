@@ -61,6 +61,12 @@ restricts third-party names to 1–11 uppercase ASCII characters without spaces,
 3. Check the target in the confirmation dialog. Cancel if it names the entire
    disk when you intended to erase a partition.
 
+### Renaming a volume
+
+Rename a volume in Finder, as you would any other. In Terminal, `diskutil rename` takes only 1–11 uppercase ASCII
+characters, without spaces, for a linuxfs volume: Mavericks' own rule for third-party filesystems.
+[More on renaming](docs/DETAILS.md#renaming-a-volume).
+
 ### Encrypted APFS
 
 Connecting one shows the Mac's own password dialog.

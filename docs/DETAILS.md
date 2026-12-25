@@ -257,16 +257,19 @@ copyrighted by Larry Ewing and Simon Budig. Their notice is in `art/README`, whi
 
 ## Renaming a volume
 
-Rename an ext4, btrfs, XFS, F2FS, NTFS or APFS volume that linuxfs mounted read-write as you would any other, in Finder or
-with `diskutil rename`. The new name is written into the filesystem as its label, the same one Linux's `e2label`,
+Rename an ext4, btrfs, XFS, F2FS, NTFS or APFS volume that linuxfs mounted read-write in Finder, as you would any
+other. The new name is written into the filesystem as its label, the same one Linux's `e2label`,
 `btrfs filesystem label` or `ntfslabel` sets (on APFS, the volume's name), so Linux shows it too and it stays after an
 eject. Finder takes the names Disk Utility with MIP takes ("Volume naming and MIP"; XFS: 12 bytes; exFAT, mounted
 with the CLI: 11 UTF-16 units and NTFS's characters) and refuses any other: the volume keeps its name, and Finder says
 "The name "a,b" can't be used. Try using a name with fewer characters, or with no punctuation marks.", for a name too
 long as for a character the filesystem or a mount would not keep (`, : / = \`, a control character, a leading dot; on NTFS
-and exFAT also `" * < > ? |`). A script's `set name of disk` gets error -37. `diskutil rename` takes only 1 to 11
-printable uppercase ASCII characters, no spaces, Mavericks' own rule for third-party filesystems, as for
-`diskutil eraseVolume`. A read-only volume (APFS with `APFSWrite` off, or encrypted) cannot be renamed.
+and exFAT also `" * < > ? |`). A script's `set name of disk` gets error -37.
+
+In Terminal, `diskutil rename` takes only 1 to 11 printable uppercase ASCII characters, no spaces, for a linuxfs
+volume: Mavericks' own rule for third-party filesystems, as for `diskutil eraseVolume`. For any other name, use Finder.
+
+A read-only volume (APFS with `APFSWrite` off, or encrypted) cannot be renamed.
 
 ## Preferences
 
