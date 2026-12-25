@@ -58,8 +58,8 @@ maps `Linux` to Basic Data on GPT (still probed and mounted by `linuxfs` and
 Linux), `0x83` (`Linux`) on MBR, and `Apple_UNIX_SVR2` on APM (the type Linux
 uses on APM disks; `linuxfs` probes it). The table gives the limits
 registered with Mavericks. Individual formatters may
-reject a device within those limits. XFS remains mount-only. Erase adds no
-Verify or Repair support.
+reject a device within those limits. XFS remains mount-only. For Verify and
+Repair, see [First Aid](#first-aid).
 
 ### Volume naming and MIP
 
@@ -186,7 +186,46 @@ physical USB flash drive and MIP installed:
 
 The version files under `components/` pin the sources and checksums for e2fsprogs,
 ntfs-3g, f2fs-tools, btrfs-progs and apfsprogs. `build/build-formatters.sh` builds
-the formatters. Each filesystem bundle includes its upstream license and notices.
+the formatters and the [First Aid](#first-aid) checkers. Each filesystem bundle
+includes its upstream license and notices.
+
+## First Aid
+
+Disk Utility's First Aid and `diskutil verifyVolume` / `repairVolume` work on
+ext4, NTFS, F2FS, btrfs and APFS volumes. Each bundle's `fsck_macfuse_<fs>` runs the
+filesystem's own checker:
+
+| Filesystem | Verify | Repair |
+| --- | --- | --- |
+| ext4 | `e2fsck -f -n` | `e2fsck -f -y` |
+| F2FS | `fsck.f2fs -f --dry-run` | `fsck.f2fs -f -y` |
+| NTFS | `ntfsfix -n` | `ntfsfix`: it fixes only basic damage; run `chkdsk` on Windows to check the volume fully |
+| btrfs | `btrfs check --readonly` | none: `btrfs check --repair` is not safe; use a Linux machine |
+| APFS | `apfsck` | none: apfsprogs has no repair; use OS X 10.13 or later |
+| XFS | none yet | none yet |
+
+`fsck_macfuse_<fs>` exits 0 when the volume is clean or was repaired, and 8 when
+problems remain or the filesystem has no repair, with a one-line reason. Disk
+Utility then reports that the disk needs repair. Measured on Linux with the pinned
+tools on clean and damaged images (`tests/lib/first-aid-images.sh`):
+
+- `e2fsck -f -n` exits 4 on damage; `-f -y` exits 1 (fixed), after which Verify exits 0.
+- `fsck.f2fs -f --dry-run` exits 1 on damage and writes nothing; without `-f`
+  it exits 4. `-f -y` exits 1 (fixed). `-n` is not an f2fs option.
+- `ntfsfix -n` exits 1 on a damaged `$MFTMirr`; `ntfsfix` fixes it.
+- `btrfs check --readonly` and `apfsck` exit 1 on damage.
+
+Before the checker runs, Disk Utility and `diskutil` unmount the volume, then
+mount it again afterwards. They pass the block device (`/dev/diskNsM`);
+`fsck_macfuse_<fs>` checks the raw device (`/dev/rdiskNsM`). (Measured on 10.9.5
+in CI run 51764827149, job 160034553193, with a stub checker:
+`FSLiveVerificationArguments` changed nothing, so linuxfs registers none.)
+
+`fsck_macfuse_<fs>` refuses, with exit 8 and a reason, to check a volume that is
+still mounted, a device another program has open (including the whole disk it
+is on), or a device that overlaps the startup volume. It also refuses when its
+checker is missing or not owned by root alone. A checker opens the device through
+the same admission as Erase, minus the wipe.
 
 ## Spotlight and fsevents
 

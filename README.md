@@ -59,6 +59,12 @@ Mavericks' own rule: 1–11 uppercase ASCII characters without spaces. See
 3. Check the target in the confirmation dialog. Cancel if it names the entire
    disk when you intended to erase a partition.
 
+### First Aid
+
+Disk Utility's **First Aid** verifies ext4, NTFS, F2FS, btrfs and APFS volumes,
+and repairs ext4, F2FS and basic NTFS damage. For btrfs or APFS repair, use Linux
+or a newer macOS. [More on First Aid](docs/DETAILS.md#first-aid).
+
 ### Renaming a volume
 
 Rename a volume in Finder, as you would any other. In Terminal, `diskutil rename` takes only 1–11 uppercase ASCII
