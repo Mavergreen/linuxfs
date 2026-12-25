@@ -947,7 +947,9 @@ int media_darwin_checker_file(const char *path, int flags, mode_t mode)
 	if (!path) { errno = EINVAL; return -1; }
 	if (!disk_name(path, 0) && !disk_name(path, 1)) return open(path, flags, mode);
 	if ((flags & (O_TRUNC | O_CREAT)) || (acc != O_RDONLY && acc != O_RDWR)) { errno = EINVAL; return -1; }
-	fd = open(path, (flags & ~(O_SHLOCK | O_EXLOCK | O_EXCL)) | O_NOFOLLOW | O_NONBLOCK | (acc == O_RDWR ? O_EXLOCK : 0));
+	/* platform: 10.9 refuses fcntl(F_SETFL) clearing O_NONBLOCK on /dev/rdisk (CI run 51776233394, job 160072109352: "cannot clear
+	 * O_NONBLOCK"), so a writer keeps it, as the formatter's does; a reader takes no lock and so needs none */
+	fd = open(path, (flags & ~(O_SHLOCK | O_EXLOCK | O_EXCL | O_NONBLOCK)) | O_NOFOLLOW | (acc == O_RDWR ? O_EXLOCK | O_NONBLOCK : 0));
 	if (fd < 0) {
 		err = errno;
 		if (err == EAGAIN || err == EWOULDBLOCK)
@@ -968,8 +970,8 @@ int media_darwin_checker_file(const char *path, int flags, mode_t mode)
 		why = ov == MEDIA_OVERLAP ? "overlaps startup volume" : "cannot verify startup volume";
 	else if ((ov = mount_overlap(fd, path, 0)) != MEDIA_DISJOINT)
 		why = ov == MEDIA_OVERLAP ? "device or backing extent is mounted" : "cannot verify mounted volumes";
-	if (why || fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK) < 0) {
-		fprintf(stderr, "linuxfs checker: refusing %s: %s\n", path, why ? why : "cannot clear O_NONBLOCK");
+	if (why) {
+		fprintf(stderr, "linuxfs checker: refusing %s: %s\n", path, why);
 		close(fd);
 		errno = EBUSY;
 		return -1;

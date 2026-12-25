@@ -8,7 +8,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -502,13 +501,6 @@ static int fake_lstat(const char *path, struct stat *st)
 static int fake_fcntl(int fd, int cmd, ...)
 {
 	if (fd < 3 || fd >= MAX_FDS || !fds[fd].used) { errno = EBADF; return -1; }
-	if (cmd == F_SETFL) {
-		va_list ap;
-		va_start(ap, cmd);
-		fds[fd].flags = va_arg(ap, int);
-		va_end(ap);
-		return 0;
-	}
 	assert(cmd == F_GETFL);
 	return fds[fd].flags;
 }
@@ -1156,7 +1148,7 @@ static void test_formatter_file_wipes_first_writer_once(void)
 }
 
 /* spec: tools/media-darwin.c media_darwin_checker_file -- First Aid's checkers get the formatter's admission without its wipe:
- * read-only opens take no lock, read-write ones O_EXLOCK without retrying, and the startup volume or a mounted one is refused. */
+ * read-only opens take no lock, read-write ones O_EXLOCK (and keep O_NONBLOCK) without retrying, and the startup volume or a mounted one is refused. */
 static void test_checker_file_admits_without_writing(void)
 {
 	int fd;
@@ -1171,7 +1163,7 @@ static void test_checker_file_admits_without_writing(void)
 	assert(fd >= 3 && !(fds[fd].flags & (O_EXLOCK | O_NONBLOCK)) && (fds[fd].flags & O_NOFOLLOW));
 	fake_close(fd);
 	fd = media_darwin_checker_file("/dev/rdisk1s1", O_RDWR, 0);
-	assert(fd >= 3 && (fds[fd].flags & O_EXLOCK) && !(fds[fd].flags & O_NONBLOCK));
+	assert(fd >= 3 && (fds[fd].flags & O_EXLOCK) && (fds[fd].flags & O_NONBLOCK));
 	fake_close(fd);
 	assert(!pwrite_calls && !fsync_calls);
 
