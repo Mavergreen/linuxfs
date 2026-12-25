@@ -967,50 +967,60 @@ static const char *checker_disk_refused(int fd, const char *path, const struct m
 	return NULL;
 }
 
+static int checker_refuse(int fd, const char *path, const char *why, int err)
+{
+	fprintf(stderr, "linuxfs checker: refusing %s: %s\n", path, why);
+	if (fd >= 0) close(fd);
+	errno = err;
+	return -1;
+}
+
+static int checker_open(const char *path, int flags)
+{
+	int fd = open(path, flags | O_NOFOLLOW), err = errno;
+
+	if (fd >= 0) return fd;
+	if (err == EAGAIN || err == EWOULDBLOCK) {
+		fprintf(stderr, "linuxfs checker: refusing %s: a linuxfs formatter or checker has it\n", path);
+		err = EBUSY;
+	} else
+		fprintf(stderr, "linuxfs checker: cannot open %s: %s\n", path, strerror(err));
+	errno = err;
+	return -1;
+}
+
 int media_darwin_checker_file(const char *path, int flags, mode_t mode)
 {
-	const char *only = getenv(MEDIA_CHECKER_DEVICE), *why = NULL;
-	struct media_node n;
+	const char *only = getenv(MEDIA_CHECKER_DEVICE), *why;
+	struct media_node before, held;
 	struct stat st;
-	int fd, err = EPERM, disk, acc = flags & O_ACCMODE;
+	int fd, err, disk, acc = flags & O_ACCMODE;
 
 	(void)mode;
 	if (!path || (flags & (O_TRUNC | O_CREAT)) || (acc != O_RDONLY && acc != O_RDWR)) { errno = EINVAL; return -1; }
 	disk = disk_name(path, 0) || disk_name(path, 1);
-	if (!only || strcmp(path, only) != 0) why = "it is not the device being checked";
-	else if (!disk && geteuid() == 0) why = "it is not a disk";
-	if (why) {
-		fprintf(stderr, "linuxfs checker: refusing %s: %s\n", path, why);
-		errno = err;
-		return -1;
-	}
-	/* platform: 10.9 refuses fcntl(F_SETFL) clearing O_NONBLOCK on /dev/rdisk (CI run 51776233394, job 160072109352: "cannot clear
-	 * O_NONBLOCK"), so a writer keeps it, as the formatter's does; a reader takes no lock and so needs none */
-	fd = open(path, (flags & ~(O_SHLOCK | O_EXLOCK | O_EXCL | O_NONBLOCK)) | O_NOFOLLOW |
-	    (disk && acc == O_RDWR ? O_EXLOCK | O_NONBLOCK : 0));
-	if (fd < 0) {
-		err = errno;
-		if (err == EAGAIN || err == EWOULDBLOCK)
-			fprintf(stderr, "linuxfs checker: refusing %s: a linuxfs formatter or checker has it\n", path);
-		else
-			fprintf(stderr, "linuxfs checker: cannot open %s: %s\n", path, strerror(err));
-		errno = err == EAGAIN || err == EWOULDBLOCK ? EBUSY : err;
-		return -1;
-	}
+	if (!only || strcmp(path, only) != 0) return checker_refuse(-1, path, "it is not the device being checked", EPERM);
+	if (!disk && geteuid() == 0) return checker_refuse(-1, path, "it is not a disk", EPERM);
+	flags &= ~(O_SHLOCK | O_EXLOCK | O_EXCL | O_NONBLOCK);
 	if (!disk) {
-		err = ENOTSUP;
-		if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) why = "it is not a regular file";
-	} else if (!extent(fd, path, &n)) {
-		err = ENOTSUP;
-		why = "unsupported or unresolved device";
-	} else
-		why = checker_disk_refused(fd, path, &n, &err);
-	if (why) {
-		fprintf(stderr, "linuxfs checker: refusing %s: %s\n", path, why);
-		close(fd);
-		errno = err;
-		return -1;
+		if ((fd = checker_open(path, flags)) < 0) return -1;
+		if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) return checker_refuse(fd, path, "it is not a regular file", ENOTSUP);
+		return fd;
 	}
-	if (disk) checker_expected = n;
+	/* platform: judged through a read-only descriptor before any read-write open, as the formatter does: on 10.9.5 a partitioned whole
+	 * disk judged after its read-write open was admitted (CI run 51843749903, Erase job 160287880913, case 85) */
+	if ((fd = checker_open(path, (flags & ~O_ACCMODE) | O_RDONLY)) < 0) return -1;
+	if (!extent(fd, path, &before)) return checker_refuse(fd, path, "unsupported or unresolved device", ENOTSUP);
+	if ((why = checker_disk_refused(fd, path, &before, &err))) return checker_refuse(fd, path, why, err);
+	if (acc == O_RDWR) {
+		close(fd);
+		/* platform: 10.9 refuses fcntl(F_SETFL) clearing O_NONBLOCK on /dev/rdisk (CI run 51776233394, job 160072109352: "cannot
+		 * clear O_NONBLOCK"), so a writer keeps it, as the formatter's does; a reader takes no lock and so needs none */
+		if ((fd = checker_open(path, flags | O_EXLOCK | O_NONBLOCK)) < 0) return -1;
+		if (!extent(fd, path, &held) || !same_node(before, held))
+			return checker_refuse(fd, path, "device changed during open", EBUSY);
+		if ((why = checker_disk_refused(fd, path, &held, &err))) return checker_refuse(fd, path, why, err);
+	}
+	checker_expected = before;
 	return fd;
 }

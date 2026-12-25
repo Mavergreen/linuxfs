@@ -152,18 +152,39 @@
  		return 0;
 --- a/e2fsck/unix.c
 +++ b/e2fsck/unix.c
-@@ -55,6 +55,10 @@
+@@ -55,6 +55,21 @@
  #include "support/devname.h"
  #include "e2fsck.h"
  #include "problem.h"
 +#ifdef LINUXFS_CHECKER_MEDIA_GUARD
 +#include "uuid/uuid.h"
 +extern int linuxfs_io_failed;
++
++/* upstream leaves by exit(1) on some failures, and 1 is also "corrected": only a run that reached main's end may say so */
++static int linuxfs_finished;
++
++static void linuxfs_unfinished(void)
++{
++	if (!linuxfs_finished) {
++		fflush(NULL);
++		_exit(FSCK_ERROR);
++	}
++}
 +#endif
  #include "jfs_user.h"
  #include "../version.h"
  
-@@ -1708,6 +1712,13 @@
+@@ -1418,6 +1433,9 @@
+ 	enum quota_type qtype;
+ 	struct ext2fs_journal_params jparams;
+ 
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++	atexit(linuxfs_unfinished);
++#endif
+ 	clear_problem_context(&pctx);
+ 	sigcatcher_setup();
+ #ifdef MTRACE
+@@ -1708,6 +1726,13 @@
  	ctx->fs = fs;
  	fs->now = ctx->now;
  	sb = fs->super;
@@ -177,7 +198,7 @@
  
  	if (sb->s_rev_level > E2FSCK_CURRENT_REV) {
  		com_err(ctx->program_name, EXT2_ET_REV_TOO_HIGH,
-@@ -2166,7 +2177,12 @@
+@@ -2166,7 +2191,12 @@
  
  	print_resource_track(ctx, NULL, &ctx->global_rtrack, ctx->fs->io);
  
@@ -190,3 +211,12 @@
  	free(ctx->journal_name);
  
  	if (ctx->logf)
+@@ -2174,5 +2204,8 @@
+ 	e2fsck_free_context(ctx);
+ 	remove_error_table(&et_ext2_error_table);
+ 	remove_error_table(&et_prof_error_table);
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++	linuxfs_finished = 1;
++#endif
+ 	return exit_value;
+ }

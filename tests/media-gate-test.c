@@ -469,6 +469,9 @@ static int fake_open(const char *path, int flags, ...)
 			fds[i].flags = flags;
 			fds[i].node = n;
 			fds[i].is_raw = is_raw;
+			/* platform: on 10.9.5 a partitioned whole disk was admitted, and read, once it was open read-write (CI run
+			 * 51843749903, Erase job 160287880913, case 85): modelled as that open making it look like a leaf */
+			if ((flags & O_ACCMODE) == O_RDWR && nodes[n].whole) nodes[n].leaf = 1;
 			return i;
 		}
 	}

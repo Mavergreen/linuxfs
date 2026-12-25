@@ -1,7 +1,7 @@
 /* spec: tests/fs-test.sh First Aid -- inserted (DYLD_INSERT_LIBRARIES) into a checker or the drop build to make a system call fail.
  * IOF_FILE: the file watched. IOF_OP (read or write) of any byte of [IOF_OFF, IOF_OFF + IOF_LEN) in it fails with EIO, IOF_COUNT
  * times (0: every time). IOF_LOG gets "failed read|write OFF LEN", "write OFF LEN in" for a write there that went ahead, and
- * "open rw" for each read-write open of it. IOF_PROC makes libproc's scan fail part-way: list (the second proc_listallpids), fds
+ * "open rw" for each read-write open of it. IOF_OPENS: opens of it after that many fail with EBUSY, logged "failed open". IOF_PROC makes libproc's scan fail part-way: list (the second proc_listallpids), fds
  * (a second PROC_PIDLISTFDS) or fd (a proc_pidfdinfo). */
 #include <errno.h>
 #include <fcntl.h>
@@ -70,6 +70,7 @@ static ssize_t my_write(int fd, const void *b, size_t n) { return fails("write",
 
 static int my_open(const char *path, int flags, ...)
 {
+	static int opens;
 	va_list ap;
 	mode_t mode = 0;
 	int fd;
@@ -80,6 +81,12 @@ static int my_open(const char *path, int flags, ...)
 		va_end(ap);
 	}
 	fd = open(path, flags, mode);
+	if (fd >= 0 && getenv("IOF_OPENS") && watched(fd) && opens++ >= atoi(getenv("IOF_OPENS"))) {
+		note("failed open", 0, -1, "");
+		close(fd);
+		errno = EBUSY;
+		return -1;
+	}
 	if (fd >= 0 && (flags & O_ACCMODE) == O_RDWR && watched(fd))
 		note("open rw", 0, -1, "");
 	return fd;

@@ -1737,7 +1737,7 @@ run_first_aid() {
     for fa_flag in -n -y; do
       fa_rc=0
       bounded 3000 sudo -n /System/Library/Filesystems/macfuse_ext4.fs/Contents/Resources/fsck_macfuse_ext4 $fa_flag "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fa_rc=$?
-      check "First Aid (ext4): fsck_macfuse_ext4 $fa_flag refuses a partitioned whole disk (rc $fa_rc: $(tail -n 4 "$W/fa.out" | tr '\n' ' '))" \
+      check "First Aid (ext4): fsck_macfuse_ext4 $fa_flag refuses a partitioned whole disk (rc $fa_rc: $(grep 'linuxfs checker' "$W/fa.out" | tr '\n' ' '))" \
         sh -c '[ "$1" = 8 ] && grep -q "whole disk has partitions" "$2"' _ "$fa_rc" "$W/fa.out"
     done
   fi

@@ -1269,6 +1269,21 @@ for op in read write; do
 done
 ( fault read "$D/fa-ext4.img" "$ioff" "$ilen"; real ext4 VERIFY "$D/fa-ext4.img" ); rc=$?
 [ $((rc & 8)) = 8 ]; ok $? "e2fsck -n: a read error ends with 8 too (rc $rc: $(said))"
+# spec: patches/formatters/e2fsprogs-media-guard.patch linuxfs_unfinished -- e2fsck exits 1, its "corrected", from upstream's exit(1) when the
+#       device cannot be opened again: a run that did not reach its end is 8 (CI run 51843749903 said "repaired")
+head -c 16777216 /dev/zero > "$D/fa-zero.img"
+for i in zero ext4-io f2fs-io; do
+  case $i in f2fs-io) f=f2fs ;; *) f=ext4 ;; esac
+  hits=0 wrong=
+  for k in 0 1 2 3 4 5 6 7 8; do
+    cp "$D/fa-$i.img" "$D/fa-io.img"
+    ( DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_FILE=$D/fa-io.img IOF_OPENS=$k IOF_LOG=$D/iof.log; export DYLD_INSERT_LIBRARIES IOF_FILE IOF_OPENS IOF_LOG
+      : > "$IOF_LOG"; real $f REPAIR "$D/fa-io.img" ); rc=$?
+    grep -q '^failed open' "$D/iof.log" || continue
+    hits=$((hits + 1)); case $rc in 0|1|2) wrong="$wrong $k:$rc" ;; esac
+  done
+  [ $hits -gt 0 ] && [ -z "$wrong" ]; ok $? "$f: Repair of $i.img whose device stops opening is never 'repaired' ($hits runs; opens allowed:exit wrong:$wrong)"
+done
 # spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Minor 4 -- ntfsfix -n whose first mount fails (one failed read) mounts again
 ( fault read "$D/fa-ntfs.img" 0 1048576 1; real ntfs VERIFY "$D/fa-ntfs.img" ); rc=$?
 grep -q '^failed read' "$D/iof.log" && grep -q 'Attempting to correct errors' "$FA/out" && ! grep -q '^open rw' "$D/iof.log"
