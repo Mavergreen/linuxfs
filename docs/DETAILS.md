@@ -88,7 +88,8 @@ differently (`-` for the five characters, the dot dropped) and cuts a name at 20
 made elsewhere keeps whatever label it has; only how the Mac shows it changes.
 
 `diskutil` on the command line (`diskutil eraseDisk` / `diskutil eraseVolume`)
-keeps DiskManagement's 1–11 uppercase rule; invoking a bundle's `newfs_linuxfs_<fs>` wrapper
+keeps DiskManagement's 1–11 uppercase rule (with MIP installed: measured for `diskutil rename`
+by `tests/smoke-mavericks.sh` `da_rename_refused`, UNVERIFIED for erase); invoking a bundle's `newfs_linuxfs_<fs>` wrapper
 directly uses the native rules above (with `LC_ALL=C` UTF-8 handling), except
 that rejecting a leading `.` is enforced by Disk Utility / the MIP bundle (not
 by `newfs_linuxfs_<fs>` when invoked directly).
@@ -268,7 +269,8 @@ long as for a character the filesystem or a mount would not keep (`, : / = \`, a
 and exFAT also `" * < > ? |`). A script's `set name of disk` gets error -37.
 
 In Terminal, `diskutil rename` takes only 1 to 11 printable uppercase ASCII characters, no spaces, for a linuxfs
-volume: Mavericks' own rule for third-party filesystems, as for `diskutil eraseVolume`. For any other name, use Finder.
+volume, with MIP installed or not (`tests/smoke-mavericks.sh` `da_rename_refused` measures "rn lower" refused with MIP): Mavericks'
+own rule for third-party filesystems, as for `diskutil eraseVolume`. For any other name, use Finder.
 
 A read-only volume (APFS with `APFSWrite` off, or encrypted) cannot be renamed.
 

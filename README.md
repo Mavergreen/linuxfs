@@ -62,7 +62,7 @@ Mavericks' own rule: 1–11 uppercase ASCII characters without spaces. See
 ### Renaming a volume
 
 Rename a volume in Finder, as you would any other. In Terminal, `diskutil rename` takes only 1–11 uppercase ASCII
-characters, without spaces, for a linuxfs volume: Mavericks' own rule for third-party filesystems.
+characters, without spaces, for a linuxfs volume, even with MIP: Mavericks' own rule for third-party filesystems.
 [More on renaming](docs/DETAILS.md#renaming-a-volume).
 
 ### Encrypted APFS

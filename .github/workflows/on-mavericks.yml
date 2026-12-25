@@ -126,9 +126,9 @@ jobs:
           shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
           rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
           sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
-      # spec: tests/lib/mip.sh -- the pinned MIP.dmg, which linuxfs requires (packaging/preflight-hook)
+      # spec: tests/lib/mip-fetch.sh -- the pinned MIP.dmg, which linuxfs requires (packaging/preflight-hook)
       - name: The pinned MIP.dmg
-        run: sh tests/lib/mip.sh fetch deps/MIP.dmg
+        run: sh tests/lib/mip-fetch.sh deps/MIP.dmg
       # spec: tests/erase-mavericks.sh detect_usb_disk -- usb-disk-mb attaches a throwaway 640 MiB usb-storage disk (serial MVM-SCRATCH-USB, beside
       #       the OpenCore usb-storage image); LINUXFS_ERASE_REQUIRE_USB=1 makes its absence a failure, not a skipped USB matrix.
       - uses: Mavergreen/mavericks-vm@v1
@@ -148,7 +148,7 @@ jobs:
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
             sh deps/install.sh || exit 1
-            sh tests/lib/mip.sh install deps/MIP.dmg || exit 1
+            sh tests/lib/mip-install.sh deps/MIP.dmg || exit 1
             sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
             test -f /usr/share/mip/Bundles/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility || { echo "LinuxFSDiskUtility.bundle missing from /usr/share/mip/Bundles"; exit 1; }
             # spec: tests/lib/tcc-grant.sh -- System Events needs assistive access for the Disk Utility clicks
@@ -229,9 +229,9 @@ jobs:
           shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
           rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
           sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
-      # spec: tests/lib/mip.sh -- the pinned MIP.dmg, which linuxfs requires (packaging/preflight-hook)
+      # spec: tests/lib/mip-fetch.sh -- the pinned MIP.dmg, which linuxfs requires (packaging/preflight-hook)
       - name: The pinned MIP.dmg
-        run: sh tests/lib/mip.sh fetch deps/MIP.dmg
+        run: sh tests/lib/mip-fetch.sh deps/MIP.dmg
       - uses: Mavergreen/mavericks-vm@v1
         env:
           LINUXFS_VERSION: ${{ inputs.version }}
@@ -247,7 +247,7 @@ jobs:
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
             sh deps/install.sh || exit 1
-            sh tests/lib/mip.sh install deps/MIP.dmg || exit 1
+            sh tests/lib/mip-install.sh deps/MIP.dmg || exit 1
             sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
             # spec: tests/smoke-mavericks.sh finder_rename_refused -- the smoke part types a rename into Finder through System Events, which
             #       needs assistive access (tests/lib/tcc-grant.sh, as the Erase job), on that part only, so the census's guests stay as they were

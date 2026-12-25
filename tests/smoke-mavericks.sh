@@ -195,6 +195,16 @@ finder_copy() {
 }
 # spec: patches/lkl/0024-lklfuse-setvolname.patch -- DEV NAME: diskutil renames the mounted volume, and it and its mount point take NAME
 da_rename() { bounded 300 diskutil rename "$1" "$2" && [ "$(info "$1" 'Volume Name')" = "$2" ] && [ "$(info "$1" 'Mount Point')" = "/Volumes/$2" ]; }
+# spec: docs/DETAILS.md "Renaming a volume" -- DEV NAME: diskutil rename to NAME is refused and the Volume Name stays; diskutil's own
+#       words go in a measured: line. The smoke guest has MIP (on-mavericks.yml), so this measures the command line with MIP
+da_rename_refused() {
+  drr_was=$(info "$1" 'Volume Name')
+  if drr_out=$(bounded 300 diskutil rename "$1" "$2" 2>&1); then
+    echo "measured: diskutil rename to '$2' was accepted: $(printf '%s' "$drr_out" | tr '\n' ' ')"; return 1
+  fi
+  echo "measured: diskutil rename to '$2' was refused: $(printf '%s' "$drr_out" | tr '\n' ' ')"
+  [ "$(info "$1" 'Volume Name')" = "$drr_was" ]
+}
 # spec: patches/lkl/0024-lklfuse-setvolname.patch -- DEV OLD NAME: Finder, in the console session, renames disk OLD to NAME
 finder_rename() {
   bounded 120 "${AQUA:-/usr/local/bin/guest-macosx-aqua}" osascript -e "tell application \"Finder\" to set name of disk \"$2\" to \"$3\"" > /dev/null || return 1
@@ -907,6 +917,8 @@ da_cycle() {
     check "$tag: diskutil rename sets the filesystem's label ($rn), and the mount point follows" da_rename "$dev" "$rn"
     mp=$(info "$dev" 'Mount Point')
     if test "$nm" = ext4; then
+      check "$tag: diskutil rename to 'rn lower' is refused, with MIP installed, and the name stays $rn" da_rename_refused "$dev" "rn lower" &&
+        sed -n 's/^measured: /# /p' "$CK_LOG"
       check "$tag: Finder renames it (Fn ext4)" finder_rename "$dev" "$rn" "Fn ext4"; mp=$(info "$dev" 'Mount Point')
       # spec: tools/fsrules.c fsrules_label_ok -- a comma, and 17 bytes (ext4 takes 16)
       for rr in 'a,b' seventeen-bytes-x; do

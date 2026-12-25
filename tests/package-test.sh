@@ -142,14 +142,18 @@ if [ -x /usr/libexec/PlistBuddy ]; then
   printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>version</key><string>0.0.1</string></dict></plist>\n' \
     > "$r/usr/local/mavergreen/linuxfs/mavergreen.plist"
   echo old > "$r/usr/local/mavergreen/linuxfs/bin/linuxfs"
+  mkdir -p "$r/usr/local/bin"
+  printf '#!/bin/sh\necho "mavergreen $*" >> "%s"\n' "$T/kept.mavergreen" > "$r/usr/local/bin/mavergreen"
+  chmod 755 "$r/usr/local/bin/mavergreen"; rm -f "$T/kept.mavergreen"
   before="$(cd "$r" && find . | sort && cat usr/local/mavergreen/linuxfs/bin/linuxfs usr/local/mavergreen/linuxfs/mavergreen.plist)"
   if ROOT="$r" sh "$comp/Scripts/preinstall" "$pkg" "$r" "$r" "$r" > "$T/kept.out" 2>&1; then
     fail "preflight_refuses_without_mip_keeps_installed: the preinstall accepts a volume without MIP"
   else
     grep -qxF "$(mipmsg "$r")" "$T/kept.out" || fail "preflight_refuses_without_mip_keeps_installed: no MIP message: $(cat "$T/kept.out")"
   fi
-  after="$(cd "$r" && find . | sort && cat usr/local/mavergreen/linuxfs/bin/linuxfs usr/local/mavergreen/linuxfs/mavergreen.plist)"
+  after="$(cd "$r" && find . | sort && cat usr/local/mavergreen/linuxfs/bin/linuxfs usr/local/mavergreen/linuxfs/mavergreen.plist 2>&1 || :)"
   [ "$before" = "$after" ] || fail "preflight_refuses_without_mip_keeps_installed: the refused install changed the installed linuxfs"
+  [ ! -e "$T/kept.mavergreen" ] || fail "preflight_refuses_without_mip_keeps_installed: the refused install ran mavergreen: $(cat "$T/kept.mavergreen")"
 fi
 
 # spec: build/fs-bundles.sh, build/stage.sh -- six filesystem bundles DiskArbitration runs, and the .d directory the
