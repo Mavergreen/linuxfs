@@ -1147,7 +1147,10 @@ if gunzip -c "$IN/gpt-enc.img.gz" > "$W/gpt-enc.img"; then
   fi
   kcpw=
   if [ -n "$kc_ok" ]; then
+    bounded 600 "$AQUA" security find-generic-password -s dev.mavergreen.linuxfs -a "$UUID_PART" > "$W/kc-find.log" 2>&1; echo "# DEBUG find-generic-password rc=$? $(grep -v 'password:' "$W/kc-find.log" | tr '\n' ' ' | cut -c1-300)"
+    bounded 600 "$AQUA" security show-keychain-info login.keychain 2>&1 | sed 's/^/# DEBUG kc-info: /'
     if da_attach "$W/gpt-enc.img"; then
+      echo "# DEBUG partition UUID: $(diskutil info "$disk"s1 2> /dev/null | grep -i 'uuid' | tr '\n' ' ')"
       if da_wait 300; then
         ok "encrypted apfs: a plain attach mounts it at $mp with the keychain's password"
         bounded 600 "$AQUA" screencapture -x "$OUT/apfs-keychain.png" > /dev/null 2>&1
