@@ -1608,6 +1608,175 @@ run_safety_refusals() {
   cleanup_disk2
 }
 
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-brief.md Step 1 -- temporary First Aid spike
+fa_spike_stub() {
+  cat <<'STUB'
+#!/bin/sh
+L=/private/tmp/fa-spike.log
+dev=
+for a in "$@"; do dev=$a; done
+{
+  echo "=== $(date '+%H:%M:%S') argv0=$0 args=[$*] argc=$#"
+  echo "id: $(id)"
+  echo "ppid $PPID: $(ps -o pid=,ppid=,user=,command= -p "$PPID" 2>&1)"
+  gp=$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ')
+  [ -z "$gp" ] || echo "gppid $gp: $(ps -o pid=,ppid=,user=,command= -p "$gp" 2>&1)"
+  echo "cwd: $(pwd)"
+  echo "env: $(env | tr '\n' ' ')"
+  b=${dev#/dev/}; b=${b#r}
+  echo "mount for $b: $(mount | grep "/dev/$b " || echo none)"
+  echo "lklfuse: $(ps -axo pid=,user=,command= | grep '[l]klfuse' | head -n 3)"
+  [ "$(id -u)" != 0 ] || echo "lsof $dev: $(lsof "$dev" "/dev/$b" "/dev/r$b" 2>&1 | head -n 10)"
+  echo "stdin: $(ls -l /dev/fd/0 2>&1) tty: $(tty 2>&1)"
+} >> "$L" 2>&1
+chmod 666 "$L" 2>/dev/null
+case "$1" in -q) exit 0 ;; esac
+echo "SPIKE stdout line one ($1)"
+echo "SPIKE stderr line one ($1)" >&2
+sleep 3
+rc=0
+[ ! -f /private/tmp/fa-spike-rc ] || rc=$(cat /private/tmp/fa-spike-rc)
+echo "exit $rc" >> "$L"
+exit "$rc"
+STUB
+}
+
+fa_spike_scripts() {
+  cat > "$W/fa-click.scpt" <<'OSA' || return 1
+on run argv
+  set lib to load script POSIX file (item 2 of argv)
+  set btn to item 1 of argv
+  tell application "Disk Utility" to activate
+  tell application "System Events" to tell process "Disk Utility" to set frontmost to true
+  tell lib to set tg to tabGroup()
+  tell application "System Events" to click radio button "First Aid" of tg
+  delay 1
+  tell lib to set tg to tabGroup()
+  tell lib to set b to findEl(tg, "AXButton", btn, true)
+  tell application "System Events" to click b
+  return "clicked " & btn
+end run
+OSA
+  cat > "$W/fa-state.scpt" <<'OSA' || return 1
+on run argv
+  set lib to load script POSIX file (item 2 of argv)
+  set btn to item 1 of argv
+  tell lib to set wi to mainWin()
+  tell lib to set tg to tabGroup()
+  set en to "?"
+  try
+    tell lib to set b to findEl(tg, "AXButton", btn, true)
+    tell application "System Events" to set en to (enabled of b) as text
+  end try
+  set sh to "no sheet"
+  tell application "System Events"
+    tell process "Disk Utility"
+      if exists sheet 1 of window wi then
+        set sh to "SHEET:"
+        set els to (get entire contents of sheet 1 of window wi)
+        repeat with i from 1 to (count of els)
+          try
+            set e to item i of els
+            set r to (role of e) as text
+            if r is "AXStaticText" or r is "AXButton" then set sh to sh & " [" & r & "] " & ((value of e) as text) & ((name of e) as text)
+          end try
+        end repeat
+      end if
+    end tell
+    set txt to ""
+    set els to (get entire contents of tg)
+    repeat with i from 1 to (count of els)
+      try
+        set e to item i of els
+        set r to (role of e) as text
+        if r is "AXTextArea" or r is "AXStaticText" then set txt to txt & " | " & ((value of e) as text)
+      end try
+    end repeat
+  end tell
+  return "enabled=" & en & " " & sh & " TEXT:" & txt
+end run
+OSA
+}
+
+# FA_RUN NAME BUTTON VOL IMAGE: clicks BUTTON on the First Aid tab, waits for it to be enabled again (or 180 s), logs state
+fa_gui() {
+  fg_name=$1 fg_btn=$2 fg_vol=$3 fg_img=$4
+  echo "##### GUI $fg_name: $fg_btn" >> /private/tmp/fa-spike.log
+  du_kill
+  du_launch || { echo "spike $fg_name: du_launch failed"; return 1; }
+  du_select_sidebar_row "$fg_vol" "$fg_img" volume || { echo "spike $fg_name: select failed"; return 1; }
+  bounded 300 "$AQUA" osascript "$W/fa-click.scpt" "$fg_btn" "$W/du-find.scpt" < /dev/null 2>&1
+  fg_i=0
+  while [ "$fg_i" -lt 90 ]; do
+    sleep 2
+    fg_i=$((fg_i + 1))
+    fg_s=$(bounded 300 "$AQUA" osascript "$W/fa-state.scpt" "$fg_btn" "$W/du-find.scpt" 2>&1 < /dev/null)
+    echo "t=$((fg_i * 2)) mounted=$(info "$part" Mounted) mp=$(info "$part" 'Mount Point') $fg_s" | tr '\r' '\n'
+    case $fg_i:$fg_s in [3-9]:enabled=true*|[1-9][0-9]:enabled=true*) break ;; esac
+  done
+  bounded 300 "$AQUA" screencapture -x "$OUT/fa-spike-$fg_name.png" > /dev/null 2>&1 || true
+  du_ui_dump "$OUT/fa-spike-$fg_name-ui.log" firstaid
+  echo "after GUI $fg_name: mounted=$(info "$part" Mounted) mp=$(info "$part" 'Mount Point'); mount: $(mount | grep "/dev/$part " || echo none)"
+  du_kill
+}
+
+fa_cli() {
+  echo "##### CLI $1: diskutil $2" >> /private/tmp/fa-spike.log
+  fc_rc=0
+  bounded 1800 diskutil "$2" "/dev/$part" > "$W/fa-cli.out" 2>&1 || fc_rc=$?
+  echo "CLI $1: diskutil $2 /dev/$part exit $fc_rc:"
+  sed 's/^/    /' "$W/fa-cli.out"
+  echo "after CLI $1: mounted=$(info "$part" Mounted) mp=$(info "$part" 'Mount Point')"
+  da_wait_dev "$part" 300 > /dev/null 2>&1 || echo "(not mounted again within 30 s)"
+}
+
+fa_spike() {
+  echo "# SPIKE: First Aid measurement"
+  r=/System/Library/Filesystems/macfuse_ext4.fs/Contents/Resources
+  pl=/System/Library/Filesystems/macfuse_ext4.fs/Contents/Info.plist
+  sudo -n rm -f /private/tmp/fa-spike.log /private/tmp/fa-spike-rc
+  : > /private/tmp/fa-spike.log; chmod 666 /private/tmp/fa-spike.log
+  fa_spike_stub > "$W/stub"
+  sudo -n install -m 755 -o root -g wheel "$W/stub" "$r/fsck_macfuse_ext4" || echo "stub install failed"
+  for k in "FSVerificationExecutable string fsck_macfuse_ext4" "FSVerificationArguments string -n" "FSRepairExecutable string fsck_macfuse_ext4" "FSRepairArguments string -y"; do
+    sudo -n /usr/libexec/PlistBuddy -c "Add :FSPersonalities:ext4:$k" "$pl" || echo "PlistBuddy Add $k failed"
+  done
+  sudo -n /usr/libexec/PlistBuddy -c "Print :FSPersonalities:ext4" "$pl"
+  attach_nomount "$SCRATCH" || { echo "spike: attach failed"; return 1; }
+  bounded 1200 diskutil eraseDisk ext4 FAEXT4 GPT "/dev/$disk" || { echo "spike: eraseDisk failed"; return 1; }
+  part=$(data_part_of "$disk")
+  da_wait_dev "$part" 300 || { echo "spike: no mount"; return 1; }
+  echo "volume /dev/$part on $mp"
+  du_write_scripts && fa_spike_scripts || { echo "spike: scripts"; return 1; }
+  img=${SCRATCH##*/}
+  echo "=========== A: no FSLiveVerificationArguments, stub exit 0"
+  fa_cli A-verify verifyVolume
+  fa_gui A-verify "Verify Disk" FAEXT4 "$img"
+  da_wait_dev "$part" 300 > /dev/null 2>&1 || echo "(not mounted 30 s after A-verify)"
+  fa_cli A-repair repairVolume
+  fa_gui A-repair "Repair Disk" FAEXT4 "$img"
+  da_wait_dev "$part" 300 > /dev/null 2>&1 || echo "(not mounted 30 s after A-repair)"
+  echo "=========== A8: stub exit 8"
+  echo 8 > /private/tmp/fa-spike-rc
+  fa_cli A8-verify verifyVolume
+  fa_gui A8-verify "Verify Disk" FAEXT4 "$img"
+  da_wait_dev "$part" 300 > /dev/null 2>&1 || echo "(not mounted 30 s after A8-verify)"
+  rm -f /private/tmp/fa-spike-rc
+  echo "=========== B: FSLiveVerificationArguments -l"
+  sudo -n /usr/libexec/PlistBuddy -c "Add :FSPersonalities:ext4:FSLiveVerificationArguments string -l" "$pl" || echo "PlistBuddy live failed"
+  fa_cli B-verify verifyVolume
+  fa_gui B-verify "Verify Disk" FAEXT4 "$img"
+  da_wait_dev "$part" 300 > /dev/null 2>&1 || echo "(not mounted 30 s after B-verify)"
+  echo "=========== C: unmounted volume, no live"
+  sudo -n /usr/libexec/PlistBuddy -c "Delete :FSPersonalities:ext4:FSLiveVerificationArguments" "$pl"
+  bounded 600 diskutil unmount "/dev/$part"
+  fa_cli C-verify verifyVolume
+  echo "=========== stub log"
+  cat /private/tmp/fa-spike.log
+  cp /private/tmp/fa-spike.log "$OUT/fa-spike.log"
+  cleanup_disk
+}
+
 rm -rf "$W"
 mkdir -p "$W" || exit 1
 CRASH0=$(crashes)
@@ -1633,6 +1802,7 @@ if defaults read dev.mavergreen.linuxfs APFSWrite > /dev/null 2>&1; then
 fi
 
 check "create ${SCRATCH_MB}m disposable raw scratch disk image" bounded 600 mkfile "${SCRATCH_MB}m" "$SCRATCH" || die "cannot create scratch image"
+if [ "${LINUXFS_FA_SPIKE:-0}" = 1 ]; then fa_spike; finish; fi
 
 for fs in ext4 ntfs f2fs btrfs apfs; do
   check "disk-image GPT ($fs): eraseDisk, auto-mount, rw/ro, export" run_scheme_case gpt image GPT "$fs" ""

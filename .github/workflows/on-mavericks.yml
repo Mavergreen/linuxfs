@@ -140,13 +140,14 @@ jobs:
           LINUXFS_ERASE_REQUIRE_MIP: '1'
           LINUXFS_ERASE_REQUIRE_USB: '1'
           LINUXFS_DISPOSABLE_GUEST: '1'
+          LINUXFS_FA_SPIKE: '1'
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
           usb-disk-mb: '640'
           aqua-session: 'true'
           copyback: 'true'
           debug-on-error: true
-          envs: 'LINUXFS_VERSION LINUXFS_ERASE_REQUIRE_MIP LINUXFS_ERASE_REQUIRE_USB LINUXFS_DISPOSABLE_GUEST'
+          envs: 'LINUXFS_VERSION LINUXFS_ERASE_REQUIRE_MIP LINUXFS_ERASE_REQUIRE_USB LINUXFS_DISPOSABLE_GUEST LINUXFS_FA_SPIKE'
           run: |
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
