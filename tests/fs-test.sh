@@ -39,6 +39,9 @@ plist() { printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><
 plist "$D/empty.plist" ""
 plist "$D/take.plist" "<key>NTFSTakeover</key><true/>"
 plist "$D/takestr.plist" "<key>NTFSTakeover</key><string>YES</string>"
+plist "$D/notake.plist" "<key>NTFSTakeover</key><false/>"
+plist "$D/notakestr.plist" "<key>NTFSTakeover</key><string>No</string>"
+plist "$D/notakeauto.plist" "<key>NTFSTakeover</key><false/><key>Automount</key><true/>"   # a stale Automount=true
 plist "$D/takeoff.plist" "<key>NTFSTakeover</key><true/><key>Automount</key><false/>"   # a stale Automount, from before it was dropped
 printf 'this is not a plist' > "$D/corrupt.plist"
 u() { # BIN ARGS... : the util with the test prefs (USERP, MACHP)
@@ -63,27 +66,40 @@ out=$(u macfuse_btrfs.util -k "$E"); rc=$?
 [ $rc = 254 ] && [ -z "$out" ]; ok $? "-k for another filesystem's disk exits 254"
 out=$(u macfuse_ntfs.util -k "$T"); rc=$?
 [ $rc = 254 ]; ok $? "-k on NTFS (no UUID) exits 254 (rc $rc)"
+# spec: tools/fsrules.c fsrules_default_prefs -- NTFSTakeover is on unless a preference turns it off
 u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
-[ $rc = 254 ]; ok $? "NTFS util with no prefs exits 254 (rc $rc)"
+[ $rc = 255 ]; ok $? "NTFS util with no prefs claims removable NTFS: NTFSTakeover is on by default (rc $rc)"
 USERP=$D/empty.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
-[ $rc = 254 ]; ok $? "NTFS util with a plist lacking NTFSTakeover exits 254 (rc $rc)"
+[ $rc = 255 ]; ok $? "NTFS util with a plist lacking NTFSTakeover claims it too (rc $rc)"
+USERP=$D/notake.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
+[ $rc = 254 ]; ok $? "NTFSTakeover=false: NTFS removable exits 254 (rc $rc)"
+USERP=$D/empty.plist MACHP=$D/notake.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
+[ $rc = 254 ]; ok $? "the machine's NTFSTakeover=false holds under a user plist lacking the key (rc $rc)"
+USERP=$D/take.plist MACHP=$D/notake.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
+[ $rc = 255 ]; ok $? "the user's NTFSTakeover=true wins over the machine's false (rc $rc)"
+u macfuse_ntfs.util -p "$T" fixed writable >/dev/null; rc=$?
+[ $rc = 254 ]; ok $? "by default a fixed NTFS disk is still Apple's: exits 254 (rc $rc)"
 out=$(USERP=$D/take.plist u macfuse_ntfs.util -p "$T" removable writable); rc=$?
 [ $rc = 255 ] && [ "$out" = Windows ]; ok $? "NTFSTakeover=true: NTFS removable exits 255, prints the label (rc $rc, '$out')"
-USERP=$D/takestr.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
+USERP=$D/takestr.plist MACHP=$D/notake.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
 [ $rc = 255 ]; ok $? "NTFSTakeover as the string YES counts (rc $rc)"
+USERP=$D/notakestr.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
+[ $rc = 254 ]; ok $? "NTFSTakeover as the string No counts as off (rc $rc)"
 USERP=$D/take.plist u macfuse_ntfs.util -p "$T" fixed writable >/dev/null; rc=$?
 [ $rc = 254 ]; ok $? "NTFSTakeover=true but fixed: exits 254 (rc $rc)"
-USERP=$D/takeoff.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
+USERP=$D/takeoff.plist MACHP=$D/notake.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
 [ $rc = 255 ]; ok $? "a stale Automount=false is not read: NTFSTakeover=true still claims (rc $rc)"
-USERP=$D/corrupt.plist MACHP=$D/take.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
-[ $rc = 255 ]; ok $? "a corrupt user plist counts as absent: the machine's NTFSTakeover=true holds (rc $rc)"
+USERP=$D/notakeauto.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
+[ $rc = 254 ]; ok $? "a stale Automount=true is not read: NTFSTakeover=false still declines (rc $rc)"
+USERP=$D/corrupt.plist MACHP=$D/notake.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
+[ $rc = 254 ]; ok $? "a corrupt user plist counts as absent: the machine's NTFSTakeover=false holds (rc $rc)"
 USERP=$D/empty.plist MACHP=$D/take.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
 [ $rc = 255 ]; ok $? "prefs fall back key by key: a user plist lacking the key leaves the machine's NTFSTakeover=true (rc $rc)"
 USERP=$D/missing.plist MACHP=$D/missing2.plist u macfuse_ext4.util -p "$E" removable writable >/dev/null; rc=$?
 [ $rc = 255 ]; ok $? "missing plists use the defaults: ext4 still claimed (rc $rc)"
 ln -sf "$D/take.plist" "$D/link.plist"
-USERP=$D/link.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
-[ $rc = 254 ]; ok $? "a symlinked user plist is refused, as absent (rc $rc)"
+USERP=$D/link.plist MACHP=$D/notake.plist u macfuse_ntfs.util -p "$T" removable writable >/dev/null; rc=$?
+[ $rc = 254 ]; ok $? "a symlinked user plist is refused, as absent: the machine's NTFSTakeover=false holds (rc $rc)"
 # spec: tools/fs.c util -- a stale Ignore:<LABEL> is not read: DiskArbitration applies /etc/fstab's noauto, per volume
 plist "$D/ign.plist" "<key>Ignore:my data</key><true/>"
 out=$(USERP=$D/ign.plist MACHP=$D/ign.plist u macfuse_ext4.util -p "$E" removable writable); rc=$?
@@ -653,6 +669,7 @@ EOP
 td=$(att ntfs-dirty.img); a=$(att apfs.img); ae=$(att apfs-enc.img); devs="$devs $td $a $ae"
 TD=${td#/dev/} A=${a#/dev/} AE=${ae#/dev/}
 plist "$D/apfswrite.plist" "<key>APFSWrite</key><true/>"
+plist "$D/apfsoff.plist" "<key>APFSWrite</key><false/>"
 plist "$D/readonly.plist" "<key>ReadOnly</key><true/>"
 fro() { # DEV WHAT [MACHINE-PREFS]: root's mount of DEV is read-only (rdonly, --ro), the device still opened read-write
   MACHP=${3:-} fplan "$F2" "/dev/$1" "$V/NAME" > "$M/plan" 2>&1; rc=$?
@@ -666,7 +683,8 @@ frw() { # DEV WHAT [MACHINE-PREFS]: root's mount of DEV is read-write
 }
 fro "$TD" "a dirty NTFS volume"
 frw "$T" "a clean NTFS volume"
-fro "$A" "APFS without APFSWrite"
+frw "$A" "APFS with no prefs: APFSWrite is on by default"
+fro "$A" "APFS with APFSWrite off" "$D/apfsoff.plist"
 frw "$A" "APFS with APFSWrite" "$D/apfswrite.plist"
 ! grep -q 'rdonly\|^argv --ro$' "$M/plan" || false; ok $? "and with APFSWrite set the plan has no rdonly for mount_macfuse and no --ro for the CLI: root is authoritative, the CLI takes ro from it alone"
 fro "$E" "the ReadOnly preference" "$D/readonly.plist"

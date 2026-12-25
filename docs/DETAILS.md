@@ -122,8 +122,8 @@ changed the partition map.
 To replace a volume, select its partition under the disk and verify the name in
 the confirmation dialog. For the command line, the format identifiers are
 `ext4`, `NTFS-linuxfs` and `F2FS`. The NTFS adapter uses the block device and
-leaves `NTFSTakeover` unchanged (macOS's built-in read-only NTFS driver stays
-the default). F2FS uses one device with discard disabled (`-t 0`). Before the
+leaves `NTFSTakeover` unchanged (on by default: linuxfs mounts the new
+volume when its disk is removable). F2FS uses one device with discard disabled (`-t 0`). Before the
 formatter writes, linuxfs zeroes the same stale superblock regions as the APFS
 and Btrfs formatters (below), so an old Btrfs volume cannot outlive the format
 and be mounted in place of the new one.
@@ -142,7 +142,7 @@ filesystem signatures do not confuse DiskArbitration. It builds the container
 and volume metadata in memory, replays the ordered journal with flushes on the
 held exclusive descriptor, and verifies only the emitted metadata blocks without
 scanning the entire partition. Creating a volume leaves `APFSWrite` unchanged
-(the default mount is read-only).
+(on by default: the new volume mounts read-write).
 
 ### Btrfs Erase
 
@@ -267,8 +267,9 @@ volume, cannot be renamed.
 
 ## Preferences
 
-`linuxfs prefs` shows them; `linuxfs prefs KEY on|off` sets one for you. Keys: `ReadOnly`, `NTFSTakeover` and
-`APFSWrite`. The mount program runs as root, so it reads your preferences
+`linuxfs prefs` shows them; `linuxfs prefs KEY on|off` sets one for you. Keys: `ReadOnly` (off by default),
+`NTFSTakeover` (on: NTFS on removable disks is linuxfs's) and `APFSWrite` (on: APFS mounts read-write, but never an
+encrypted or Fusion volume). The mount program runs as root, so it reads your preferences
 (`~/Library/Preferences/dev.mavergreen.linuxfs.plist`, when you are at the console) and then the machine's, in
 `/Library/Preferences/dev.mavergreen.linuxfs.plist`. Set the machine's with `sudo defaults write
 /Library/Preferences/dev.mavergreen.linuxfs KEY -bool true`, for disks mounted before login, when no user's

@@ -6,7 +6,7 @@
 #       mount shows each as macfuse_<fs>, exFAT as plain macfuse; every linuxfs mount, these, DiskArbitration's and before login,
 #       reads in 64 KiB blocks: st_blksize 65536),
 #       writes through each, unmounts, mounts again and reads it all back. Then DiskArbitration's six
-#       bundles: ext4, btrfs, xfs, f2fs, NTFS (NTFSTakeover on) and APFS, raw and GPT-wrapped, are mounted by an attach within 30 s (personality, Type (Bundle) macfuse_<fs>, Name (User Visible) the FSName, mount type macfuse_<fs>, reads, writes, unmount and mount, eject
+#       bundles: ext4, btrfs, xfs, f2fs, NTFS (NTFSTakeover on) and APFS (APFSWrite on, the default; raw once more with it off, read-only), raw and GPT-wrapped, are mounted by an attach within 30 s (personality, Type (Bundle) macfuse_<fs>, Name (User Visible) the FSName, mount type macfuse_<fs>, reads, writes, unmount and mount, eject
 #       leaves no lklfuse), each mount root's through the mount daemon (it is loaded, its socket root's 0666): in the table as
 #       DiskArbitration says, no mount_macfuse failure, root's mount_macfuse -o allow_other with fsname=/dev/<bsd>, nodev and
 #       nosuid, served by a _linuxfs lklfuse with uid=99,gid=99 (no lklfuse as root), no ?owner= entry and diskutil info naming
@@ -392,7 +392,8 @@ for fs in $imgfs; do
   check "$fs: unmount again" unmount_and_wait "$img" "$m"
 done
 # spec: cli/linuxfs --
-#       APFS, which 10.9 cannot read: linuxfs mounts it read-only, unasked, and leaves the image as it found it
+#       APFS, which 10.9 cannot read: with APFSWrite off, linuxfs mounts it read-only, unasked, and leaves the image as it found it
+defaults write dev.mavergreen.linuxfs APFSWrite -bool false
 gunzip -c "$IN/apfs.img.gz" > "$W/img/apfs.img" || die "cannot unpack $IN/apfs.img.gz"
 cp "$W/img/apfs.img" "$W/apfs.before"
 img=$W/img/apfs.img m=$W/mnt/apfs; mkdir -p "$m"
@@ -405,6 +406,15 @@ check "apfs: mounted read-only; a write is refused" sh -c '! ( echo x > "$1/c" )
 check "apfs: status says ro" sh -c '"$1" status | grep -F "$2" | grep -q "ro\$"' _ "$L" "$m"
 check "apfs: unmount, and lklfuse exits" unmount_and_wait "$img" "$m"
 check "apfs: not one byte of the image changed" cmp "$W/apfs.before" "$img"
+defaults delete dev.mavergreen.linuxfs APFSWrite
+# spec: tools/fsrules.c fsrules_default_prefs -- APFSWrite is on by default: a plain linuxfs mount of APFS is read-write
+# spec: tests/lib/parity.sh census_on -- on a copy: the census (part all) reads apfs.img as this section left it
+img=$W/img/apfs-rw.img; cp "$W/apfs.before" "$img"
+check "apfs, no prefs: linuxfs mount" bounded 600 "$L" mount "$img" "$m"
+check "apfs, no prefs: status says rw" sh -c '"$1" status | grep -F "$2" | grep -q "rw\$"' _ "$L" "$m"
+check "apfs, no prefs: a write reads back" sh -c 'echo x > "$1/c" && test "$(cat "$1/c")" = x' _ "$m"
+check "apfs, no prefs: unmount, and lklfuse exits" unmount_and_wait "$img" "$m"
+rm -f "$img"
 fi  # part_runs smoke
 
 # spec: tests/smoke-mavericks.sh header -- ---- DiskArbitration: the six bundles mount attached disks themselves (Mac OS X 10.9, no agent in the loop) ----
@@ -750,7 +760,9 @@ da_cycle() {
     fi
   fi
   # spec: patches/lkl/0024-lklfuse-setvolname.patch -- after the icon checks, which find root's lklfuse by its record's mount point
-  if [ "$kind.$via" = rw.raw ]; then
+  if [ "$nm.$kind.$via" = apfs.rw.raw ]; then
+    check "$tag: diskutil rename is refused (no label to set on APFS), and the name stays" sh -c '! diskutil rename "$1" RNAPFS > /dev/null 2>&1 && test "$(diskutil info "$1" | sed -n "s/^ *Volume Name: *//p")" != RNAPFS' _ "$dev"
+  elif [ "$kind.$via" = rw.raw ]; then
     # platform: diskutil rename takes a third-party filesystem's name only as 1-11 printable uppercase ASCII characters (DiskManagement's
     #       isValidName: "RNext4 does not appear to be a valid volume name for its file system", run 51655137938)
     rn=RN$(printf '%s' "$nm" | tr a-z A-Z)
@@ -806,7 +818,7 @@ disk=
 check "the mount daemon is loaded, its socket root's srw-rw-rw-" mountd_ready
 # spec: tests/smoke-mavericks.sh header -- a raw image, and the same in a GPT wrapper (made on Linux with the filesystem's own partition type), for each filesystem; NTFS has NTFSTakeover on
 defaults write dev.mavergreen.linuxfs NTFSTakeover -bool true
-for c in ext4:ext4:rw btrfs:btrfs:rw xfs:XFS:rw f2fs:F2FS:rw ntfs:NTFS-linuxfs:rw apfs:APFS:ro; do
+for c in ext4:ext4:rw btrfs:btrfs:rw xfs:XFS:rw f2fs:F2FS:rw ntfs:NTFS-linuxfs:rw apfs:APFS:rw; do
   fs=${c%%:*} rest=${c#*:} pers=${rest%%:*} kind=${rest#*:}
   if [ ! -f "$W/img/$fs.img" ] && ! gunzip -c "$IN/$fs.img.gz" > "$W/img/$fs.img" 2> /dev/null; then
     notok "$fs: no $IN/$fs.img.gz (a required image)"; continue
@@ -820,6 +832,11 @@ if gunzip -c "$IN/gpt-ext4-basic.img.gz" > "$W/gpt-ext4-basic.img"; then da_cycl
 else notok "ext4: cannot unpack $IN/gpt-ext4-basic.img.gz"; fi
 rm -f "$W/gpt-ext4-basic.img"
 defaults delete dev.mavergreen.linuxfs NTFSTakeover
+# spec: tools/fsrules.c fsrules_default_prefs -- APFSWrite off: DiskArbitration's APFS mount is read-only
+defaults write dev.mavergreen.linuxfs APFSWrite -bool false
+if gunzip -c "$IN/apfs.img.gz" > "$W/img/da-apfs-ro.img"; then da_cycle apfs "$W/img/da-apfs-ro.img" APFS ro "raw, APFSWrite off"; else notok "apfs: cannot unpack $IN/apfs.img.gz"; fi
+rm -f "$W/img/da-apfs-ro.img"
+defaults delete dev.mavergreen.linuxfs APFSWrite
 
 # spec: tests/parity-test.sh smoke_two_mounted -- one disk's two partitions mount side by side (tests/lib/twopart-images.sh's gpt2-ext4.img: ext4 "part
 #       one" and "part two"): the attach mounts both within 30 s, each root's and served by its own _linuxfs lklfuse, each
@@ -933,13 +950,15 @@ for xa in ours netatalk fruit mixed; do
 done
 else notok "xattr images: no $tests_dir/lib/parity.sh, so no census_tag_plist to tag with"; fi
 
-# spec: tests/smoke-mavericks.sh header -- NTFSTakeover off (the default): Apple's own ntfs mounts it
+# spec: tests/smoke-mavericks.sh header -- NTFSTakeover off: Apple's own ntfs mounts it
+defaults write dev.mavergreen.linuxfs NTFSTakeover -bool false
 if da_attach "$W/img/ntfs.img"; then
   if da_wait 300; then
     check "ntfs, NTFSTakeover off: the Mac's own ntfs mounted it" sh -c 'mount | grep -F " on $1 (" | grep -q "(ntfs"' _ "$mp"
   else notok "ntfs, NTFSTakeover off: mounted within 30 s"; fi
 else notok "ntfs, NTFSTakeover off: hdiutil attach"; disk=$(image_disk "$W/img/ntfs.img"); fi
 cleanup_disk
+defaults delete dev.mavergreen.linuxfs NTFSTakeover
 
 # spec: tests/smoke-mavericks.sh header -- linuxfs ignore: an /etc/fstab noauto entry keeps one volume from mounting by itself
 #       (ext4 by its device, so by UUID; NTFS, which has no UUID, by its label): a plain attach mounts nothing (hdiutil fails

@@ -20,8 +20,8 @@
 #          which calls back as da-mount; so a device takes no MOUNTPOINT, --linux-ids, --tier2 or -o (use linuxfs
 #          prefs), and its volume is the console user's alone (root's too only when macFUSE's allow_other tunable is 1; open to every user only when mounted before login, or by
 #          sudo diskutil mount). A volume reports itself case-sensitive, except an APFS volume made case-insensitive (as
-#          macOS makes them), which reports case-insensitive. A dirty NTFS volume mounts read-only. A device the Mac has mounted is refused. APFS mounts read-only (APFSWrite on: read-write, but never an encrypted or Fusion
-#          volume); an encrypted volume's password is asked for at the terminal, or read from stdin
+#          macOS makes them), which reports case-insensitive. A dirty NTFS volume mounts read-only. A device the Mac has mounted is refused. APFS mounts read-write (APFSWrite, on by default; never an encrypted or Fusion
+#          volume, and APFSWrite off: read-only); NTFS on removable media is linuxfs's (NTFSTakeover, on by default); an encrypted volume's password is asked for at the terminal, or read from stdin
 #          (--password-stdin; for a device, offered to the login session's agent). ignore VOLUME (a device, or a volume's
 #          name with its disk attached) keeps that volume from mounting by itself when it is attached, as the Mac's own
 #          are kept, by an /etc/fstab noauto entry (UUID=, else LABEL=) the linuxfs helper writes; diskutil mount and Disk
@@ -378,7 +378,7 @@ cmd_mount() {
   # (only an option named exactly type=, not fstype...=)
   case $extra in *type=*) t=$(printf '%s\n' "$extra" | tr ',' '\n' | sed -n 's/^type=//p' | tail -n 1); [ -z "$t" ] || type=$t ;; esac
   # read-only or not by the root mount program's own rule (tools/fsrules.h fsrules_access, through linuxfs-probe --access):
-  # asked, an encrypted volume, an APFS Fusion container, APFS unless the user opted in (APFSWrite: linux-apfs-rw's write
+  # asked, an encrypted volume, an APFS Fusion container, APFS with APFSWrite off (on by default; linux-apfs-rw's write
   # support is experimental, so read-write through its readwrite option, with a warning), a dirty NTFS volume
   # With root's channel (before login) root is authoritative: it decided read-only before mounting macFUSE (its --ro; APFSWrite and
   # ReadOnly are its reading), and the mount it makes is that, for good. So here ro comes only from --ro, no preference is read, and
@@ -390,7 +390,7 @@ cmd_mount() {
     [ -n "$ro" ] || rootrw=1
     [ "$type" != apfs ] || [ -n "$ro" ] || aw=apfs-write
   else
-    [ "$type" != apfs ] || [ "$(pref APFSWrite off)" != on ] || aw=apfs-write
+    [ "$type" != apfs ] || [ "$(pref APFSWrite "$(pref_default APFSWrite)")" != on ] || aw=apfs-write
   fi
   access=$("$PROBE" --access "$type" "$fusion" "$flags" ${ro:+ro} $aw < /dev/null) || die "$target: cannot tell how to mount it"
   if [ -n "$rootrw" ]; then
@@ -563,11 +563,13 @@ EOF
 # /etc/fstab (linuxfs ignore).
 pref() { # KEY DEFAULT(on|off) -> prints on|off
   for dom in "$DOMAIN" "$MACHINE"; do
-    case $(defaults read "$dom" "$1" 2>/dev/null) in 1|true|YES|yes) echo on; return ;; 0|false|NO|no) echo off; return ;; esac
+    # spec: tools/plist.c pref_bool -- the same spellings, any case, as root's reading: else the two disagree on read-only
+    case $(defaults read "$dom" "$1" 2>/dev/null | tr A-Z a-z) in 1|true|yes) echo on; return ;; 0|false|no) echo off; return ;; esac
   done
   echo "$2"
 }
-pref_default() { case $1 in ReadOnly|NTFSTakeover|APFSWrite) echo off ;; *) return 1 ;; esac; }
+# spec: tools/fsrules.c fsrules_default_prefs -- the same defaults as the bundles': NTFSTakeover and APFSWrite on (maintainer, 2026-12-24)
+pref_default() { case $1 in ReadOnly) echo off ;; NTFSTakeover|APFSWrite) echo on ;; *) return 1 ;; esac; }
 
 cmd_prefs() {
   if [ "${1:-}" = Automount ]; then
@@ -599,7 +601,7 @@ cmd_automount() {
   esac
   case $type in
     exfat|vfat) exit 3 ;;
-    ntfs3) [ "$(pref NTFSTakeover off)" = on ] || exit 3 ;;
+    ntfs3) [ "$(pref NTFSTakeover "$(pref_default NTFSTakeover)")" = on ] || exit 3 ;;
   esac
   diskutil mount "$1"
 }
@@ -639,7 +641,7 @@ cmd_da_mount() {
   # defence in depth: the bundles never claim these, so refuse them here too
   case $type in exfat|vfat) exit 3 ;; esac
   # (with root's channel, root has decided: the console user's NTFSTakeover, read by root, as ReadOnly below)
-  [ -n "$fusechan" ] || [ "$type" != ntfs3 ] || [ "$(pref NTFSTakeover off)" = on ] || exit 3
+  [ -n "$fusechan" ] || [ "$type" != ntfs3 ] || [ "$(pref NTFSTakeover "$(pref_default NTFSTakeover)")" = on ] || exit 3
   case $fusion in
     "fusion-tier2 "*) exit 3 ;;
     "fusion-main "*)

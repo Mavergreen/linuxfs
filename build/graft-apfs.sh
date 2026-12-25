@@ -44,7 +44,7 @@ config APFS_FS
 	select CRYPTO_LIB_AES
 	select CRYPTO_LIB_SHA256
 	help
-	  Apple's APFS, from https://github.com/linux-apfs/linux-apfs-rw. linuxfs mounts it read-only.
+	  Apple's APFS, from https://github.com/linux-apfs/linux-apfs-rw. linuxfs mounts it read-write unless APFSWrite is off.
 K
 printf '#define GIT_COMMIT "%s"\n' "$TAG" > "$D/version.h"
 if ! grep -q 'source "fs/apfs/Kconfig"' "$K/fs/Kconfig"; then

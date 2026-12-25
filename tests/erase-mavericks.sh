@@ -258,8 +258,7 @@ fs_menu_name() {
 
 fs_supports_rw() {
   case "$1" in
-    ext4|ntfs|f2fs|btrfs) echo yes ;;
-    apfs) echo no ;;
+    ext4|ntfs|f2fs|btrfs|apfs) echo yes ;;   # spec: tools/fsrules.c fsrules_default_prefs -- APFSWrite is on by default
     *) return 1 ;;
   esac
 }
@@ -421,7 +420,7 @@ verify_mounted_fs() {
     ls -la "$vm_mp" > /dev/null || { echo "listing failed on $vm_mp"; return 1; }
     if ( echo ro-check > "$vm_mp/.ro-check" ) 2>/dev/null; then
       rm -f "$vm_mp/.ro-check"
-      echo "expected default APFS mount to be read-only on $vm_mp"
+      echo "expected $vm_fs mount to be read-only on $vm_mp"
       return 1
     fi
   fi

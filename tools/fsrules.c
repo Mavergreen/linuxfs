@@ -89,8 +89,8 @@ const char *fsrules_probe_type(const char *fs)
 void fsrules_default_prefs(struct fsprefs *p)
 {
 	p->readonly = 0;
-	p->ntfs_takeover = 0;
-	p->apfs_write = 0;
+	p->ntfs_takeover = 1;	/* spec: docs/DETAILS.md "Preferences" -- NTFSTakeover and APFSWrite on unless set off */
+	p->apfs_write = 1;
 }
 
 int fsrules_claims(const char *fs, const char *probed_type, int removable, const struct fsprefs *p)

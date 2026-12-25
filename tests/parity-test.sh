@@ -665,6 +665,9 @@ defaults)
   write:NTFSTakeover) if test "$5" = true; then echo 1; else echo 0; fi > "$STUB/takeover" ;;
   delete:NTFSTakeover) rm -f "$STUB/takeover" ;;
   read:NTFSTakeover) cat "$STUB/takeover" 2> /dev/null || exit 1 ;;
+  write:APFSWrite) if test "$5" = true; then echo 1; else echo 0; fi > "$STUB/apfswrite" ;;
+  delete:APFSWrite) rm -f "$STUB/apfswrite" ;;
+  read:APFSWrite) cat "$STUB/apfswrite" 2> /dev/null || exit 1 ;;
   esac ;;
 df)
   # $STUB/df-free, when there: its first line is the free KiB df -P -k gives, the line dropped while others follow
@@ -2036,6 +2039,13 @@ r=$(census_on ntfs cat "$S/takeover" 2>&1)
 expect census_on_takeover_during test "$r" = 1
 expect census_on_takeover_restored test "$(cat "$S/takeover")" = 0
 rm -f "$S/takeover"
+# spec: tools/fsrules.c fsrules_default_prefs -- the census reads APFS read-only though APFSWrite is on by default, and puts it back
+rm -f "$S/apfswrite"
+r=$(census_on apfs cat "$S/apfswrite" 2>&1)
+expect census_on_apfswrite_off_during test "$r" = 0
+expect census_on_apfswrite_deleted_after test ! -e "$S/apfswrite"
+r=$(census_on ext4 sh -c 'test ! -e "$1/apfswrite" && test ! -e "$1/takeover" && echo none' _ "$S" 2>&1)
+expect census_on_ext4_sets_neither test "$r" = none
 # spec: tests/lib/parity.sh census_clean -- when hdiutil info fails, census_clean removes nothing and the leftovers are unknown, not none
 echo old > "$W/census/old2.img"; : > "$S/info-fail"
 r=$(census_clean 2>&1; census_left_attached 2>&1)

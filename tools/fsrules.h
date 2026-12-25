@@ -41,6 +41,7 @@ const char *fsrules_fs_from_name(const char *argv0, enum fsrole *role);
 const char *fsrules_probe_type(const char *fs);
 
 struct fsprefs { int readonly, ntfs_takeover, apfs_write; };
+/* The preferences with none set: ReadOnly off, NTFSTakeover and APFSWrite on. A key the user or machine set wins. */
 void fsrules_default_prefs(struct fsprefs *p);
 
 /* Whether the bundle for <fs> claims a disk the probe named <probed_type>. NTFS is the Mac's unless

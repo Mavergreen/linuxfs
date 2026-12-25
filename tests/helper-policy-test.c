@@ -198,7 +198,7 @@ int main(int argc, char **argv)
 	is(helper_media_refusal("", 1, 1, "ext4", 1) == NULL, 1, "an unpartitioned ejectable disk (a stick, an image) is served");
 	is(helper_media_refusal("7C3457EF-0000-11AA-AA11-00306543ECAC", 1, 1, NULL, 0) == NULL, 1, "an APFS partition may be opened read-only (to probe it)");
 	is(helper_media_refusal("7C3457EF-0000-11AA-AA11-00306543ECAC", 1, 1, "apfs", 0) == NULL, 1, "APFS is served read-only");
-	is(helper_media_refusal("7C3457EF-0000-11AA-AA11-00306543ECAC", 1, 1, "apfs", 1) == NULL, 1, "APFS on ejectable media may be served read-write (the user opted in: APFSWrite)");
+	is(helper_media_refusal("7C3457EF-0000-11AA-AA11-00306543ECAC", 1, 1, "apfs", 1) == NULL, 1, "APFS on ejectable media may be served read-write (APFSWrite, on by default)");
 	is(helper_media_refusal("", 1, 1, "apfs", 1) == NULL, 1, "so may an unpartitioned APFS disk");
 	is(helper_media_refusal("7C3457EF-0000-11AA-AA11-00306543ECAC", 1, 0, "apfs", 1) != NULL, 1, "internal APFS (a newer macOS's own) is never served read-write");
 	is(helper_media_refusal("7C3457EF-0000-11AA-AA11-00306543ECAC", 1, 0, "apfs", 0) == NULL, 1, "but is served read-only");

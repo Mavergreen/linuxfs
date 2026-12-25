@@ -1,0 +1,1 @@
+APFS volumes now mount read-write, and NTFS on removable disks mounts through linuxfs, by default. To opt out: linuxfs prefs APFSWrite off, or NTFSTakeover off.

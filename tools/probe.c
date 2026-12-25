@@ -532,7 +532,8 @@ int main(int argc, char **argv)
 		int i, ro = 0, login = 0;
 		enum fsaccess a;
 
-		fsrules_default_prefs(&p);
+		/* the words name every preference that is on (the CLI resolved each, defaults included), so none is assumed */
+		memset(&p, 0, sizeof p);
 		for (i = 5; i < argc; i++) {
 			if (strcmp(argv[i], "ro") == 0)
 				ro = 1;

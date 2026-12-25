@@ -18,7 +18,7 @@ sh "$SHIPYARD_SCRIPTS/fetch_pinned_source.sh" "$repo" "$digest" "$sha" "$1"
 if ls "$ROOT"/patches/lkl/*.patch >/dev/null 2>&1; then
   sh "$SHIPYARD_SCRIPTS/apply_patches.sh" "$1" "$ROOT/patches/lkl"
 fi
-# spec: linux-apfs-rw, built in as fs/apfs (read-only APFS)
+# spec: linux-apfs-rw, built in as fs/apfs (APFS)
 a=$ROOT/components/linux-apfs/version
 av() { sed -n "s/^$1=//p" "$a"; }
 A=$(mktemp -d "${TMPDIR:-/tmp}/linux-apfs.XXXXXX")

@@ -253,8 +253,9 @@ int main(int argc, char **argv)
 
 	fsrules_default_prefs(&p);
 	is(p.readonly, 0, "ReadOnly defaults off");
-	is(p.ntfs_takeover, 0, "NTFSTakeover defaults off");
-	is(p.apfs_write, 0, "APFSWrite defaults off");
+	is(p.ntfs_takeover, 1, "NTFSTakeover defaults on (maintainer, 2026-12-24)");
+	is(p.apfs_write, 1, "APFSWrite defaults on (maintainer, 2026-12-24)");
+	p.ntfs_takeover = 0;	/* the claims below are NTFSTakeover off's, as a user who turned it off has */
 
 	claimed_ok = others_ok = 1;
 	for (i = 0; i < 5; i++)
@@ -268,7 +269,7 @@ int main(int argc, char **argv)
 	is(fsrules_claims("ext4", "vfat", 1, &p), 0, "vfat is never claimed");
 	is(fsrules_claims("ntfs", "exfat", 1, &p), 0, "exfat is never claimed");
 	is(fsrules_claims("ntfs", "hfs", 1, &p), 0, "hfs is never claimed");
-	is(fsrules_claims("ntfs", "ntfs3", 1, &p), 0, "ntfs declines by default");
+	is(fsrules_claims("ntfs", "ntfs3", 1, &p), 0, "ntfs declines with NTFSTakeover off");
 	p.ntfs_takeover = 1;
 	is(fsrules_claims("ntfs", "ntfs3", 1, &p), 1, "ntfs claims ntfs3 with takeover and removable (no Automount: /etc/fstab's noauto is per volume)");
 	is(fsrules_claims("ntfs", "ntfs3", 0, &p), 0, "ntfs declines on internal media");
@@ -486,7 +487,7 @@ int main(int argc, char **argv)
 		struct fsprefs d, aw, ro;
 		const char *why;
 
-		fsrules_default_prefs(&d);
+		memset(&d, 0, sizeof d);	/* every preference off, as a user who turned them off has */
 		aw = d;
 		aw.apfs_write = 1;
 		ro = d;
@@ -511,7 +512,7 @@ int main(int argc, char **argv)
 		ACC("apfs", FSF_NOCASE, 0, 0, &d, FSA_RO, "apfs", "and without it, read-only for APFS's own reason");
 		ACC("ext4", 0, 1, 0, &d, FSA_RO, "asked", "asked for read-only: read-only");
 		ACC("ext4", 0, 0, 1, &ro, FSA_RO, "ReadOnly", "the ReadOnly preference: read-only");
-		ACC("apfs", 0, 0, 0, &d, FSA_RO, "apfs", "APFS: read-only by default");
+		ACC("apfs", 0, 0, 0, &d, FSA_RO, "apfs", "APFS with APFSWrite off: read-only");
 		ACC("apfs", 0, 0, 0, &aw, FSA_RW, "", "APFS with APFSWrite: read-write");
 		ACC("apfs", FSF_FUSION, 0, 0, &aw, FSA_RO, "fusion", "an APFS Fusion container: read-only whatever APFSWrite says");
 		ACC("apfs", FSF_ENCRYPTED, 0, 0, &aw, FSA_RO, "encrypted", "an encrypted APFS volume: read-only whatever APFSWrite says");

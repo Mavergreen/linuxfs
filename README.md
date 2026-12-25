@@ -44,8 +44,8 @@ disk images) with 512-byte or 4K sectors, and reformats non-blank partitions dir
 - The startup disk, mounted volumes (including FileVault 2 / CoreStorage and
   AppleRAID backing partitions), and overlapping siblings are refused; separate
   unmounted data partitions on the same disk as the startup volume are allowed.
-- Formatting leaves `APFSWrite` and `NTFSTakeover` unchanged (both APFS and NTFS
-  mount read-only by default). XFS remains mount-only.
+- Formatting leaves `APFSWrite` and `NTFSTakeover` unchanged (both on by default,
+  so a new APFS volume, or NTFS on a removable disk, mounts read-write). XFS remains mount-only.
 
 Install [MIP](https://mavericksforever.com) (`mavericksforever.com`) so Disk Utility
 accepts filesystem-native volume names (lowercase, spaces, UTF-8, and each
@@ -67,21 +67,21 @@ Connecting one shows the Mac's own password dialog.
 
 ### APFS write support
 
-Read-only by default.
+Read-write by default (never an encrypted or Fusion volume).
 [Write support is experimental](https://github.com/linux-apfs/linux-apfs-rw).
-To read-write mount external disks:
+To mount APFS read-only:
 
 ```sh
-linuxfs prefs APFSWrite on
+linuxfs prefs APFSWrite off
 ```
 
 ### NTFS write support
 
-Uses the Mac's read-only built-in NTFS by default.
-To read-write mount external disks:
+linuxfs mounts NTFS on removable disks read-write by default; internal disks
+keep the Mac's read-only built-in NTFS. To leave removable disks to it too:
 
 ```sh
-linuxfs prefs NTFSTakeover on
+linuxfs prefs NTFSTakeover off
 ```
 
 ### Uninstalling

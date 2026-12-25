@@ -2314,18 +2314,21 @@ census_on() {
   test -f "$W/img/$1.img" || { echo "# census: no $W/img/$1.img, so no $2 $1"; census_not_run "$2" "$1" "no $1.img"; return 1; }
   census_step_room "$W/img/$1.img" "$2" "$1" || { census_not_run "$2" "$1" "no room on $W"; return 1; }
   _con_fs=$1; shift
-  if test "$_con_fs" = ntfs; then
-    _con_old=$(bounded 300 defaults read dev.mavergreen.linuxfs NTFSTakeover 2>/dev/null </dev/null)
-    bounded 300 defaults write dev.mavergreen.linuxfs NTFSTakeover -bool true >/dev/null 2>&1 </dev/null
+  # spec: tools/fsrules.c fsrules_default_prefs -- both are on by default; the census sets them per filesystem anyway, so it
+  #       reads NTFS through linuxfs and APFS read-only (its record says why: no .VolumeIcon.icns, the case step alone), whatever the prefs
+  case $_con_fs in ntfs) _con_k=NTFSTakeover _con_v=true ;; apfs) _con_k=APFSWrite _con_v=false ;; *) _con_k= ;; esac
+  if test -n "$_con_k"; then
+    _con_old=$(bounded 300 defaults read dev.mavergreen.linuxfs "$_con_k" 2>/dev/null </dev/null)
+    bounded 300 defaults write dev.mavergreen.linuxfs "$_con_k" -bool "$_con_v" >/dev/null 2>&1 </dev/null
   fi
   _con_b=$(census_attached)
   "$@"; _con_rc=$?
   census_after "after $1 $_con_fs" "$_con_b"
-  if test "$_con_fs" = ntfs; then   # as it was
+  if test -n "$_con_k"; then   # as it was
     case $_con_old in
-    1) set -- write dev.mavergreen.linuxfs NTFSTakeover -bool true ;;
-    0) set -- write dev.mavergreen.linuxfs NTFSTakeover -bool false ;;
-    *) set -- delete dev.mavergreen.linuxfs NTFSTakeover ;;
+    1) set -- write dev.mavergreen.linuxfs "$_con_k" -bool true ;;
+    0) set -- write dev.mavergreen.linuxfs "$_con_k" -bool false ;;
+    *) set -- delete dev.mavergreen.linuxfs "$_con_k" ;;
     esac
     bounded 300 defaults "$@" >/dev/null 2>&1 </dev/null
   fi

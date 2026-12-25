@@ -364,8 +364,8 @@ esac
 EOF
 chmod 755 "$T/bin/defaults"
 out=$(sh "$L" prefs)
-echo "$out" | grep -q "^ReadOnly	off\$" && echo "$out" | grep -q "^NTFSTakeover	off\$" && ! echo "$out" | grep -q Automount
-ok $? "prefs shows the defaults: ReadOnly off, NTFSTakeover off, and no Automount (got: $(echo "$out" | tr '\n' '|'))"
+echo "$out" | grep -q "^ReadOnly	off\$" && echo "$out" | grep -q "^NTFSTakeover	on\$" && echo "$out" | grep -q "^APFSWrite	on\$" && ! echo "$out" | grep -q Automount
+ok $? "prefs shows the defaults: ReadOnly off, NTFSTakeover and APFSWrite on, and no Automount (got: $(echo "$out" | tr '\n' '|'))"
 # spec: cli/linuxfs -- the global Automount is gone; a volume is kept from mounting by itself with linuxfs ignore (/etc/fstab noauto)
 for v in off on; do
   out=$(sh "$L" prefs Automount $v 2>&1); rc=$?
@@ -400,17 +400,22 @@ FAKE_BUSY=1 LINUXFS_OPEN=$LO sh "$L" unmount --force disk903s1 > /dev/null 2>&1;
 [ $rc -eq 0 ] && grep -q "^umount -f $T/Volumes/helped\$" "$T/calls" && ! grep -q "^diskutil unmount force" "$T/calls" && [ ! -e "$T/Volumes/helped" ]
 ok $? "unmount --force unmounts a busy volume (a yanked disk) with umount -f, not through DiskArbitration (P3-3)"
 sh "$L" unmount --force disk903s1 > /dev/null 2>&1; [ $? -eq 1 ]; ok $? "unmount --force of what is not mounted fails"
+sh "$L" prefs APFSWrite off
 out=$(FAKE_PROBE=apfs FAKE_LABEL="Time Machine" sh "$L" mount "$T/img" 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$out" = "$T/Volumes/Time Machine" ]; ok $? "APFS mounts at /Volumes/<volume name> (got '$out')"
-case $(last) in *type=apfs*,ro\ *) r=0 ;; *) r=1 ;; esac; ok $r "APFS is always mounted read-only, unasked"
+case $(last) in *type=apfs*,ro\ *) r=0 ;; *) r=1 ;; esac; ok $r "with APFSWrite off, APFS is mounted read-only, unasked"
 sh "$L" status | grep -q "apfs	ro\$"; ok $? "and status says ro"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
 # spec: cli/linuxfs --
-#       APFS writing: linux-apfs-rw's experimental write support, only when the user opts in (APFSWrite)
-sh "$L" prefs | grep -q "^APFSWrite	off\$"; ok $? "APFSWrite is a preference, off by default"
-sh "$L" prefs APFSWrite on
+#       APFS writing: linux-apfs-rw's experimental write support, unless the user turns it off (APFSWrite)
+sh "$L" prefs | grep -q "^APFSWrite	off\$"; ok $? "APFSWrite is a preference, which the user can turn off"
+# platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
+defaults write test.linuxfs APFSWrite False
+sh "$L" prefs | grep -q "^APFSWrite	off\$"; ok $? "APFSWrite as the string False is off, as root reads it (any case)"
+# platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
+defaults delete test.linuxfs APFSWrite
 out=$(FAKE_PROBE=apfs FAKE_LABEL="Time Machine" sh "$L" mount "$T/img" 2> "$T/apfs.err"); rc=$?
-case $(last) in *type=apfs*,ro\ *) r=1 ;; *opts=readwrite*) r=0 ;; *) r=1 ;; esac; ok $r "with APFSWrite on, APFS mounts read-write through the driver's readwrite (got: $(last))"
+case $(last) in *type=apfs*,ro\ *) r=1 ;; *opts=readwrite*) r=0 ;; *) r=1 ;; esac; ok $r "with APFSWrite unset (on by default), APFS mounts read-write through the driver's readwrite (got: $(last))"
 grep -qi "experimental" "$T/apfs.err"; ok $? "and the mount warns that APFS writing is experimental"
 sh "$L" status | grep -q "apfs	rw\$"; ok $? "status says rw"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
@@ -613,8 +618,9 @@ done
 sh "$L" prefs NTFSTakeover off
 (FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "da-mount leaves NTFS to the Mac unless NTFSTakeover is on"
 (FAKE_PROBE=ntfs3; export FAKE_PROBE; DA --asked /dev/disk903s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 2 ]; ok $? "da-mount takes no --asked: no mount is ever \"asked for\" by that name, so NTFS cannot bypass NTFSTakeover (exit 2)"
-sh "$L" prefs NTFSTakeover on
-(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); ok $? "with NTFSTakeover on, da-mount takes NTFS"
+# platform: guarded macOS-only call -- defaults here is the stand-in $T/bin/defaults, first on PATH (export PATH above)
+defaults delete test.linuxfs NTFSTakeover
+(FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); ok $? "with NTFSTakeover unset (on by default), da-mount takes NTFS"
 sh "$L" unmount disk903s1 > /dev/null 2>&1; sh "$L" prefs NTFSTakeover off
 (FAKE_DISKUTIL=busy; export FAKE_DISKUTIL; sh "$L" mount /dev/disk905 > "$T/out" 2>&1); rc=$?
 [ $rc -ne 0 ] && grep -q "resource busy" "$T/out"; ok $? "a diskutil failure other than 'already mounted' passes its message through with a failure"
