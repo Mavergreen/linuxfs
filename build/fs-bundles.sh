@@ -7,7 +7,8 @@
 #          FSSubType 7.. in table order, personality and FSName as the table below (tools/fsrules.c's, which
 #          package-test.sh checks it against). A fstypename over 6 characters (the kernel's limit) exits 2.
 #          LINUXFS_TEST_EXTRA_FSTYPENAME=NAME adds one row for the test only. Emit ext4, NTFS, Btrfs, F2FS and APFS format metadata
-#          only when staging their formatters. No Verify/Repair. Contents/Resources is populated by build/stage.sh.
+#          only when staging their formatters, and with them First Aid's keys (Verify -n and Repair -y, both by fsck_macfuse_<fs>)
+#          for every one with a checker: ext4, NTFS, Btrfs, F2FS and APFS. Contents/Resources is populated by build/stage.sh.
 set -eu
 usage() { echo "usage: fs-bundles.sh --version V --out DIR [--with-formatters]" >&2; exit 2; }
 V=; out=; formats=no
@@ -84,6 +85,12 @@ while IFS='|' read -r fs pers label types; do
       printf '\t\t\t<key>FSFormatContentMask</key>\n\t\t\t<string>%s</string>\n' "$mask"
       printf '\t\t\t<key>FSFormatMinimumSize</key>\n\t\t\t<integer>%s</integer>\n' "$min_size"
       printf '\t\t\t<key>FSFormatMaximumSize</key>\n\t\t\t<integer>%s</integer>\n' "$max_size"
+      # spec: tools/fs.c fsck -- First Aid: DiskManagement runs FSVerificationExecutable with FSVerificationArguments and the
+      #       device, FSRepairExecutable likewise (the keys Apple's hfs.fs and msdos.fs carry on 10.9)
+      printf '\t\t\t<key>FSRepairArguments</key>\n\t\t\t<string>-y</string>\n'
+      printf '\t\t\t<key>FSRepairExecutable</key>\n\t\t\t<string>fsck_macfuse_%s</string>\n' "$fs"
+      printf '\t\t\t<key>FSVerificationArguments</key>\n\t\t\t<string>-n</string>\n'
+      printf '\t\t\t<key>FSVerificationExecutable</key>\n\t\t\t<string>fsck_macfuse_%s</string>\n' "$fs"
     fi
     printf '\t\t</dict>\n\t</dict>\n</dict>\n</plist>\n'
   } > "$d/Info.plist"

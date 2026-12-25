@@ -108,6 +108,21 @@ int fsrules_hint(const char *err, char *hint, size_t len);
 #define FSRULES_OPTS_MAX 512
 int fsrules_root_opts(char *out, size_t outlen, const struct fsname *nm, const char *vol, const char *bsd, int owners, int ro);
 
+/* First Aid (Disk Utility's Verify and Repair, through the bundles' FSVerification and FSRepair keys): the checker
+ * fsck_macfuse_<fs> runs for -n (REPAIR 0) or -y (REPAIR 1), as prog and args (NULL-terminated; the device follows them). prog is
+ * NULL when FS has no checker for that mode, and none says why in one line; note, when not NULL, is a line printed after the
+ * checker runs. NULL for a filesystem with no First Aid (xfs, or one that is not of the six). */
+struct fscheck { const char *prog; const char *args[4]; const char *none, *note; };
+const struct fscheck *fsrules_checker(const char *fs, int repair);
+
+/* fsck_macfuse_<fs>'s exit status for its checker's, RC (negative when the checker did not run or was killed): 0 when the
+ * volume is clean, or REPAIR and the checker corrected everything it found; 8 otherwise. */
+int fsrules_checker_status(const char *fs, int repair, int rc);
+
+/* The BSD name of the device fsck_macfuse_<fs> is given, /dev/BSD or /dev/rBSD (fsrules_valid_bsd), into OUT: 1, or 0 for any
+ * other form or no room in OUT (OUTLEN bytes). */
+int fsrules_fsck_device(const char *dev, char *out, size_t outlen);
+
 /* Whether S is a BSD disk name, disk[0-9]+(s[0-9]+)? and at most 32 characters: what root opens as /dev/r<S>. */
 int fsrules_valid_bsd(const char *s);
 

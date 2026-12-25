@@ -33,4 +33,10 @@ int media_darwin_recheck(int fd, const char *path, const struct media_binding *b
  * from device authorization; truncation is deferred until fstat. */
 int media_darwin_formatter_file(const char *path, int flags, mode_t mode);
 
+/* Checker-only open seam (the checkers fsck_macfuse_<fs> runs). A disk opens
+ * read-only, or read-write under an exclusive lock, only when it resolves, is
+ * not the startup volume, and nothing mounts it or its backing extent; it is
+ * never wiped. Regular files open as asked. Refusals: one line on stderr. */
+int media_darwin_checker_file(const char *path, int flags, mode_t mode);
+
 #endif

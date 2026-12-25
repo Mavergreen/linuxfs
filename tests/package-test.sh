@@ -24,7 +24,7 @@ V="$UP-mavericks.1"
 P=".$LINUXFS_PREFIX"
 
 mkdir -p "$T/built"
-for f in lklfuse linuxfs-probe linuxfs-open linuxfs-fs linuxfs-helper linuxfs-agent linuxfs-volicon linuxfs-mountd mke2fs mkntfs mkfs.f2fs mkfs.btrfs mkapfs; do printf '#!/bin/sh\n' > "$T/built/$f"; chmod 775 "$T/built/$f"; done
+for f in lklfuse linuxfs-probe linuxfs-open linuxfs-fs linuxfs-helper linuxfs-agent linuxfs-volicon linuxfs-mountd mke2fs mkntfs mkfs.f2fs mkfs.btrfs mkapfs e2fsck ntfsfix fsck.f2fs btrfs apfsck; do printf '#!/bin/sh\n' > "$T/built/$f"; chmod 775 "$T/built/$f"; done
 for f in mke2fs.conf e2fsprogs-COPYING ntfs-3g-COPYING ntfs-3g-COPYING.LIB f2fs-tools-COPYING btrfs-progs-COPYING apfsprogs-COPYING; do printf 'formatter fixture\n' > "$T/built/$f"; done
 mkdir -p "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS"
 cp "$REPO_ROOT/tools/mip-diskutility/Info.plist" "$T/built/LinuxFSDiskUtility.bundle/Contents/Info.plist"
@@ -171,10 +171,10 @@ while IFS='	' read -r fs ptype bundle ftn pers fsname sub; do
     grep -qxF "$b/Resources/$prog	100755	0/0" "$T/list" || fail "the payload lacks $b/Resources/$prog (0755)"
   done
 done < "$T/names"
-for format in ext4:mke2fs ntfs:mkntfs f2fs:mkfs.f2fs btrfs:mkfs.btrfs apfs:mkapfs; do
-  fs=${format%%:*}; formatter=${format#*:}
+for format in ext4:mke2fs:e2fsck ntfs:mkntfs:ntfsfix f2fs:mkfs.f2fs:fsck.f2fs btrfs:mkfs.btrfs:btrfs apfs:mkapfs:apfsck; do
+  fs=${format%%:*}; formatter=${format#*:}; checker=${formatter#*:}; formatter=${formatter%%:*}
   b=$S/macfuse_$fs.fs/Contents/Resources
-  for prog in "newfs_linuxfs_$fs" "$formatter"; do
+  for prog in "newfs_linuxfs_$fs" "$formatter" $checker; do
     grep -qxF "$b/$prog	100755	0/0" "$T/list" || fail "the payload lacks $b/$prog (0755)"
   done
 done
@@ -240,7 +240,13 @@ p = d["FSPersonalities"][pers]
 need(p["FSMountExecutable"] == "mount_" + bundle, "FSMountExecutable")
 need(p["FSName"] == fsname, "FSName is %r, want %s" % (p["FSName"], fsname))
 need(p["FSSubType"] == int(sub), "FSSubType is %r, want %s" % (p["FSSubType"], sub))
-for k in p: need(not k.startswith(("FSVerification", "FSRepair")), "unexpected key " + k)
+# spec: tools/fs.c fsck -- First Aid's keys on every bundle with a checker (all but xfs), and only those four
+first_aid = {"FSVerificationExecutable": "fsck_" + bundle, "FSVerificationArguments": "-n",
+             "FSRepairExecutable": "fsck_" + bundle, "FSRepairArguments": "-y"}
+for k in p:
+    if k.startswith(("FSVerification", "FSRepair", "FSLive", "FSXML")):
+        need(fs != "xfs" and first_aid.get(k) == p[k], "unexpected First Aid key %s = %r" % (k, p[k]))
+need(fs == "xfs" or all(k in p for k in first_aid), "First Aid keys missing on " + fs)
 masks = {"ext4": "Linux", "ntfs": "Windows_NTFS",
          "apfs": "7C3457EF-0000-11AA-AA11-00306543ECAC",
          "btrfs": "Linux",

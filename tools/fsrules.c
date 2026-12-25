@@ -476,3 +476,52 @@ int fsrules_node_owner_ok(uid_t node, uid_t peer)
 {
 	return node == 0 || node == peer;
 }
+
+/* spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-brief.md Interfaces -- the First Aid table; each checker's exit
+ *       statuses as docs/DETAILS.md "First Aid" records them (measured with the pinned versions) */
+static const struct { const char *fs; struct fscheck verify, repair; } checkers[] = {
+	{ "ext4", { "e2fsck", { "-f", "-n", NULL }, NULL, NULL }, { "e2fsck", { "-f", "-y", NULL }, NULL, NULL } },
+	{ "f2fs", { "fsck.f2fs", { "-f", "--dry-run", NULL }, NULL, NULL }, { "fsck.f2fs", { "-f", "-y", NULL }, NULL, NULL } },
+	{ "ntfs", { "ntfsfix", { "-n", NULL }, NULL, NULL },
+	  { "ntfsfix", { NULL }, NULL, "ntfsfix fixes only basic damage; run chkdsk on Windows to check the volume fully" } },
+	{ "btrfs", { "btrfs", { "check", "--readonly", NULL }, NULL, NULL },
+	  { NULL, { NULL }, "btrfs check --repair is not safe; use a Linux machine", NULL } },
+	{ "apfs", { "apfsck", { NULL }, NULL, NULL },
+	  { NULL, { NULL }, "apfsprogs has no repair; repair APFS on a Mac that has it (OS X 10.13 or later)", NULL } },
+};
+
+const struct fscheck *fsrules_checker(const char *fs, int repair)
+{
+	size_t i;
+
+	for (i = 0; fs && i < sizeof checkers / sizeof checkers[0]; i++)
+		if (strcmp(checkers[i].fs, fs) == 0)
+			return repair ? &checkers[i].repair : &checkers[i].verify;
+	return NULL;
+}
+
+int fsrules_checker_status(const char *fs, int repair, int rc)
+{
+	if (rc == 0)
+		return 0;
+	if (repair && fs && strcmp(fs, "ext4") == 0)
+		return rc == 1 || rc == 2 ? 0 : 8;	/* e2fsck: 1 corrected, 2 corrected (reboot: a mounted root, never this) */
+	if (repair && fs && strcmp(fs, "f2fs") == 0)
+		return rc == 1 ? 0 : 8;	/* fsck.f2fs: 1 corrected */
+	return 8;
+}
+
+int fsrules_fsck_device(const char *dev, char *out, size_t outlen)
+{
+	const char *b;
+
+	if (!dev || !out || strncmp(dev, "/dev/", 5) != 0)
+		return 0;
+	b = dev + 5;
+	if (b[0] == 'r')
+		b++;
+	if (!fsrules_valid_bsd(b) || strlen(b) >= outlen)
+		return 0;
+	strcpy(out, b);
+	return 1;
+}

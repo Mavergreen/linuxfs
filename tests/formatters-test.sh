@@ -40,6 +40,7 @@ printf '%s\n' "$@"
 exit 33
 EOF
 printf 'fixture notice\n' > "$T/built/apfsprogs-COPYING"
+for c in e2fsck ntfsfix fsck.f2fs btrfs apfsck; do printf '#!/bin/sh\nexit 0\n' > "$T/built/$c"; chmod 755 "$T/built/$c"; done
 printf '[defaults]\n' > "$T/built/mke2fs.conf"
 printf 'fixture notice\n' > "$T/built/e2fsprogs-COPYING"
 printf 'fixture notice\n' > "$T/built/ntfs-3g-COPYING"
@@ -83,6 +84,12 @@ for fs in ('ext4', 'ntfs', 'btrfs', 'xfs', 'f2fs', 'apfs'):
         resources = os.path.join(sys.argv[1], bundle, 'Resources')
         for name in (formatter, {'ext4': 'mke2fs', 'ntfs': 'mkntfs', 'f2fs': 'mkfs.f2fs', 'btrfs': 'mkfs.btrfs', 'apfs': 'mkapfs'}[fs]):
             assert os.access(os.path.join(resources, name), os.X_OK), name
+        checker = {'ext4': 'e2fsck', 'ntfs': 'ntfsfix', 'f2fs': 'fsck.f2fs', 'btrfs': 'btrfs', 'apfs': 'apfsck'}.get(fs)
+        assert checker is None or os.access(os.path.join(resources, checker), os.X_OK), checker
+        assert keys.pop('FSVerificationExecutable') == 'fsck_macfuse_' + fs, 'First Aid verify: ' + fs
+        assert keys.pop('FSVerificationArguments') == '-n', 'First Aid verify arguments: ' + fs
+        assert keys.pop('FSRepairExecutable') == 'fsck_macfuse_' + fs, 'First Aid repair: ' + fs
+        assert keys.pop('FSRepairArguments') == '-y', 'First Aid repair arguments: ' + fs
         assert keys.pop('FSFormatExecutable') == formatter
         assert keys.pop('FSFormatArguments') == ''
         assert keys.pop('FSFormatContentMask') == mask
@@ -191,7 +198,7 @@ for pair in ext4:"$ext" ntfs:"$ntfs" f2fs:"$f2fs" btrfs:"$btrfs" apfs:"$apfs"; d
 done
 expect_bad "$apfs" SPIKETEST /dev/rdisk2
 expect_bad "$apfs" SPIKETEST /dev/rdisk42
-for file in mkapfs apfsprogs-COPYING LinuxFSDiskUtility.bundle LinuxFSDiskUtility.bundle/Contents/Info.plist LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility; do
+for file in mkapfs apfsprogs-COPYING e2fsck ntfsfix fsck.f2fs btrfs apfsck LinuxFSDiskUtility.bundle LinuxFSDiskUtility.bundle/Contents/Info.plist LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility; do
     name=$(echo "$file" | tr / -)
     mv "$T/built/$file" "$T/$name"
     if sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/partial-$name" --version 1 2>/dev/null; then

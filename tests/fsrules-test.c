@@ -108,6 +108,66 @@ static void label_tests(void)
 	iss(fix, "", "label_fix: an unknown filesystem gets nothing");
 }
 
+
+/* First Aid: each filesystem's checker and arguments, what its exit status means, and the device it is given */
+static void checker_tests(void)
+{
+	static const struct { const char *fs; int repair; const char *argv; } want[] = {
+		{ "ext4", 0, "e2fsck -f -n" }, { "ext4", 1, "e2fsck -f -y" },
+		{ "f2fs", 0, "fsck.f2fs -f --dry-run" }, { "f2fs", 1, "fsck.f2fs -f -y" },
+		{ "ntfs", 0, "ntfsfix -n" }, { "ntfs", 1, "ntfsfix" },
+		{ "btrfs", 0, "btrfs check --readonly" }, { "apfs", 0, "apfsck" },
+	};
+	static const struct { const char *fs; int repair, rc, want; } status[] = {
+		{ "ext4", 0, 0, 0 }, { "ext4", 0, 4, 8 }, { "ext4", 0, 8, 8 }, { "ext4", 1, 0, 0 }, { "ext4", 1, 1, 0 }, { "ext4", 1, 2, 0 },
+		{ "ext4", 1, 4, 8 }, { "f2fs", 0, 0, 0 }, { "f2fs", 0, 1, 8 }, { "f2fs", 0, 4, 8 }, { "f2fs", 1, 1, 0 }, { "f2fs", 1, 4, 8 },
+		{ "ntfs", 0, 0, 0 }, { "ntfs", 0, 1, 8 }, { "ntfs", 1, 0, 0 }, { "ntfs", 1, 1, 8 }, { "btrfs", 0, 0, 0 }, { "btrfs", 0, 1, 8 },
+		{ "apfs", 0, 0, 0 }, { "apfs", 0, 1, 8 }, { "ext4", 0, -1, 8 }, { "ext4", 1, -1, 8 }, { "ext4", 1, 3, 8 },
+	};
+	static const struct { const char *dev, *bsd; } devs[] = {
+		{ "/dev/disk2s1", "disk2s1" }, { "/dev/rdisk2s1", "disk2s1" }, { "/dev/disk3", "disk3" }, { "/dev/rdisk10s12", "disk10s12" },
+		{ "disk2s1", NULL }, { "/dev/rdisk2s", NULL }, { "/dev/sda1", NULL }, { "/dev/rdisk2s1/", NULL }, { "/private/dev/disk2", NULL },
+		{ "/dev/../dev/disk2", NULL }, { "", NULL },
+	};
+	const struct fscheck *c;
+	char got[128], bsd[40];
+	size_t i, k;
+
+	for (i = 0; i < sizeof want / sizeof want[0]; i++) {
+		c = fsrules_checker(want[i].fs, want[i].repair);
+		got[0] = '\0';
+		if (c && c->prog) {
+			snprintf(got, sizeof got, "%s", c->prog);
+			for (k = 0; c->args[k]; k++)
+				snprintf(got + strlen(got), sizeof got - strlen(got), " %s", c->args[k]);
+		}
+		snprintf(bsd, sizeof bsd, "%s %s", want[i].fs, want[i].repair ? "-y" : "-n");
+		iss(got, want[i].argv, bsd);
+	}
+	c = fsrules_checker("btrfs", 1);
+	is(c && !c->prog && c->none && strcmp(c->none, "btrfs check --repair is not safe; use a Linux machine") == 0, 1,
+	   "btrfs -y has no checker, and says btrfs check --repair is not safe");
+	c = fsrules_checker("apfs", 1);
+	is(c && !c->prog && c->none && strstr(c->none, "apfsprogs has no repair") != NULL, 1, "apfs -y has no checker: apfsprogs has no repair");
+	c = fsrules_checker("ntfs", 1);
+	is(c && c->note && strstr(c->note, "chkdsk") != NULL, 1, "ntfs -y notes that ntfsfix fixes only basic damage (chkdsk on Windows)");
+	c = fsrules_checker("ext4", 1);
+	is(c && c->note == NULL, 1, "ext4 -y has no note");
+	is(fsrules_checker("xfs", 0) == NULL && fsrules_checker("hfs", 0) == NULL && fsrules_checker(NULL, 0) == NULL, 1,
+	   "xfs, an unknown filesystem and NULL have no First Aid");
+	for (i = 0; i < sizeof status / sizeof status[0]; i++) {
+		snprintf(got, sizeof got, "%s %s: checker exit %d is fsck exit %d", status[i].fs, status[i].repair ? "-y" : "-n", status[i].rc,
+			 status[i].want);
+		is(fsrules_checker_status(status[i].fs, status[i].repair, status[i].rc), status[i].want, got);
+	}
+	for (i = 0; i < sizeof devs / sizeof devs[0]; i++) {
+		int ok = fsrules_fsck_device(devs[i].dev, bsd, sizeof bsd);
+		snprintf(got, sizeof got, "fsck device '%s' is %s", devs[i].dev, devs[i].bsd ? devs[i].bsd : "refused");
+		is(ok && devs[i].bsd ? strcmp(bsd, devs[i].bsd) == 0 : ok == (devs[i].bsd != NULL), 1, got);
+	}
+	is(fsrules_fsck_device("/dev/rdisk2s1", bsd, 7), 0, "a BSD name with no room in OUT is refused");
+}
+
 int main(int argc, char **argv)
 {
 	int names_mode = argc > 1 && strcmp(argv[1], "--names") == 0;
@@ -126,6 +186,7 @@ int main(int argc, char **argv)
 	if (argc == 4 && strcmp(argv[1], "--label-ok") == 0)
 		return fsrules_label_ok(argv[2], argv[3]) ? 0 : 1;
 	label_tests();
+	checker_tests();
 	r = FS_FSCK;
 	iss(fsrules_fs_from_name("/S/L/F/macfuse_ext4.fs/Contents/Resources/macfuse_ext4.util", &r), "ext4", "a util path names ext4");
 	is(r == FS_UTIL, 1, "and its role is FS_UTIL");

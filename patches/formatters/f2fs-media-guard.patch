@@ -4,7 +4,7 @@
  #endif
  #include <time.h>
  #include <sys/stat.h>
-+#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++#if defined(LINUXFS_FORMATTER_MEDIA_GUARD) || defined(LINUXFS_CHECKER_MEDIA_GUARD)
 +#include "media-darwin.h"
 +#endif
  #ifdef HAVE_SYS_IOCTL_H
@@ -22,17 +22,19 @@
  		if (fd < 0) {
  			fd = open_check_fs(dev->path, O_BINARY);
  			if (fd < 0) {
-@@ -949,6 +956,9 @@
+@@ -949,6 +956,11 @@
  			return -1;
  		}
  
 +#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
 +		fd = media_darwin_formatter_file(dev->path, O_RDWR, 0);
++#elif defined(LINUXFS_CHECKER_MEDIA_GUARD)
++		fd = media_darwin_checker_file(dev->path, c.dry_run ? O_RDONLY : O_RDWR, 0);
 +#else
  #ifdef __APPLE__
  		if (S_ISCHR(stat_buf->st_mode) || S_ISBLK(stat_buf->st_mode)) {
  			int flags = O_EXLOCK | O_NONBLOCK | O_NOFOLLOW;
-@@ -968,6 +978,7 @@
+@@ -968,6 +980,7 @@
  			if (fd < 0)
  				fd = open_check_fs(dev->path, 0);
  		}

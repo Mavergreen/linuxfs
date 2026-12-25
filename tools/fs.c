@@ -2,11 +2,13 @@
  * linuxfs-fs: the one program inside each filesystem bundle (/System/Library/Filesystems/macfuse_<fs>.fs), copied
  * under three names -- macfuse_<fs>.util (probe), mount_macfuse_<fs>, fsck_macfuse_<fs> -- that picks its role and
  * its filesystem from argv[0]. DiskArbitration runs it as root with a bare environment, so everything here is C
- * and nothing is ever executed. Decisions come from fsrules.c; superblocks from probe.c.
+ * and nothing is executed but the checker a First Aid run asks for (fsck). Decisions come from fsrules.c; superblocks from probe.c.
  *
  * util -p BSD removable|fixed readonly|writable   recognised: the volume name on stdout, exit 255; else exit 254
  * util -k BSD                                     the filesystem's UUID on stdout (no newline), exit 253; else exit 254
- * fsck -q DEV                                     exit 0 (a quick check has nothing to do); -n or -y exit 8
+ * fsck -q DEV                                     exit 0 (a quick check has nothing to do)
+ * fsck -n|-y DEV                                  First Aid: runs the filesystem's checker (verify or repair) on a disk nothing
+ *                                                  mounts or holds open, as fsck() says; exit 0 clean (or repaired), else 8
  * mount [-o OPT]... DEV MNT                       as the console user: asks root's mount daemon first (ask_mountd: the socket's
  *                                                  peer must be root; "ok" is exit 0 only with root's mount on MNT, "no RC" is
  *                                                  final, and only no daemon, "user", or no "begin" yet falls back, since
@@ -35,6 +37,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <libproc.h>
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
@@ -136,20 +139,6 @@ static int util(const char *fs, int argc, char **argv)
 	}
 	syslog(LOG_NOTICE, "%s util: unknown arguments", fs);
 	return FSUR_UNRECOGNIZED;
-}
-
-static int fsck(const char *fs, int argc, char **argv)
-{
-	if (argc >= 2 && argc <= 3 && strcmp(argv[1], "-q") == 0)
-		return 0;
-	if (argc >= 2 && argc <= 3 && (strcmp(argv[1], "-n") == 0 || strcmp(argv[1], "-y") == 0)) {
-		printf("Verify and Repair for %s come with its tools\n", fs);
-		syslog(LOG_NOTICE, "fsck_%s: verify/repair refused (phase 1)", fs);
-		return 8;
-	}
-	fprintf(stderr, "usage: fsck_macfuse_%s -q|-n|-y device\n", fs);
-	syslog(LOG_NOTICE, "fsck_%s: unknown arguments", fs);
-	return 8;
 }
 
 /* ---- the mount role, as the console user ---------------------------------------------------------------------- */
@@ -1740,6 +1729,196 @@ static int mount_as_root(const char *fs, const struct mountreq *req)
 	if (stopping)	/* nothing started yet: nothing to undo */
 		return stopped_by_sigterm(fs);
 	return mount_by_root(fs, req, bsd, ro, name, uid, gid, args, lockfd, partfd);
+}
+
+/* ---- the check role (Disk Utility's First Aid), as root ------------------------------------------------------------- */
+
+#ifdef LINUXFS_FS_TEST_DROP
+static const char *checker_dir(const char *fs, char *buf, size_t len)
+{
+	const char *v = getenv("LINUXFS_FS_TEST_RESOURCES");
+
+	if (v && *v)
+		return v;
+	snprintf(buf, len, "/System/Library/Filesystems/macfuse_%s.fs/Contents/Resources", fs);
+	return buf;
+}
+#else
+static const char *checker_dir(const char *fs, char *buf, size_t len)
+{
+	snprintf(buf, len, "/System/Library/Filesystems/macfuse_%s.fs/Contents/Resources", fs);
+	return buf;
+}
+#endif
+
+/* A refusal of the check role: on stdout (First Aid's log) and syslog; exit 8 */
+static int check_refuse(const char *fs, const char *bsd, const char *why)
+{
+	printf("fsck_macfuse_%s: %s: %s\n", fs, bsd, why);
+	syslog(LOG_NOTICE, "fsck_%s: %s: refused: %s", fs, bsd, why);
+	return 8;
+}
+
+/* Whether a process other than this one has the disk BSD open, by its block or raw node, or its whole disk's: 0 none; 1 one has
+ * (its pid and name in *who and name); -1 when it cannot be told. Every process's descriptors are read through libproc, as lsof
+ * does; a process gone meanwhile is passed over, and so is one this user may not read, but only when this user is not root. */
+static int device_held(const char *bsd, pid_t *who, char *name, size_t namelen)
+{
+	char path[64], whole[40];
+	dev_t node[4];
+	int nodes = 0, i, j, k, n, fdn;
+	pid_t *pids;
+	struct stat st;
+
+	if (!fsrules_whole_disk(bsd, whole, sizeof whole))
+		return -1;
+	for (i = 0; i < 4; i++) {
+		const char *b = i < 2 ? bsd : whole;
+
+		if (i >= 2 && strcmp(whole, bsd) == 0)
+			break;
+		snprintf(path, sizeof path, i % 2 ? "/dev/r%s" : "/dev/%s", b);
+		if (stat(path, &st) != 0 || !(i % 2 ? S_ISCHR(st.st_mode) : S_ISBLK(st.st_mode)))
+			return -1;
+		node[nodes++] = st.st_rdev;
+	}
+	n = proc_listallpids(NULL, 0);
+	if (n <= 0)
+		return -1;
+	n += 64;
+	pids = calloc((size_t)n, sizeof *pids);
+	if (!pids)
+		return -1;
+	n = proc_listallpids(pids, n * (int)sizeof *pids);
+	for (i = 0; i < n; i++) {
+		struct proc_fdinfo *fds;
+		int size;
+
+		if (pids[i] <= 0 || pids[i] == getpid())
+			continue;
+		errno = 0;
+		size = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, NULL, 0);
+		if (size <= 0) {
+			if (errno == 0 || errno == ESRCH || (errno == EPERM && geteuid() != 0))
+				continue;
+			free(pids);
+			return -1;
+		}
+		size += 32 * (int)sizeof *fds;
+		fds = malloc((size_t)size);
+		if (!fds) {
+			free(pids);
+			return -1;
+		}
+		size = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, fds, size);
+		fdn = size > 0 ? size / (int)sizeof *fds : 0;
+		for (j = 0; j < fdn; j++) {
+			struct vnode_fdinfowithpath vi;
+
+			if (fds[j].proc_fdtype != PROX_FDTYPE_VNODE ||
+			    proc_pidfdinfo(pids[i], fds[j].proc_fd, PROC_PIDFDVNODEPATHINFO, &vi, sizeof vi) != (int)sizeof vi)
+				continue;
+			for (k = 0; k < nodes; k++) {
+				mode_t m = (mode_t)vi.pvip.vip_vi.vi_stat.vst_mode;
+
+				if ((k % 2 ? S_ISCHR(m) : S_ISBLK(m)) && (dev_t)vi.pvip.vip_vi.vi_stat.vst_rdev == node[k]) {
+					*who = pids[i];
+					if (proc_name(pids[i], name, (uint32_t)namelen) <= 0)
+						snprintf(name, namelen, "?");
+					free(fds);
+					free(pids);
+					return 1;
+				}
+			}
+		}
+		free(fds);
+	}
+	free(pids);
+	return 0;
+}
+
+/* fsck_macfuse_<fs> -q|-n|-y DEV. -q: 0 (a quick check has nothing to do). -n (verify) and -y (repair) run FS's checker
+ * (fsrules_checker) from its bundle's Resources on /dev/rBSD, as root, with a bare environment, and exit as
+ * fsrules_checker_status says. Refused, with exit 8 and a line saying why, before the checker runs: no checker for that mode;
+ * DEV not /dev/BSD or /dev/rBSD; BSD, its whole disk or a partition of it mounted; BSD or its whole disk open in another process
+ * (device_held: lklfuse serving it, say); the checker not root's alone (path_trusted). */
+static int fsck(const char *fs, int argc, char **argv)
+{
+	const struct fscheck *c;
+	struct statfs *m;
+	char bsd[40], dir[160], prog[256], real[PATH_MAX], dev[64], who_name[64], why[160];
+	const char *args[8];
+	char *const envp[] = { "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C", NULL };
+	int repair, i, k, n, st, rc;
+	pid_t who = 0, pid;
+
+	if (argc >= 2 && argc <= 3 && strcmp(argv[1], "-q") == 0)
+		return 0;
+	if (argc != 3 || (strcmp(argv[1], "-n") != 0 && strcmp(argv[1], "-y") != 0)) {
+		fprintf(stderr, "usage: fsck_macfuse_%s -q|-n|-y device\n", fs);
+		syslog(LOG_NOTICE, "fsck_%s: unknown arguments", fs);
+		return 8;
+	}
+	repair = argv[1][1] == 'y';
+	if (!fsrules_fsck_device(argv[2], bsd, sizeof bsd)) {
+		fprintf(stderr, "usage: fsck_macfuse_%s -q|-n|-y /dev/diskN[sM]\n", fs);
+		syslog(LOG_NOTICE, "fsck_%s: not a disk", fs);
+		return 8;
+	}
+	c = fsrules_checker(fs, repair);
+	if (!c)
+		return check_refuse(fs, bsd, repair ? "linuxfs cannot repair this filesystem" : "linuxfs cannot verify this filesystem");
+	if (!c->prog)
+		return check_refuse(fs, bsd, c->none);
+	n = mnt_table(&m);
+	if (n < 0)
+		return check_refuse(fs, bsd, "cannot read the mount table");
+	for (i = 0; i < n; i++)
+		if (fsrules_mount_blocks(m[i].f_mntfromname, bsd)) {
+			snprintf(why, sizeof why, "it is mounted (on %.100s): unmount it, then try again", m[i].f_mntonname);
+			return check_refuse(fs, bsd, why);
+		}
+	switch (device_held(bsd, &who, who_name, sizeof who_name)) {
+	case 0:
+		break;
+	case 1:
+		snprintf(why, sizeof why, "it is open in another program (%.60s, pid %d): quit it, then try again", who_name, (int)who);
+		return check_refuse(fs, bsd, why);
+	default:
+		return check_refuse(fs, bsd, "cannot tell whether another program has it open");
+	}
+	snprintf(prog, sizeof prog, "%s/%s", checker_dir(fs, dir, sizeof dir), c->prog);
+	if (path_trusted(prog, real, sizeof real) != 0)
+		return check_refuse(fs, bsd, "its checker is missing or not root's alone");
+	snprintf(dev, sizeof dev, "/dev/r%s", bsd);
+	k = 0;
+	args[k++] = c->prog;
+	for (i = 0; c->args[i] && k < 6; i++)
+		args[k++] = c->args[i];
+	args[k++] = dev;
+	args[k] = NULL;
+	syslog(LOG_NOTICE, "fsck_%s: %s: running %s %s", fs, bsd, c->prog, repair ? "to repair" : "to verify");
+	fflush(stdout);
+	fflush(stderr);
+	pid = fork();
+	if (pid < 0)
+		return check_refuse(fs, bsd, "cannot start its checker");
+	if (pid == 0) {
+		int nul = open("/dev/null", O_RDONLY);
+
+		if (nul < 0 || dup2(nul, 0) < 0)
+			_exit(127);
+		execve(real, (char *const *)args, envp);
+		_exit(127);
+	}
+	while (waitpid(pid, &st, 0) < 0)
+		if (errno != EINTR)
+			return check_refuse(fs, bsd, "lost its checker");
+	rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+	if (c->note)
+		printf("fsck_macfuse_%s: %s\n", fs, c->note);
+	syslog(LOG_NOTICE, "fsck_%s: %s: %s exited %d", fs, bsd, c->prog, rc);
+	return fsrules_checker_status(fs, repair, rc);
 }
 
 /* What DiskArbitration passed: the arguments after the program name, joined by spaces and cut at 200 bytes. They hold the device,

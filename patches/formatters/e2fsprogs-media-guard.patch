@@ -4,30 +4,32 @@
  #include "ext2_fs.h"
  #include "ext2fs.h"
  #include "ext2fsP.h"
-+#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++#if defined(LINUXFS_FORMATTER_MEDIA_GUARD) || defined(LINUXFS_CHECKER_MEDIA_GUARD)
 +#include "media-darwin.h"
 +#endif
  
  static inline int find_last_bit_set(int x)
  {
-@@ -844,6 +847,9 @@
+@@ -844,6 +847,11 @@
  
  int ext2fs_open_file(const char *pathname, int flags, mode_t mode)
  {
 +#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
 +	return media_darwin_formatter_file(pathname, flags, mode);
++#elif defined(LINUXFS_CHECKER_MEDIA_GUARD)
++	return media_darwin_checker_file(pathname, flags, mode);
 +#else
  	if (mode)
  #if defined(HAVE_OPEN64) && !defined(__OSX_AVAILABLE_BUT_DEPRECATED)
  		return open64(pathname, flags, mode);
-@@ -853,6 +859,7 @@
- 		return open(pathname, flags, mode);
+@@ -854,6 +862,7 @@
  	else
  		return open(pathname, flags);
-+#endif
  #endif
++#endif
  }
  
+ int ext2fs_stat(const char *path, ext2fs_struct_stat *buf)
 --- a/misc/mke2fs.c
 +++ b/misc/mke2fs.c
 @@ -2011,6 +2011,12 @@

@@ -936,3 +936,43 @@ int media_darwin_formatter_file(const char *path, int flags, mode_t mode)
 	errno = error;
 	return -1;
 }
+
+int media_darwin_checker_file(const char *path, int flags, mode_t mode)
+{
+	struct media_node n;
+	enum media_overlap ov;
+	const char *why = NULL;
+	int fd, err, acc = flags & O_ACCMODE;
+
+	if (!path) { errno = EINVAL; return -1; }
+	if (!disk_name(path, 0) && !disk_name(path, 1)) return open(path, flags, mode);
+	if ((flags & (O_TRUNC | O_CREAT)) || (acc != O_RDONLY && acc != O_RDWR)) { errno = EINVAL; return -1; }
+	fd = open(path, (flags & ~(O_SHLOCK | O_EXLOCK | O_EXCL)) | O_NOFOLLOW | O_NONBLOCK | (acc == O_RDWR ? O_EXLOCK : 0));
+	if (fd < 0) {
+		err = errno;
+		if (err == EAGAIN || err == EWOULDBLOCK)
+			fprintf(stderr, "linuxfs checker: refusing %s: a linuxfs formatter or checker has it\n", path);
+		else
+			fprintf(stderr, "linuxfs checker: cannot open %s: %s\n", path, strerror(err));
+		errno = err == EAGAIN || err == EWOULDBLOCK ? EBUSY : err;
+		return -1;
+	}
+	if (!extent(fd, path, &n)) {
+		fprintf(stderr, "linuxfs checker: unsupported or unresolved device %s\n", path);
+		close(fd);
+		errno = ENOTSUP;
+		return -1;
+	}
+	ov = root_overlap(n, path);
+	if (ov != MEDIA_DISJOINT)
+		why = ov == MEDIA_OVERLAP ? "overlaps startup volume" : "cannot verify startup volume";
+	else if ((ov = mount_overlap(fd, path, 0)) != MEDIA_DISJOINT)
+		why = ov == MEDIA_OVERLAP ? "device or backing extent is mounted" : "cannot verify mounted volumes";
+	if (why || fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK) < 0) {
+		fprintf(stderr, "linuxfs checker: refusing %s: %s\n", path, why ? why : "cannot clear O_NONBLOCK");
+		close(fd);
+		errno = EBUSY;
+		return -1;
+	}
+	return fd;
+}

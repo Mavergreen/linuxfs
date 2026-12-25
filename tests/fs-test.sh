@@ -4,7 +4,9 @@
 #          Builds tools/fs.c (linuxfs-fs) for 10.9 and copies it under the names the bundles use. Ext4, btrfs and NTFS
 #          images made by build/linux-host.sh are attached with hdiutil -nomount (nothing is mounted or installed; the
 #          user owns the device nodes, so the util runs unprivileged, with the prefs plists named by LINUXFS_PREFS_USER
-#          and LINUXFS_PREFS_MACHINE). Tests the util's probe (-p) and UUID (-k) and fsck's quick check (-q).
+#          and LINUXFS_PREFS_MACHINE). Tests the util's probe (-p) and UUID (-k), fsck's quick check (-q) and First Aid (-n, -y:
+#          with stand-in checkers, then the real ones, built by build/build-formatters.sh --checkers unless LINUXFS_FS_TEST_CHECKERS
+#          names a directory of them, on Linux-made images), and the mount role.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/build/msc.sh"
@@ -115,10 +117,10 @@ u bogus.util -p "$E" removable writable >/dev/null 2>&1; rc=$?
 [ $rc = 254 ]; ok $? "an unknown program name exits 254 (rc $rc)"
 u fsck_macfuse_ext4 -q "/dev/r$E" >/dev/null 2>&1; rc=$?
 [ $rc = 0 ]; ok $? "fsck -q exits 0 (rc $rc)"
-out=$(u fsck_macfuse_ext4 -n "/dev/r$E" 2>&1); rc=$?
-[ $rc = 8 ] && [ "$out" = "Verify and Repair for ext4 come with its tools" ]; ok $? "fsck -n exits 8 and says why (rc $rc, '$out')"
-u fsck_macfuse_ext4 -y "/dev/r$E" >/dev/null 2>&1; rc=$?
-[ $rc = 8 ]; ok $? "fsck -y exits 8 (rc $rc)"
+u fsck_macfuse_ext4 -n "$E" >/dev/null 2>&1; rc=$?
+[ $rc = 8 ]; ok $? "fsck -n with a bare BSD name exits 8 (rc $rc)"
+u fsck_macfuse_ext4 -y >/dev/null 2>&1; rc=$?
+[ $rc = 8 ]; ok $? "fsck -y with no device exits 8 (rc $rc)"
 u fsck_macfuse_ext4 >/dev/null 2>&1; rc=$?
 [ $rc = 8 ]; ok $? "fsck with no flag exits 8 (rc $rc)"
 out=$(u fsck_macfuse_ext4 -z "/dev/r$E" 2>&1 >/dev/null); rc=$?
@@ -1087,6 +1089,109 @@ ok $? "root plan (helper stand-in): SIGTERM: a CLI group member that ends 2 s af
 hs "" ok
 test $rc = 0 && test "$(grep -c '^cli-pgid ' "$M/plan")" = 1 && grep -qE '^cli-pgid [0-9]+$' "$M/plan" && test "$(pgid_of)" = "$(sed -n 's/^pgid //p' "$M/fdcli.log")"
 ok $? "root plan (helper stand-in): cli-pgid: one cli-pgid N line, N the CLI stand-in's process group (rc $rc: $(grep '^cli-pgid' "$M/plan" | tr '\n' ' '); stand-in's $(grep '^pgid' "$M/fdcli.log"))"
+# spec: tools/fs.c fsck -- First Aid (Verify -n, Repair -y). The drop build, as fsck_macfuse_<fs>, runs its checkers from
+#       LINUXFS_FS_TEST_RESOURCES and reads its mount table from LINUXFS_FS_TEST_MNTTAB: first stand-in checkers that log what
+#       they were given, then the real ones (build/build-formatters.sh --checkers, or LINUXFS_FS_TEST_CHECKERS) on Linux-made
+#       clean and damaged images (tests/lib/first-aid-images.sh)
+FA=$D/fa; rm -rf "$FA"; mkdir -p "$FA/bin" "$FA/stub"; : > "$FA/mnttab"
+for fs in ext4 ntfs f2fs btrfs apfs; do cp "$DM" "$FA/bin/fsck_macfuse_$fs"; done
+for c in e2fsck ntfsfix fsck.f2fs btrfs apfsck; do
+  printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/ran"\nexit $(cat "%s/rc" 2>/dev/null || echo 0)\n' "$FA" "$FA" > "$FA/stub/$c"; chmod 755 "$FA/stub/$c"
+done
+fa() { # FS ARGS...: fsck_macfuse_FS, its output in $FA/out; a stand-in checker exits $STUB_RC (fsck_macfuse_FS gives it no environment)
+  fa_fs=$1; shift; rm -f "$FA/ran"; echo "${STUB_RC:-0}" > "$FA/rc"; STUB_RC=
+  LINUXFS_FS_TEST_RESOURCES=${FA_RES:-$FA/stub} LINUXFS_FS_TEST_TRUST_ROOT=$D LINUXFS_FS_TEST_MNTTAB=${FA_MNT:-$FA/mnttab} \
+    "$FA/bin/fsck_macfuse_$fa_fs" "$@" > "$FA/out" 2>&1; }
+ran() { cat "$FA/ran" 2>/dev/null; }
+fa ext4 -n "/dev/r$E"; rc=$?
+[ $rc = 0 ] && [ "$(ran)" = "e2fsck -f -n /dev/r$E" ]; ok $? "fsck_macfuse_ext4 -n runs e2fsck -f -n on the raw device, a clean result exits 0 (rc $rc, ran '$(ran)')"
+fa ext4 -n "/dev/$E"; rc=$?
+[ $rc = 0 ] && [ "$(ran)" = "e2fsck -f -n /dev/r$E" ]; ok $? "given the block device, the checker still gets the raw one (rc $rc, ran '$(ran)')"
+STUB_RC=4 fa ext4 -n "/dev/r$E"; rc=$?
+[ $rc = 8 ]; ok $? "e2fsck -n finding problems (4) is exit 8 (rc $rc)"
+STUB_RC=1 fa ext4 -y "/dev/r$E"; rc=$?
+[ $rc = 0 ] && [ "$(ran)" = "e2fsck -f -y /dev/r$E" ]; ok $? "-y runs e2fsck -f -y; corrected (1) is exit 0 (rc $rc, ran '$(ran)')"
+STUB_RC=4 fa ext4 -y "/dev/r$E"; rc=$?
+[ $rc = 8 ]; ok $? "e2fsck -y leaving problems (4) is exit 8 (rc $rc)"
+for c in "f2fs -n fsck.f2fs -f --dry-run" "f2fs -y fsck.f2fs -f -y" "ntfs -n ntfsfix -n" "ntfs -y ntfsfix" "btrfs -n btrfs check --readonly" "apfs -n apfsck"; do
+  set -- $c; f=$1 flag=$2; shift 2
+  fa "$f" "$flag" "/dev/r$E"; rc=$?
+  [ $rc = 0 ] && [ "$(ran)" = "$* /dev/r$E" ]; ok $? "fsck_macfuse_$f $flag runs '$*' (rc $rc, ran '$(ran)')"
+done
+fa ntfs -y "/dev/r$E"
+grep -q 'chkdsk' "$FA/out"; ok $? "ntfs -y says ntfsfix fixes only basic damage, run chkdsk on Windows ($(cat "$FA/out"))"
+fa btrfs -y "/dev/r$B"; rc=$?
+[ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'btrfs check --repair is not safe; use a Linux machine' "$FA/out"; ok $? "btrfs -y runs nothing, exits 8 and says why (rc $rc, '$(cat "$FA/out")')"
+fa apfs -y "/dev/r$E"; rc=$?
+[ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'apfsprogs has no repair' "$FA/out"; ok $? "apfs -y runs nothing, exits 8 and says why (rc $rc, '$(cat "$FA/out")')"
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-brief.md fsck_refuses_open_device -- never a checker on a device another process holds
+for node in "/dev/r$E" "/dev/$E"; do
+  sh -c 'exec sleep 30 3< "$1"' _ "$node" & hp=$!; sleep 1
+  fa ext4 -n "/dev/r$E"; rc=$?
+  kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
+  [ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'open in another program' "$FA/out"
+  ok $? "fsck_refuses_open_device: with $node held open by another process (exec 3<), exits 8, says so and never runs the checker (rc $rc, '$(cat "$FA/out")')"
+done
+Gp=${G}s1
+sh -c 'exec sleep 30 3< "$1"' _ "/dev/r$G" & hp=$!; sleep 1
+fa ext4 -n "/dev/r$Gp"; rc=$?
+kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
+[ $rc = 8 ] && [ -z "$(ran)" ]; ok $? "a partition whose whole disk another process holds is refused too (rc $rc, '$(cat "$FA/out")')"
+fa ext4 -n "/dev/r$Gp"; rc=$?
+[ $rc = 0 ]; ok $? "and with nothing holding it, the partition is checked (rc $rc, '$(cat "$FA/out")')"
+printf 'macfuse_ext4\t/dev/%s\t/Volumes/data\t0\n' "$E" > "$FA/mnttab.on"
+FA_MNT=$FA/mnttab.on fa ext4 -y "/dev/r$E"; rc=$?
+[ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'mounted' "$FA/out"; ok $? "a mounted volume is refused, nothing run (rc $rc, '$(cat "$FA/out")')"
+printf 'hfs\t/dev/%s\t/Volumes/other\t0\n' "${G}s2" > "$FA/mnttab.sib"
+FA_MNT=$FA/mnttab.sib fa ext4 -n "/dev/r$Gp"; rc=$?
+[ $rc = 0 ]; ok $? "a mounted sibling partition does not refuse it (rc $rc)"
+printf 'hfs\t/dev/%s\t/Volumes/other\t0\n' "$G" > "$FA/mnttab.whole"
+FA_MNT=$FA/mnttab.whole fa ext4 -n "/dev/r$Gp"; rc=$?
+[ $rc = 8 ] && [ -z "$(ran)" ]; ok $? "its whole disk mounted refuses it (rc $rc)"
+for dev in "$E" "disk99" "/dev/sda1" "/dev/r$E/" "/dev/../dev/r$E"; do
+  fa ext4 -n "$dev"; rc=$?
+  [ $rc = 8 ] && [ -z "$(ran)" ]; ok $? "device '$dev' is refused with exit 8, nothing run (rc $rc)"
+done
+chmod 777 "$FA/stub/e2fsck"
+fa ext4 -n "/dev/r$E"; rc=$?
+[ $rc = 8 ] && [ -z "$(ran)" ] && grep -q "not root's alone" "$FA/out"; ok $? "a checker others can write is never run (rc $rc, '$(cat "$FA/out")')"
+chmod 755 "$FA/stub/e2fsck"
+rm "$FA/stub/fsck.f2fs"
+fa f2fs -n "/dev/r$E"; rc=$?
+[ $rc = 8 ] && grep -q 'missing' "$FA/out"; ok $? "a missing checker exits 8 and says so (rc $rc)"
+# spec: tools/media-darwin.c media_darwin_checker_file -- the real checkers, on Linux-made clean and damaged images. Their device
+#       admission needs root (it opens the startup disk to compare extents), so here they read the image files, which it passes
+#       through; tests/erase-mavericks.sh runs them through fsck_macfuse_<fs> on attached disks as root
+CK=${LINUXFS_FS_TEST_CHECKERS:-}
+if [ -z "$CK" ]; then
+  CK=$D/checkers
+  sh "$ROOT/build/linux-host.sh" sh "$ROOT/build/build-formatters.sh" "$CK" --checkers > "$D/checkers.log" 2>&1 || { tail -n 20 "$D/checkers.log"; exit 1; }
+fi
+sh "$ROOT/build/linux-host.sh" sh "$ROOT/tests/lib/first-aid-images.sh" "$D" > "$D/fa-images.log" 2>&1 || { tail -n 20 "$D/fa-images.log"; exit 1; }
+real() { # FS VERIFY|REPAIR IMAGE: the bundle's checker, with fsck_macfuse_FS's arguments, on IMAGE; output in $FA/out
+  case $1:$2 in
+    ext4:VERIFY) set -- "$CK/e2fsck" -f -n "$3" ;; ext4:REPAIR) set -- "$CK/e2fsck" -f -y "$3" ;;
+    f2fs:VERIFY) set -- "$CK/fsck.f2fs" -f --dry-run "$3" ;; f2fs:REPAIR) set -- "$CK/fsck.f2fs" -f -y "$3" ;;
+    ntfs:VERIFY) set -- "$CK/ntfsfix" -n "$3" ;; ntfs:REPAIR) set -- "$CK/ntfsfix" "$3" ;;
+    btrfs:VERIFY) set -- "$CK/btrfs" check --readonly "$3" ;;
+    apfs:VERIFY) set -- "$CK/apfsck" "$3" ;;
+  esac
+  "$@" > "$FA/out" 2>&1 < /dev/null
+}
+for fs in ext4 f2fs ntfs btrfs apfs; do
+  real "$fs" VERIFY "$D/fa-$fs.img"; rc=$?
+  [ $rc = 0 ]; ok $? "$fs: Verify of a clean image exits 0 (rc $rc: $(tail -n 2 "$FA/out" | tr '\n' ' '))"
+  real "$fs" VERIFY "$D/fa-$fs-bad.img"; rc=$?
+  [ $rc != 0 ]; ok $? "$fs: Verify of a damaged image finds it (rc $rc: $(tail -n 2 "$FA/out" | tr '\n' ' '))"
+  case $fs in
+  ext4|f2fs|ntfs)
+    real "$fs" REPAIR "$D/fa-$fs-bad.img"; rc=$?
+    [ $rc = 0 ] || [ $rc = 1 ]; ok $? "$fs: Repair of the damaged image fixes it (rc $rc: $(tail -n 2 "$FA/out" | tr '\n' ' '))"
+    real "$fs" VERIFY "$D/fa-$fs-bad.img"; rc=$?
+    [ $rc = 0 ]; ok $? "$fs: and Verify then exits 0 (rc $rc: $(tail -n 2 "$FA/out" | tr '\n' ' '))" ;;
+  esac
+  rm -f "$D/fa-$fs.img" "$D/fa-$fs-bad.img"
+done
 ! strings "$D/linuxfs-fs" | grep -qE 'LINUXFS_FS_TEST|unmount-attempt' || false; ok $? "the shipped build carries no LINUXFS_FS_TEST_* code and no unmount-attempt line"
 ! grep -q 'LINUXFS_FS_TEST' "$ROOT"/build/*.sh || false; ok $? "no build script defines LINUXFS_FS_TEST_DROP"
 echo "1..$n"; exit $bad

@@ -1,19 +1,25 @@
 --- a/libntfs-3g/unix_io.c
 +++ b/libntfs-3g/unix_io.c
-@@ -63,8 +63,27 @@
+@@ -63,9 +63,34 @@
  #include "device.h"
  #include "logging.h"
  #include "misc.h"
-+#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++#if defined(LINUXFS_FORMATTER_MEDIA_GUARD) || defined(LINUXFS_CHECKER_MEDIA_GUARD)
 +#include "media-darwin.h"
 +#endif
  
  #define DEV_FD(dev)	(*(int *)dev->d_private)
-+
+ 
 +static int ntfs_unix_record_lock(struct ntfs_device *dev, struct flock *flk)
 +{
-+#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++#if defined(LINUXFS_FORMATTER_MEDIA_GUARD) || defined(LINUXFS_CHECKER_MEDIA_GUARD)
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++	/* media_darwin_checker_file admitted a checker's device and locks its
++	 * writers; a reader takes no record lock on a device either. */
++	{
++#else
 +	if (!NDevReadOnly(dev)) {
++#endif
 +		struct stat st;
 +		if (fstat(DEV_FD(dev), &st) < 0)
 +			return -1;
@@ -25,22 +31,25 @@
 +#endif
 +	return fcntl(DEV_FD(dev), F_SETLK, flk);
 +}
- 
++
  /* Define to nothing if not present on this system. */
  #ifndef O_EXCL
-@@ -140,7 +159,11 @@
+ #	define O_EXCL 0
+@@ -140,7 +165,13 @@
  	 */ 
  	if (!NDevBlock(dev) && (flags & O_RDWR) == O_RDWR)
  		flags |= O_EXCL;
 +#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
 +	*(int*)dev->d_private = media_darwin_formatter_file(dev->d_name, flags, 0);
++#elif defined(LINUXFS_CHECKER_MEDIA_GUARD)
++	*(int*)dev->d_private = media_darwin_checker_file(dev->d_name, flags, 0);
 +#else
  	*(int*)dev->d_private = open(dev->d_name, flags);
 +#endif
  	if (*(int*)dev->d_private == -1) {
  		err = errno;
  			/* if permission error and rw, retry read-only */
-@@ -174,7 +197,7 @@
+@@ -174,7 +205,7 @@
  		flk.l_type = F_WRLCK;
  	flk.l_whence = SEEK_SET;
  	flk.l_start = flk.l_len = 0LL;
@@ -49,7 +58,7 @@
  		err = errno;
  		ntfs_log_perror("Failed to %s lock '%s'", NDevReadOnly(dev) ? 
  				"read" : "write", dev->d_name);
-@@ -219,7 +242,7 @@
+@@ -219,7 +250,7 @@
  	flk.l_type = F_UNLCK;
  	flk.l_whence = SEEK_SET;
  	flk.l_start = flk.l_len = 0LL;
