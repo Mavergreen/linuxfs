@@ -1,16 +1,19 @@
 --- a/lib/ext2fs/unix_io.c
 +++ b/lib/ext2fs/unix_io.c
-@@ -74,6 +74,9 @@
+@@ -74,6 +74,12 @@
  #include "ext2_fs.h"
  #include "ext2fs.h"
  #include "ext2fsP.h"
 +#if defined(LINUXFS_FORMATTER_MEDIA_GUARD) || defined(LINUXFS_CHECKER_MEDIA_GUARD)
 +#include "media-darwin.h"
 +#endif
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++#include <sys/disk.h>
++#endif
  
  static inline int find_last_bit_set(int x)
  {
-@@ -844,6 +847,11 @@
+@@ -844,6 +850,11 @@
  
  int ext2fs_open_file(const char *pathname, int flags, mode_t mode)
  {
@@ -22,7 +25,7 @@
  	if (mode)
  #if defined(HAVE_OPEN64) && !defined(__OSX_AVAILABLE_BUT_DEPRECATED)
  		return open64(pathname, flags, mode);
-@@ -854,6 +862,7 @@
+@@ -854,6 +865,7 @@
  	else
  		return open(pathname, flags);
  #endif
@@ -30,6 +33,24 @@
  }
  
  int ext2fs_stat(const char *path, ext2fs_struct_stat *buf)
+@@ -985,6 +997,17 @@
+ 	}
+ #endif
+ 
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++	/* platform: 10.9's raw disks take only whole-block I/O: e2fsck -y's byte-wise superblock write failed with "Error writing file
++	 * system info: Invalid argument" (CI run 51784619638, Erase job 160099258575) */
++	if (!io->align) {
++		uint32_t disk_block;
++
++		if (ioctl(fd, DKIOCGETBLOCKSIZE, &disk_block) == 0 && disk_block)
++			io->align = (int)disk_block;
++	}
++#endif
++
+ 	if ((retval = alloc_cache(io, data)))
+ 		goto cleanup;
+ 
 --- a/misc/mke2fs.c
 +++ b/misc/mke2fs.c
 @@ -2011,6 +2011,12 @@
