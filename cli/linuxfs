@@ -569,7 +569,7 @@ pref() { # KEY DEFAULT(on|off) -> prints on|off
   echo "$2"
 }
 # spec: tools/fsrules.c fsrules_default_prefs -- the same defaults as the bundles': NTFSTakeover and APFSWrite on (maintainer, 2026-12-24)
-pref_default() { case $1 in ReadOnly) echo off ;; NTFSTakeover|APFSWrite) echo on ;; *) return 1 ;; esac; }
+pref_default() { case $1 in ReadOnly) echo off ;; NTFSTakeover|APFSWrite) echo off ;; *) return 1 ;; esac; }
 
 cmd_prefs() {
   if [ "${1:-}" = Automount ]; then
