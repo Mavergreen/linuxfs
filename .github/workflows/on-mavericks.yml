@@ -131,7 +131,10 @@ jobs:
         run: sh tests/lib/mip-fetch.sh deps/MIP.dmg
       # spec: tests/erase-mavericks.sh detect_usb_disk -- usb-disk-mb attaches a throwaway 640 MiB usb-storage disk (serial MVM-SCRATCH-USB, beside
       #       the OpenCore usb-storage image); LINUXFS_ERASE_REQUIRE_USB=1 makes its absence a failure, not a skipped USB matrix.
-      - uses: Mavergreen/mavericks-vm@v1
+      # spec: mavergreen-conventions SKILL.md "Pinning shipyard" -- held at v1.0.131: v1.0.132's guest-macosx-aqua joins the login's audit
+      #       session, and since then the keychain keeper's lookup of a password the smoke added through it fails with
+      #       OSStatus -25308 (runs 51711932755, 51721520023; v1.0.131 passes, run 51745233484). Back to @v1 once mavericks-vm fixes that.
+      - uses: Mavergreen/mavericks-vm@v1.0.131
         env:
           LINUXFS_VERSION: ${{ inputs.version }}
           LINUXFS_ERASE_REQUIRE_MIP: '1'
@@ -232,7 +235,10 @@ jobs:
       # spec: tests/lib/mip-fetch.sh -- the pinned MIP.dmg, which linuxfs requires (packaging/preflight-hook)
       - name: The pinned MIP.dmg
         run: sh tests/lib/mip-fetch.sh deps/MIP.dmg
-      - uses: Mavergreen/mavericks-vm@v1
+      # spec: mavergreen-conventions SKILL.md "Pinning shipyard" -- held at v1.0.131: v1.0.132's guest-macosx-aqua joins the login's audit
+      #       session, and since then the keychain keeper's lookup of a password the smoke added through it fails with
+      #       OSStatus -25308 (runs 51711932755, 51721520023; v1.0.131 passes, run 51745233484). Back to @v1 once mavericks-vm fixes that.
+      - uses: Mavergreen/mavericks-vm@v1.0.131
         env:
           LINUXFS_VERSION: ${{ inputs.version }}
           LINUXFS_SMOKE_PART: ${{ matrix.part }}
