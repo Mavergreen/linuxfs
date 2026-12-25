@@ -10,6 +10,8 @@
 #include <time.h>
 #include "kerncompat.h"
 #include "common/task-utils.h"
+#include "common/device-utils.h"
+#include "check-darwin.h"
 #include "media-darwin.h"
 
 int btrfs_check_darwin_open(const char *path, int flags, ...)
@@ -23,6 +25,15 @@ int btrfs_check_darwin_open(const char *path, int flags, ...)
 		va_end(ap);
 	}
 	return media_darwin_checker_file(path, flags, mode);
+}
+
+off_t btrfs_check_darwin_size(int fd)
+{
+	struct stat st;
+
+	if (fstat(fd, &st) != 0)
+		return -1;
+	return (off_t)device_get_partition_size_fd_stat(fd, &st);
 }
 
 u64 device_get_partition_size_fd_stat(int fd, const struct stat *st)
