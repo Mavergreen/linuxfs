@@ -326,6 +326,24 @@ int fsrules_label_ok(const char *fs, const char *name)
 	return 1;
 }
 
+int fsrules_label_too_long(const char *fs, const char *name)
+{
+	const struct label_rule *r = label_rule_of(fs);
+	const unsigned char *s = (const unsigned char *)name;
+	size_t used = 0, chars = 0;
+	int n;
+
+	if (!r || !s)
+		return 0;
+	for (; *s; s += n, chars++) {
+		n = u8len(s);
+		if (!n)
+			return 0;
+		used += label_cost(r, n);
+	}
+	return used > r->max || chars > 200;
+}
+
 void fsrules_label_fix(const char *fs, const char *name, char *out, size_t outlen)
 {
 	const struct label_rule *r = label_rule_of(fs);

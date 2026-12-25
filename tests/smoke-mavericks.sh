@@ -201,7 +201,8 @@ finder_rename() {
   fr_i=0; until [ "$(info "$1" 'Volume Name')" = "$3" ]; do fr_i=$((fr_i + 1)); [ $fr_i -le 30 ] || return 1; sleep 1; done
 }
 # spec: docs/DETAILS.md "Renaming a volume" -- a refused rename in Finder: what Finder says is recorded in OUT/finder-rename.log
-#       (measured: lines) with a screenshot of each attempt, and the volume keeps its name. finder_alerts LABEL lists Finder's
+#       (measured: lines) with a screenshot of each attempt, and the volume keeps its name. What UserNotificationCenter has up (the kext
+#       alert, run 51721651522) is closed first, so no keystroke lands on it. finder_alerts LABEL lists Finder's
 #       windows and sheets as System Events sees them; finder_restart closes what it left up and waits for Finder to show disk NAME
 finder_alerts_osa='set o to ""
 tell application "System Events"
@@ -240,19 +241,45 @@ finder_restart() {
     fs_i=$((fs_i + 1)); [ $fs_i -le 30 ] || return 1; sleep 1
   done
 }
-# spec: docs/DETAILS.md "Renaming a volume" -- as a user does it: the disk selected in a Computer window, Return, the name typed, Return
+# spec: docs/DETAILS.md "Renaming a volume" -- as a user does it: the disk selected (Finder's reveal, else its select in the window
+#       that opened, else on the desktop), Return, the
+#       name typed, Return; no key is pressed unless the disk is what Finder has selected
 finder_ui_rename_osa='on run argv
+	set r to ""
 	tell application "Finder"
 		activate
 		close every Finder window
-		set w to make new Finder window
-		set target of w to computer container
+		try
+			reveal disk (item 1 of argv)
+			set r to "revealed"
+		on error e
+			set r to "reveal: " & e
+		end try
 		delay 1
-		select disk (item 1 of argv)
-		delay 1
-		set r to "selected: " & (name of item 1 of (get selection))
+		set s to ""
+		try
+			set s to name of item 1 of (get selection)
+		end try
+		repeat with place in {"window", "desktop"}
+			if s is not (item 1 of argv) then
+				if (place as text) is "desktop" then close every Finder window
+				try
+					select disk (item 1 of argv)
+					set r to r & "; selected in the " & place
+				on error e
+					set r to r & "; select in the " & place & ": " & e
+				end try
+				delay 1
+				try
+					set s to name of item 1 of (get selection)
+				end try
+			end if
+		end repeat
+		set r to r & "; selection: " & s
 	end tell
+	if s is not (item 1 of argv) then return r & "; no key pressed"
 	tell application "System Events"
+		set r to r & "; UI elements enabled: " & (UI elements enabled)
 		tell process "Finder"
 			set frontmost to true
 			keystroke return
@@ -267,6 +294,7 @@ finder_ui_rename_osa='on run argv
 end run'
 finder_rename_refused() {  # DEV OLD NAME
   frr_n=$((${frr_n:-0} + 1))
+  bounded 100 "$AQUA" killall UserNotificationCenter > /dev/null 2>&1 < /dev/null
   frr_as=$(bounded 120 "$AQUA" osascript -e "tell application \"Finder\" to set name of disk \"$2\" to \"$3\"" 2>&1 < /dev/null); frr_rc=$?
   echo "measured: '$3' AppleScript (set name of disk): exit $frr_rc: $frr_as"
   bounded 600 "$AQUA" screencapture -x "$OUT/finder-rename-refused-$frr_n-as.png" > /dev/null 2>&1

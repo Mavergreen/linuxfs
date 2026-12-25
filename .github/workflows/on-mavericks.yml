@@ -274,6 +274,21 @@ jobs:
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
             sh deps/install.sh || exit 1
             sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
+            # spec: tests/smoke-mavericks.sh finder_rename_refused -- the smoke part types a rename into Finder through System Events, which
+            #       needs assistive access: the Erase job's grant (above), on that part only, so the census's guests stay as they were
+            if [ "$LINUXFS_SMOKE_PART" = smoke ]; then
+              tcc="/Library/Application Support/com.apple.TCC"
+              sudo mkdir -p "$tcc"
+              sudo sqlite3 "$tcc/TCC.db" "CREATE TABLE IF NOT EXISTS admin (key TEXT PRIMARY KEY NOT NULL, value INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS access (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, allowed INTEGER NOT NULL, prompt_count INTEGER NOT NULL, csreq BLOB, CONSTRAINT key PRIMARY KEY (service, client, client_type));
+                CREATE TABLE IF NOT EXISTS access_times (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, last_used_time INTEGER NOT NULL, CONSTRAINT key PRIMARY KEY (service, client, client_type));
+                CREATE TABLE IF NOT EXISTS access_overrides (service TEXT PRIMARY KEY NOT NULL);
+                INSERT OR IGNORE INTO admin VALUES ('version', 7);
+                INSERT OR REPLACE INTO access VALUES ('kTCCServiceAccessibility', '/usr/bin/osascript', 1, 1, 1, NULL);
+                INSERT OR REPLACE INTO access VALUES ('kTCCServiceAccessibility', 'com.apple.systemevents', 0, 1, 1, NULL);" \
+                || echo "::warning::LINUXFS-TCC-GRANT-FAILED: sqlite3 could not grant assistive access in $tcc/TCC.db; the Finder rename's window path will say so"
+              sudo killall tccd "System Events" 2> /dev/null || true
+            fi
             # spec: tests/smoke-mavericks.sh header -- over ssh, as the guest's user: the smoke goes through guest-macosx-aqua for what needs the console session, and
             #       ends with the before-login checks (it logs the console user out and does not bring the session back); LINUXFS_SMOKE_PART says which part
             status=0; sh tests/smoke-mavericks.sh "$LINUXFS_VERSION" images images-after || status=$?
