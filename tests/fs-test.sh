@@ -656,7 +656,8 @@ DM=$DM_EXT
 fplan "$F2" "/dev/$E" "$V/NAME" 2>&1 >/dev/null | grep -q .; [ $? -ne 0 ]; ok $? "root mount plan: a good run writes nothing to stderr"
 # spec: tools/fsrules.h fsrules_access -- root decides read-only before the kernel mount, by the CLI's rule (the probe's type and
 #       flags, ReadOnly, APFSWrite, DiskArbitration's rdonly), so the mount matches what lklfuse serves; an encrypted
-#       volume before login is refused: no keychain and no one to ask for its password
+#       volume before login is refused: no keychain and no one to ask for its password. apfs-enc.img's changed volume
+#       superblock is checksummed again: the probe reads no other (tools/probe.c apfs_object)
 cp "$D/apfs.img" "$D/apfs-enc.img"
 /usr/bin/python - "$D/apfs-enc.img" <<'EOP'
 import struct, sys
@@ -665,7 +666,12 @@ while True:
     b = f.read(4096)
     if len(b) < 4096: break
     if b[32:36] == b'APSB':
-        f.seek(-4096 + 264, 1); f.write(struct.pack('<B', ord(b[264]) & 0xfe)); f.seek(4096 - 265, 1); n += 1
+        b = b[:264] + struct.pack('<B', ord(b[264]) & 0xfe) + b[265:]
+        s1 = s2 = 0
+        for w in struct.unpack('<1022I', b[8:]):
+            s1 = (s1 + w) % 0xffffffff; s2 = (s2 + s1) % 0xffffffff
+        lo = 0xffffffff - (s1 + s2) % 0xffffffff
+        f.seek(-4096, 1); f.write(struct.pack('<II', lo, 0xffffffff - (s1 + lo) % 0xffffffff) + b[8:]); n += 1
 assert n > 0
 EOP
 td=$(att ntfs-dirty.img); a=$(att apfs.img); ae=$(att apfs-enc.img); devs="$devs $td $a $ae"
