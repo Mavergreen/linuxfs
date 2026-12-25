@@ -1727,8 +1727,12 @@ run_first_aid() {
       check "First Aid Repair on a fresh volume ($fa_fs): diskutil repairVolume passes and mounts it again" fa_cli repairVolume "$fa_part"
       ;;
   esac
+  # platform: Disk Utility on 10.9.5 lists a mounted linuxfs APFS volume's sidebar row as "Linux", not by its name (run 51796772017,
+  #           first-aid-FAAPFS-ui.log: rows "scratch.img", "scratch.img", "Linux")
+  fa_row=$fa_label
+  [ "$fa_fs" != apfs ] || fa_row=Linux
   if [ -z "${du_abort:-}" ] && [ -f /usr/share/mip/loader.dylib ]; then
-    check "First Aid Verify on a fresh volume ($fa_fs): Disk Utility's Verify Disk passes and mounts it again" fa_gui "$fa_part" "$fa_label"
+    check "First Aid Verify on a fresh volume ($fa_fs): Disk Utility's Verify Disk passes and mounts it again" fa_gui "$fa_part" "$fa_row"
   fi
   unmount_clean "$fa_part" "$(info "$fa_part" 'Mount Point')" > /dev/null 2>&1 || true
   cleanup_disk
