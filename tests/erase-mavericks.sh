@@ -1676,7 +1676,12 @@ fa_cli() {
 fa_gui() {
   du_kill || return 1
   du_launch || return 1
-  du_select_sidebar_row "$2" "${SCRATCH##*/}" volume || { du_recover; return 1; }
+  du_select_sidebar_row "$2" "${SCRATCH##*/}" volume || {
+    du_ui_dump "$OUT/first-aid-$2-ui.log" firstaid
+    echo "the sidebar, as Disk Utility shows it: $OUT/first-aid-$2-ui.log"
+    du_recover
+    return 1
+  }
   bounded 300 "$AQUA" osascript "$W/fa-click.scpt" "Verify Disk" "$W/du-find.scpt" < /dev/null || { du_recover; return 1; }
   fg_i=0
   fg_s=
