@@ -10,6 +10,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 if [ "$(uname -s)" = Linux ]; then
   D=${PROBE_TEST_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/probe-test.XXXXXX")}
   cc -O2 -Wall -Werror -o "$D/probe" "$ROOT/tools/probe.c" "$ROOT/tools/fsrules.c" || exit 1
+  cc -O2 -U_FORTIFY_SOURCE -Wall -Werror -include "$ROOT/tests/lib/probe-guard.h" -o "$D/probe-guard" "$ROOT/tools/probe.c" "$ROOT/tools/fsrules.c" || exit 1
   cc -O2 -Wall -Werror -DLINUXFS_PROBE_NO_MAIN -o "$D/probe-uuid" "$ROOT/tests/probe-uuid.c" "$ROOT/tools/probe.c" || exit 1
   cc -O2 -U_FORTIFY_SOURCE -Wall -Werror -DLINUXFS_PROBE_NO_MAIN -Dpread=probe_test_pread -o "$D/probe-eintr" "$ROOT/tests/lib/probe-eintr.c" "$ROOT/tools/probe.c" || exit 1
 else
@@ -19,6 +20,8 @@ else
   SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" 2>/dev/null) || exit 1
   "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O2 -Wall -Werror -fuse-ld=lld \
     -o "$D/probe" "$ROOT/tools/probe.c" "$ROOT/tools/fsrules.c" || exit 1
+  "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O2 -Wall -Werror -fuse-ld=lld \
+    -include "$ROOT/tests/lib/probe-guard.h" -o "$D/probe-guard" "$ROOT/tools/probe.c" "$ROOT/tools/fsrules.c" || exit 1
   "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O2 -Wall -Werror -fuse-ld=lld -DLINUXFS_PROBE_NO_MAIN \
     -o "$D/probe-uuid" "$ROOT/tests/probe-uuid.c" "$ROOT/tools/probe.c" || exit 1
   "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O2 -Wall -Werror -fuse-ld=lld -DLINUXFS_PROBE_NO_MAIN -Dpread=probe_test_pread \
@@ -51,6 +54,17 @@ want apfs-cs.img "apfs${T}Sensitive" 0
 #       leaves stale (its object map's block reused); a newer checkpoint whose checksum is wrong is passed over
 want apfs-newer.img "apfs${T}Renamed${T}${T}nocase" 0
 want apfs-torn.img "apfs${T}Renamed${T}${T}nocase" 0
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-2c-review.md Important 1, Minor 1 -- crafted containers, read by a probe whose
+#       buffers follow an unreadable page: no read before a buffer, and at most 8 MiB of checkpoints
+guarded() { # IMAGE OUT: probe-guard says OUT, and reads no more than 9 MiB in all
+  n=$((n + 1)); got=$(PROBE_READS=$D/reads "$D/probe-guard" "$D/$1" 2>&1); rc=$?; reads=$(cat "$D/reads" 2>/dev/null); rm -f "$D/reads"
+  if [ "$got" = "$2" ] && [ $rc -eq 0 ] && [ "${reads:-99999999}" -le 9437184 ]; then echo "ok $n - $1, guarded: $2 ($reads bytes read)"
+  else echo "not ok $n - $1, guarded: got '$got' (rc $rc, ${reads:-?} bytes read), want '$2' (0, at most 9437184)"; bad=1; fi
+}
+guarded apfs.img "apfs${T}Time Machine${T}${T}nocase"
+guarded ntfs-dirty.img "ntfs3${T}Windows${T}${T}dirty"
+guarded apfs-pastend.img "apfs${T}"
+guarded apfs-many.img "apfs${T}Time Machine${T}${T}nocase"
 n=$((n + 1)); m=$("$D/probe" "$D/fusion-ssd.img"); t=$("$D/probe" "$D/fusion-hdd.img")
 u=$(printf '%s\n' "$m" | sed -n "s/^apfs${T}Fused${T}fusion-main \([0-9a-f]\{32\}\)${T}nocase\$/\1/p")
 if [ -n "$u" ] && [ "$t" = "apfs${T}${T}fusion-tier2 $u" ]; then echo "ok $n - a Fusion container's two devices name their roles and the same container"

@@ -318,12 +318,16 @@ static int apfs_object(const unsigned char *b, uint32_t bs, unsigned type)
 	return get64(b, 0) == (lo | hi << 32) && (!type || (get32(b, 24) & 0xffff) == type);
 }
 
+/* The most checkpoint descriptors read, in bytes: mkapfs, whose counts follow newfs_apfs's, makes at most 280 blocks of 4 KiB (1.1 MiB;
+ * apfsprogs mkapfs/mkapfs.h cpoint_desc_blocks), and macOS made 20 for tests/fixtures/apfs/enc.img's 1200 MiB */
+#define APFS_DESC_MAX (8u << 20)
+
 /*
  * The container superblock in force: the newest (highest o_xid at 16) valid one in the checkpoint descriptor area
  * (nx_xp_desc_blocks at 104, nx_xp_desc_base at 112), else block 0's. Block 0 is only a copy: linux-apfs-rw leaves it
  * as it was (measured on a USB stick written by run 51805524707's lklfuse: block 0 at xid 1 named omap block 5700, by
  * then reused for file data; the live checkpoint was xid 16, omap 1933312). An area whose nx_xp_desc_blocks has its high
- * bit set is a B-tree, not contiguous blocks, and is not read. Into NX (BS bytes); 0, or -1 when there is none.
+ * bit set is a B-tree, not contiguous blocks, and is not read; nor is one over APFS_DESC_MAX. Into NX (BS bytes); 0, or -1 when there is none.
  */
 static int apfs_nx(unsigned char *nx, uint32_t bs)
 {
@@ -332,7 +336,7 @@ static int apfs_nx(unsigned char *nx, uint32_t bs)
 	unsigned char *b = malloc(bs);
 	int found = 0;
 
-	if (b && !(n & 0x80000000u) && n <= 4096)
+	if (b && !(n & 0x80000000u) && n <= APFS_DESC_MAX / bs)
 		for (i = 0; i < n; i++)
 			if (read_block(b, bs, base + i) == 0 && memcmp(b + 32, "NXSB", 4) == 0 && get32(b, 36) == bs &&
 			    apfs_object(b, bs, 1) && get64(b, 16) > xid) {
@@ -392,9 +396,12 @@ static void apfs_label(char *out, size_t outlen)
 		best = bestx = 0;
 		for (i = 0; i < nkeys; i++) {
 			size_t e = 56 + toff + 4 * i;
-			size_t k = keys + (b[e] | b[e + 1] << 8), v = vend - (b[e + 2] | b[e + 3] << 8);
+			size_t k = keys + (b[e] | b[e + 1] << 8), back = b[e + 2] | b[e + 3] << 8, v;
 			uint64_t oid, kx;
 
+			if (back > vend)
+				goto done;
+			v = vend - back;
 			if (k + 16 > bs || v + 16 > bs || v < keys)
 				goto done;
 			oid = get64(b, k);

@@ -19,8 +19,9 @@ truncate -s 64M apfs.img; mkapfs -L "Time Machine" apfs.img >/dev/null
 # spec: tools/probe.c apfs_label -- mkapfs makes a case-insensitive volume unless -s asks for a case-sensitive one
 truncate -s 64M apfs-cs.img; mkapfs -s -L Sensitive apfs-cs.img >/dev/null
 # spec: tools/probe.c apfs_nx -- containers as linux-apfs-rw leaves them: block 0 stale, a newer checkpoint (apfs-newer.img),
-#       and beyond it a torn one (apfs-torn.img)
-python3 -I "$HERE/apfs-checkpoint.py" apfs.img apfs-newer.img apfs-torn.img
+#       and beyond it a torn one (apfs-torn.img); and two crafted ones: an object map value offset past the end of its block
+#       (apfs-pastend.img), and a 16 MiB checkpoint area (apfs-many.img)
+python3 -I "$HERE/apfs-checkpoint.py" apfs.img apfs-newer.img apfs-torn.img apfs-pastend.img apfs-many.img
 # spec: tools/probe.c --
 #       a label that is not UTF-8, and a non-ASCII NTFS label (UTF-16 on disk)
 truncate -s 128M ext4-badlabel.img; mkfs.ext4 -q -F -L "$(printf 'ok\377x')" ext4-badlabel.img

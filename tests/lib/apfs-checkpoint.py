@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # platform: host-agnostic
-"""usage: apfs-checkpoint.py IN NEWER TORN
+"""usage: apfs-checkpoint.py IN NEWER TORN PASTEND MANY
 
 From IN, an untouched mkapfs image, makes the containers linux-apfs-rw leaves after it writes (spec: tools/probe.c
 apfs_nx). NEWER: block 0 is left as mkapfs wrote it (xid 1), while a newer checkpoint superblock (xid 2) in the
@@ -8,7 +8,9 @@ checkpoint descriptor area points to a new object map, whose volume 0 is a copy 
 map's block is then reused for file data. A real one was measured on a USB stick written by run 51805524707's
 lklfuse: block 0 still xid 1 with omap block 5700, which held ASCII file data, and the live checkpoint xid 16 with
 omap 1933312. TORN: NEWER plus a still newer checkpoint superblock (xid 3) whose checksum is wrong, as a write cut
-short leaves it."""
+short leaves it. PASTEND: IN with its object map's value offset 16 bytes past the end of the value area, so the
+value would lie just before the block. MANY: IN with a checkpoint descriptor area of 4096 blocks (16 MiB), more than
+the probe reads. Both are checksummed, as whoever crafts one would."""
 import struct
 import sys
 
@@ -37,7 +39,7 @@ def u64(b, o):
     return struct.unpack_from('<Q', b, o)[0]
 
 
-def main(src, newer, torn):
+def main(src, newer, torn, pastend, many):
     img = bytearray(open(src, 'rb').read())
     blk = lambda n: bytearray(img[n * BS:(n + 1) * BS])
 
@@ -52,6 +54,21 @@ def main(src, newer, torn):
     free = [n for n in range(len(img) // BS - 1, 0, -1) if not any(img[n * BS:(n + 1) * BS])][:3]
     slots = [n for n in range(desc_base, desc_base + desc_n) if n not in used]
     new_omap, new_tree, new_apsb = free
+
+    crafted = bytearray(img)
+    tree_at = u64(blk(omap_at), 48)
+    bad = blk(tree_at)
+    toc = 56 + struct.unpack_from('<H', bad, 40)[0]
+    struct.pack_into('<H', bad, toc + 2, BS - 40 + 16)
+    seal(bad)
+    crafted[tree_at * BS:(tree_at + 1) * BS] = bad
+    open(pastend, 'wb').write(crafted)
+    crafted = bytearray(img)
+    bad = blk(0)
+    struct.pack_into('<I', bad, 104, 4096)
+    seal(bad)
+    crafted[:BS] = bad
+    open(many, 'wb').write(crafted)
 
     omap = blk(omap_at)
     tree = blk(u64(omap, 48))
@@ -101,6 +118,6 @@ def main(src, newer, torn):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 6:
         sys.exit(__doc__)
     main(*sys.argv[1:])

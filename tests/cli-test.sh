@@ -686,6 +686,13 @@ sh "$L" prefs NTFSTakeover on   # (the dirty NTFS cases below)
  DA /dev/disk903s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
 [ $rc -eq 1 ] && grep -q "dirty NTFS volume the check did not see; mount it again read-only (linuxfs mount --ro /dev/disk903s1)" "$T/out" && [ "$(grep -c '^open .*bin/lklfuse' "$T/calls")" = 1 ]
 ok $? "with root's channel, a dirty NTFS volume the probe missed is not retried: one lklfuse, and it says to mount it again read-only (rc $rc: $(tail -n 2 "$T/out" | tr '\n' '|'))"
+# spec: tools/probe.c apfs_label -- a lookup that fails leaves an encrypted volume's flag unset: the mount fails, and says why
+: > "$T/calls"
+(LINUXFS_OPEN_INHERITED=1 LINUXFS_ALL_USERS=1 LINUXFS_FUSE_FD=4 LINUXFS_FUSE_CHAN=6 FAKE_PROBE=apfs FAKE_ENCRYPTED=s3cret FAKE_FD_MNT=$T/dam
+ export LINUXFS_OPEN_INHERITED LINUXFS_ALL_USERS LINUXFS_FUSE_FD LINUXFS_FUSE_CHAN FAKE_PROBE FAKE_ENCRYPTED FAKE_FD_MNT
+ DA /dev/disk903s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
+[ $rc -eq 1 ] && grep -q "volume is encrypted: mount it with its password" "$T/out" && grep -q "^linuxfs: cannot mount /dev/disk903s1" "$T/out" && [ "$(grep -c '^open .*bin/lklfuse' "$T/calls")" = 1 ]
+ok $? "root's channel: an encrypted APFS volume the probe did not call encrypted is not mounted, and the reason is said once (got $rc: $(tr '\n' '|' < "$T/out"))"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
 # spec: cli/linuxfs cmd_mount -- with root's channel root is authoritative on read-only: ro only from --ro, no preference read, never ro
 #       under a rw mount; where root said rw and the CLI's facts say ro it refuses before the opener ("ready"), so no mount happens
