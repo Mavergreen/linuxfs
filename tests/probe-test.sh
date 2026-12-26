@@ -83,6 +83,11 @@ for i in log2.0 log2.0-open log2.0-old1.1 log2.0-torn1 log2.0-torn2 log2.0-none1
 for i in log3.0 log1.1-torn1 log1.1-torn2 log1.1-none1 log2.0-none1-none2 nolog; do want ntfs-$i.img "ntfs3${T}Windows${T}${T}badlog" 0; done
 want ntfs-log2.0-dirty.img "ntfs3${T}Windows${T}${T}dirty inuse" 0
 want ntfs-4k.img "ntfs3${T}four thousand${T}${T}dirty inuse" 0
+# spec: tools/probe.c ntfs_log -- volumes Windows itself made (tests/fixtures/ntfs/made-by-windows.txt): in use though not dirty, and ejected
+for i in inuse-idle released-shell; do gunzip -c "$ROOT/tests/fixtures/ntfs/$i.img.gz" > "$D/$i.img"; done
+want inuse-idle.img "ntfs3${T}Windismount${T}${T}inuse" 0
+want released-shell.img "ntfs3${T}Winshell" 0
+rm -f "$D/inuse-idle.img" "$D/released-shell.img"
 gunzip -c "$ROOT/tests/fixtures/apfs/enc.img.gz" > "$D/enc.img"
 n=$((n + 1)); got=$("$D/probe" "$D/enc.img"); rc=$?
 case $got in "apfs${T}"*"${T}${T}encrypted nocase") test $rc -eq 0 ;; *) false ;; esac

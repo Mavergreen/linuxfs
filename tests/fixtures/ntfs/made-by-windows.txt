@@ -1,0 +1,55 @@
+How Windows Server 2025 made these images: the GitHub Actions workflow below, run 52002850021 (2026-12-26). inuse-idle.img: 45 s after the last write, still attached.
+released-shell.img: ejected with Explorer's Eject. The other images it made read the same way, and so did Server 2022's; they are not kept.
+
+name: windows-ntfs
+on:
+  push:
+    branches: [debug/windows-ntfs]
+permissions: { contents: read }
+jobs:
+  make:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-2022, windows-2025] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory C:\w, C:\out | Out-Null
+          function CopyRange($from, $off, $len, $to) {
+            $i = [IO.File]::Open($from, 'Open', 'Read', 'ReadWrite'); $o = [IO.File]::Create($to)
+            $i.Position = $off; $buf = New-Object byte[] 1048576; $left = $len
+            while ($left -gt 0) { $n = $i.Read($buf, 0, [Math]::Min($buf.Length, $left)); if ($n -le 0) { break }; $o.Write($buf, 0, $n); $left -= $n }
+            $i.Close(); $o.Close()
+          }
+          function Say($name) { $h = (Get-FileHash "C:\out\$name").Hash; "$name $h $((Get-Item "C:\out\$name").Length)" | Tee-Object -Append C:\out\log.txt }
+          "$([Environment]::OSVersion.VersionString)" | Tee-Object C:\out\log.txt
+          foreach ($how in 'dismount', 'offline', 'mountvol', 'shell') {
+            $vhd = "C:\w\$how.vhd"
+            "create vdisk file=$vhd maximum=100 type=fixed`nselect vdisk file=$vhd`nattach vdisk`ncreate partition primary`nformat fs=ntfs quick label=Win$how`nassign letter=W" | Set-Content C:\w\dp.txt
+            diskpart /s C:\w\dp.txt; if ($LASTEXITCODE) { throw "diskpart $LASTEXITCODE" }
+            $p = Get-Partition -DriveLetter W; $dev = "\\.\PhysicalDrive$($p.DiskNumber)"
+            fsutil fsinfo ntfsinfo W: | Tee-Object -Append C:\out\log.txt
+            New-Item -ItemType Directory W:\docs | Out-Null
+            1..200 | ForEach-Object { "file $_ from Windows" | Set-Content "W:\docs\f$_.txt" }
+            if ($how -eq 'dismount') {
+              CopyRange $dev $p.Offset $p.Size C:\out\inuse-now.img; Say 'inuse-now.img'
+              Write-VolumeCache -DriveLetter W; Start-Sleep 45
+              CopyRange $dev $p.Offset $p.Size C:\out\inuse-idle.img; Say 'inuse-idle.img'
+            }
+            $off = $p.Offset; $len = $p.Size; $err = ''
+            try { switch ($how) {
+              'dismount' { Dismount-DiskImage -ImagePath $vhd | Out-Null }
+              'offline'  { Set-Disk -Number $p.DiskNumber -IsOffline $true; CopyRange $dev $off $len C:\out\released-offline.img; Dismount-DiskImage -ImagePath $vhd | Out-Null }
+              'mountvol' { mountvol W: /p; CopyRange $dev $off $len C:\out\released-mountvol.img; Dismount-DiskImage -ImagePath $vhd | Out-Null }
+              'shell'    { (New-Object -ComObject Shell.Application).Namespace(17).ParseName('W:').InvokeVerb('Eject'); Start-Sleep 10; if (Test-Path W:\) { $err = 'shell eject did not detach'; Dismount-DiskImage -ImagePath $vhd | Out-Null } }
+            } } catch { $err = "$_"; Dismount-DiskImage -ImagePath $vhd -ErrorAction SilentlyContinue | Out-Null }
+            "$how error: '$err'" | Tee-Object -Append C:\out\log.txt
+            if (-not (Test-Path "C:\out\released-$how.img")) { CopyRange $vhd $off $len "C:\out\released-$how.img" }
+            Say "released-$how.img"
+          }
+          Get-Content C:\out\log.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.os }}", path: C:\out, retention-days: 5 }
