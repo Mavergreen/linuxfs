@@ -135,6 +135,13 @@ if [ -z "$CHECKERS_ONLY" ]; then
     )
     [ $? -eq 0 ] || exit 1
 fi
+if [ -z "$CHECKERS_ONLY" ]; then
+    . "$ROOT/components/xfsprogs/version"
+    archive=$(fetch "xfsprogs-$VERSION.tar.xz" "https://www.kernel.org/pub/linux/utils/fs/xfs/xfsprogs/xfsprogs-$VERSION.tar.xz" "$TARBALL_SHA256")
+    sh "$ROOT/build/xfs/mkfs.sh" "$CL/bin" "$SDK" "$archive" "$WORK" "$OUT"
+    tar -xOf "$archive" "xfsprogs-$VERSION/LICENSES/GPL-2.0" > "$OUT/xfsprogs-COPYING"
+    tar -xOf "$archive" "xfsprogs-$VERSION/LICENSES/LGPL-2.1" > "$OUT/xfsprogs-COPYING.LIB"
+fi
 . "$ROOT/components/btrfs-progs/version"
 archive=$(fetch "btrfs-progs-v$VERSION.tar.xz" "https://www.kernel.org/pub/linux/kernel/people/kdave/btrfs-progs/btrfs-progs-v$VERSION.tar.xz" "$TARBALL_SHA256")
 sh "$ROOT/build/btrfs/check.sh" "$CL/bin" "$SDK" "$archive" "$WORK" "$OUT"

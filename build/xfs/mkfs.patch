@@ -1,0 +1,60 @@
+--- a/libxfs/init.c
++++ b/libxfs/init.c
+@@ -128,7 +128,7 @@
+ 	}
+ 
+ retry:
+-	dev->fd = open(dev->name, flags, 0666);
++	dev->fd = xfs_darwin_open(dev->name, flags, 0666);
+ 	if (dev->fd < 0) {
+ 		if (errno == EINVAL && (flags & O_DIRECT)) {
+ 			flags &= ~O_DIRECT;
+--- a/libxfs/topology.c
++++ b/libxfs/topology.c
+@@ -136,6 +136,26 @@
+ 	*rgcount = rblocks / blocks + (rblocks % blocks != 0);
+ }
+ 
++#ifdef LINUXFS_XFS_DARWIN_H
++/* Without libblkid nothing can be looked for: only -f formats, and the wrapper passes it */
++int
++check_overwrite(
++	const char	*device)
++{
++	return 1;
++}
++
++static void
++get_device_topology(
++	struct libxfs_dev	*dev,
++	struct device_topology	*dt,
++	bool			force_overwrite)
++{
++	if (dev->name)
++		xfs_darwin_topology(dev->name, &dt->logical_sector_size,
++				&dt->physical_sector_size);
++}
++#else
+ /*
+  * Check for existing filesystem or partition table on device.
+  * Returns:
+@@ -367,6 +387,8 @@
+ 		dt->physical_sector_size = dt->logical_sector_size;
+ }
+ 
++#endif
++
+ void
+ libxfs_get_topology(
+ 	struct libxfs_init	*xi,
+--- a/mkfs/xfs_mkfs.c
++++ b/mkfs/xfs_mkfs.c
+@@ -1401,7 +1401,7 @@
+ 		return;
+ 	}
+ 
+-	if (S_ISBLK(statbuf.st_mode)) {
++	if (XFS_DARWIN_ISDISK(statbuf.st_mode)) {
+ 		if (dev->isfile) {
+ 			fprintf(stderr,
+ 	_("specified \"-%s file\" on a block device %s\n"),

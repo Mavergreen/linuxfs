@@ -16,6 +16,7 @@ Everything baked into Linux Filesystems for Mavericks, where it is pinned and wh
 | apfsprogs (`mkapfs`, APFS Erase only) | `components/apfsprogs/version` pins the source commit and archive SHA-256 | manual pin | a repackage |
 | btrfs-progs (Btrfs Erase only) | `components/btrfs-progs/version`: source archive version and SHA-256 | manual pin | a repackage |
 | f2fs-tools (`mkfs.f2fs`, F2FS Erase only) | `components/f2fs-tools/version`: the source archive version and SHA-256 | manual pin | a repackage |
+| xfsprogs (`mkfs.xfs`, XFS Erase only) | `components/xfsprogs/version`: the source archive version and SHA-256 | manual pin | a repackage |
 | The Linux build container (kbuild, mkfs and fsck tools, FUSE; `build/linux-host.sh` locally, `release.yml` and `on-mavericks.yml` in CI) | `build/linux-host/Dockerfile`: `debian:trixie-slim` by digest | Renovate's dockerfile manager | none by itself: the next release builds in it |
 | MacOSX10.9 SDK, stevedore, the compat guard, packaging, signing and release scripts | `Mavergreen/shipyard@v1` | the github-actions manager tracks the tag | none by itself |
 
@@ -40,6 +41,7 @@ files only. A change there is a repackage cut deliberately (`workflow_dispatch` 
 - apfsprogs: components/apfsprogs/version
 - btrfs-progs: components/btrfs-progs/version
 - f2fs-tools: components/f2fs-tools/version
+- xfsprogs: components/xfsprogs/version
 
 ## Versioning
 
