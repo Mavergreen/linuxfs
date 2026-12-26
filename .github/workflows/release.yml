@@ -188,6 +188,16 @@ jobs:
           LINUX_HOST_FUSE: 1
         run: sh build/linux-host.sh env MAVERICKS_TEST_JOBS=1 sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"
 
+      # spec: tests/lib/integrity-linux.sh -- the Linux lklfuse the tests above built (tests/gate0-linux.sh) reads APFS for on-mavericks.yml's
+      #       integrity-linux job
+      - name: The Linux lklfuse, for the integrity-linux job
+        run: sh build/linux-host.sh cp /work/gate0-linux/out/lklfuse "$RUNNER_TEMP/lklfuse"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linuxfs-linux-lklfuse
+          if-no-files-found: error
+          path: ${{ runner.temp }}/lklfuse
+
       # platform: a FUSE mount the container is refused leaves its reason in the host's kernel log (an AppArmor denial,
       #           say), which the container cannot read
       - name: Kernel log, when the tests fail

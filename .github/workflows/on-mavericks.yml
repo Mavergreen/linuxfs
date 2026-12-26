@@ -12,7 +12,9 @@ name: on-mavericks
 #       a part of the smoke (tests/smoke-mavericks.sh LINUXFS_SMOKE_PART): smoke, all but the census; census-a and census-b, the census's two
 #       halves (tests/lib/parity.sh parity_census_part); the on-mavericks-erase job (tests/erase-mavericks.sh) qualifies Erase on disk
 #       images, optional virtual USB, GPT/MBR/APM/partitionless, cross-FS reformatting, Disk Utility + MIP, and safety refusals; the fsck job
-#       checks what all four returned.
+#       checks what all four returned. The on-mavericks-integrity job (tests/data-integrity.sh) is three more guests, one a mount path (the CLI's
+#       image mount, DiskArbitration's, and root's before login): what programs wrote is what is on the disk after a remount; the
+#       integrity-linux job reads the same files back with no macFUSE in between (tests/lib/integrity-linux.sh).
 #       release.yml calls it, and its publish job needs it.
 on:
   workflow_call:
@@ -53,7 +55,7 @@ jobs:
           #       from the Mac and the fsck job's check-xattrs.sh to read back (tests/lib/xattr-images.sh)
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/xattr-images.sh "$d"
           mkdir -p "$RUNNER_TEMP/up"
-          for fs in ext4 btrfs xfs f2fs ntfs exfat apfs apfs-dataless apfs-volro ntfs-hiber ntfs-hiberzero ntfs-hiberempty ntfs-log1.1 ntfs-log2.0 ntfs-log2.0-open; do gzip -c "$d/$fs.img" > "$RUNNER_TEMP/up/$fs.img.gz"; done
+          for fs in ext4 btrfs xfs f2fs ntfs exfat vfat apfs apfs-dataless apfs-volro ntfs-hiber ntfs-hiberzero ntfs-hiberempty ntfs-log1.1 ntfs-log2.0 ntfs-log2.0-open; do gzip -c "$d/$fs.img" > "$RUNNER_TEMP/up/$fs.img.gz"; done
           gzip -c "$d/ext4-names.img" > "$RUNNER_TEMP/up/ext4-names.img.gz"
           for l in slash ctl; do [ ! -f "$d/ext4-$l.img" ] || gzip -c "$d/ext4-$l.img" > "$RUNNER_TEMP/up/ext4-$l.img.gz"; done
           for s in ours netatalk fruit mixed; do gzip -c "$d/ext4-xa-$s.img" > "$RUNNER_TEMP/up/ext4-xa-$s.img.gz"; done
@@ -411,3 +413,123 @@ jobs:
             rm -f "$f"
           done
           exit $rc
+
+  # spec: tests/data-integrity.sh -- one guest a mount path, since each path's macFUSE options are set in other code (cli/linuxfs,
+  #       tools/fsrules.c): cli, da, login. login ends the console session, so nothing follows it in its guest
+  on-mavericks-integrity:
+    name: What was written is what is on the disk, on Mac OS X 10.9 (mavericks-vm, ${{ matrix.path }})
+    needs: [images]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [cli, da, login]
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # platform: GitHub withholds organization secrets from a fork's pull request, so its run cannot reach the VM.
+      #           That cannot verify the change, which is a failure (never a pass), but it fails first and says why.
+      - name: The 10.9 VM key
+        env:
+          HAS_KEY: ${{ secrets.MAVERICKS_VM_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::error::No MAVERICKS_VM_KEY: GitHub gives a fork's pull request no organization secrets, so this run cannot reach the 10.9 VM and cannot verify the change. A maintainer pushes the branch to this repository to run it here."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with: { name: "${{ inputs.artifact }}", path: dist }
+      - uses: actions/download-artifact@v8
+        with: { name: linuxfs-images-before, path: images }
+      - name: The pinned Mavergreen macFUSE and its Recaulk
+        run: |
+          set -eu
+          mf="$(tr -d '[:space:]' < components/macfuse/version)"
+          . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+          shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
+          rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
+      # spec: tests/lib/mip-fetch.sh -- the pinned MIP.dmg, which linuxfs requires (packaging/preflight-hook)
+      - name: The pinned MIP.dmg
+        run: sh tests/lib/mip-fetch.sh deps/MIP.dmg
+      - uses: Mavergreen/mavericks-vm@v1
+        env:
+          LINUXFS_VERSION: ${{ inputs.version }}
+          LINUXFS_DISPOSABLE_GUEST: '1'
+          INTEGRITY_PATH: ${{ matrix.path }}
+          INTEGRITY_SEED: ${{ github.run_id }}
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          aqua-session: 'true'
+          copyback: 'true'
+          debug-on-error: true
+          envs: 'LINUXFS_VERSION LINUXFS_DISPOSABLE_GUEST INTEGRITY_PATH INTEGRITY_SEED'
+          run: |
+            sw_vers
+            sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
+            sh deps/install.sh || exit 1
+            sh tests/lib/mip-install.sh deps/MIP.dmg || exit 1
+            # spec: Mavergreen/mavericks-vm README.md "guest-macosx-aqua" -- as the on-mavericks job installs it
+            /usr/local/bin/guest-macosx-aqua sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
+            status=0; sh tests/data-integrity.sh --path "$INTEGRITY_PATH" images integrity-after || status=$?
+            [ "$status" -eq 0 ] || { echo "tests/data-integrity.sh exited $status (77 is a skip, a failure here)"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linuxfs-integrity-${{ matrix.path }}
+          if-no-files-found: error
+          path: |
+            integrity-after/*.gz
+            integrity-after/*.json
+
+  # spec: tests/lib/integrity-linux.sh -- a second reader for the same files, so that a fault the Mac's write and read share cannot cancel
+  #       out: the runner's own kernel, and for APFS (and a filesystem that kernel lacks) release.yml's Linux build of lklfuse
+  integrity-linux:
+    name: Linux reads what the guest wrote, by checksum
+    needs: [on-mavericks-integrity]
+    if: ${{ !cancelled() && needs.on-mavericks-integrity.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with: { pattern: "linuxfs-integrity-*", path: "${{ runner.temp }}/integrity", merge-multiple: true }
+      - uses: actions/download-artifact@v8
+        with: { name: linuxfs-linux-lklfuse, path: "${{ runner.temp }}/lkl" }
+      - name: Every file the guest wrote, read by Linux
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/integrity" kernel='' lkl='apfs-cli apfs-da apfs-login' rc=0
+          chmod 755 "$RUNNER_TEMP/lkl/lklfuse"
+          have() { sudo modprobe "$1" 2> /dev/null || :; grep -qw "$1" /proc/filesystems; }
+          have f2fs && have ntfs3 || sudo apt-get install -y "linux-modules-extra-$(uname -r)" || echo "# no extra modules for $(uname -r)"
+          for fs in ext4 btrfs xfs f2fs ntfs exfat vfat; do
+            case $fs in ntfs) m=ntfs3 ;; *) m=$fs ;; esac
+            case $fs in exfat|vfat) names=$fs-cli ;; *) names="$fs-cli $fs-da $fs-login" ;; esac
+            if have "$m"; then kernel="$kernel $names"; else echo "# this kernel has no $m: the Linux lklfuse reads it"; lkl="$lkl $names"; fi
+          done
+          # shellcheck disable=SC2086  # the names are words
+          [ -z "$kernel" ] || sudo sh tests/lib/integrity-linux.sh kernel "$d" $kernel || rc=1
+          # shellcheck disable=SC2086
+          LINUX_HOST_SHARE="$HOME" LINUX_HOST_FUSE=1 sh build/linux-host.sh sh tests/lib/integrity-linux.sh "$RUNNER_TEMP/lkl/lklfuse" "$d" $lkl || rc=1
+          exit $rc
+      - name: Linux's own fsck on each image
+        if: ${{ !cancelled() }}
+        run: |
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh -c '
+            rc=0
+            for z in "$1"/*.img.gz; do
+              base=${z##*/}; fs=${base%%-*}; [ "$fs" != vfat ] || continue
+              gzip -dc "$z" > "$1/one.img"
+              if sh tests/lib/check-fs.sh "$fs" "$1/one.img" > "$1/fsck" 2>&1; then echo "ok - $base is clean"
+              else echo "not ok - $base is not clean"; tail -n 20 "$1/fsck"; rc=1; fi
+              rm -f "$1/one.img"
+            done
+            exit $rc' _ "$RUNNER_TEMP/integrity"
