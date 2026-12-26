@@ -39,7 +39,7 @@ is 65536. A volume's capacity and free space (`df`, Finder) are the filesystem's
 
 **Back up the entire disk before using Erase.** A failed format can leave a
 partially written filesystem. Disk Utility may also repartition the disk or
-clear data before linuxfs gets control. For ext4, NTFS and F2FS, once a target
+clear data before linuxfs gets control. For ext4, NTFS, F2FS and XFS, once a target
 passes the safety checks, linuxfs zeroes the old volume's signature regions
 before the formatter's own size and geometry checks run; if the formatter then
 rejects the target, the old volume no longer mounts. btrfs checks the target
@@ -52,15 +52,16 @@ provides no secure deletion guarantee.
 | Linux ext4 (linuxfs) | GPT (Basic Data), MBR (`0x83` / `Linux`), APM (`Apple_UNIX_SVR2`), partitionless | 16 MiB to 16 TiB |
 | Windows NTFS (linuxfs) | GPT (`Microsoft Basic Data`), MBR, APM, partitionless | 16 MiB to 16 TiB |
 | Linux F2FS (linuxfs) | GPT (Basic Data), MBR (`0x83` / `Linux`), APM (`Apple_UNIX_SVR2`), partitionless | 128 MiB to 5 TiB (linuxfs mounts no bigger F2FS) |
+| Linux XFS (linuxfs) | GPT (Basic Data), MBR (`0x83` / `Linux`), APM (`Apple_UNIX_SVR2`), partitionless | 300 MiB (`mkfs.xfs`'s own minimum) to 16 TiB |
 | Linux btrfs (linuxfs) | GPT (Basic Data), MBR (`0x83` / `Linux`), APM (`Apple_UNIX_SVR2`), partitionless | 268,394,496 bytes to 16 TiB |
 | APFS (linuxfs) | GPT only (`Apple APFS`) | 268,394,496 bytes to 16 TiB |
 
-`ext4`, `F2FS`, and `btrfs` register `FSFormatContentMask=Linux`; Mavericks
+`ext4`, `F2FS`, `XFS` and `btrfs` register `FSFormatContentMask=Linux`; Mavericks
 maps `Linux` to Basic Data on GPT (still probed and mounted by `linuxfs` and
 Linux), `0x83` (`Linux`) on MBR, and `Apple_UNIX_SVR2` on APM (the type Linux
 uses on APM disks; `linuxfs` probes it). The table gives the limits
 registered with Mavericks. Individual formatters may
-reject a device within those limits. XFS remains mount-only. For Verify and
+reject a device within those limits. For Verify and
 Repair, see [First Aid](#first-aid).
 
 ### Volume naming and MIP
@@ -82,6 +83,7 @@ typed (one rule set, `fsrules_label_ok` in `tools/fsrules.c`):
 | `ext4` | 16 UTF-8 bytes | the common set |
 | `NTFS-linuxfs` | 32 UTF-16 code units | the common set, and `" * < > ? \|` |
 | `F2FS` | 255 UTF-16 code units, 200 characters | the common set |
+| `XFS` | 12 UTF-8 bytes | the common set |
 | `btrfs` | 255 UTF-8 bytes, 200 characters | the common set |
 | `APFS` | 255 UTF-8 bytes, 200 characters | the common set |
 
@@ -103,7 +105,7 @@ The formatters accept any non-system `IOBlockStorageDriver` /
 SATA/AHCI, NVMe, and disk images) with 512-byte to 4096-byte power-of-2 logical
 and physical sectors (falling back to the logical sector size when a driver
 returns `ENOTTY` or `ENOTSUP` for physical sector size). `ext4`, `NTFS-linuxfs`,
-`F2FS`, and `btrfs` accept GPT, MBR, Apple Partition Map (APM), and
+`F2FS`, `XFS` and `btrfs` accept GPT, MBR, Apple Partition Map (APM), and
 partitionless whole disks; `APFS` requires a GPT partition.
 
 Before writing, the native safety gate checks the live IORegistry media
@@ -131,6 +133,20 @@ volume when its disk is removable). F2FS uses one device with discard disabled (
 formatter writes, linuxfs zeroes the same stale superblock regions as the APFS
 and Btrfs formatters (below), so an old Btrfs volume cannot outlive the format
 and be mounted in place of the new one.
+
+### XFS
+
+The format identifier is `XFS`. `mkfs.xfs` 7.3.0 turns on features newer than Linux 6.1 by default, so linuxfs
+names each one and makes what Linux 6.1 made by default (xfsprogs' own `mkfs/lts_6.1.conf`): `crc`, `finobt`, `sparse`,
+`reflink`, `inobtcount` and `bigtime`, without `rmapbt`, `nrext64`, `exchange`, `parent` or `metadir`. Which older
+distributions mount it is UNVERIFIED. There is no external log or realtime device, and no discard.
+
+`mkfs.xfs` writes through the raw disk node, and a read, write or flush that fails ends it at once with "the disk has read
+or write errors" (`tests/xfs-format-test.sh` fails each in turn). Measured on 10.9.5 with a disk that went away after 5 of
+60 writes: on the block node the other 55 and `fsync` reported success and only `DKIOCSYNCHRONIZECACHE` failed; on the raw
+node the 55 failed. So the format also ends with a `DKIOCSYNCHRONIZECACHE`, and its failure fails the format, unless the
+disk has none (`ENOTTY`, `ENOTSUP`). It writes the whole log (64 MiB on a small volume), so it takes longer than
+the others. Volumes larger than CI's 640 MiB disks are UNVERIFIED.
 
 ### APFS Erase
 
@@ -178,7 +194,7 @@ Before cutting a release, verify the following on a real Mavericks Mac with a
 physical USB flash drive and MIP installed:
 
 1. Disk Utility **Erase** on an existing FAT32/HFS+ partition with a
-   lowercase/spaced name (all 5 formats on GPT; ext4, NTFS, F2FS, and Btrfs on
+   lowercase/spaced name (all 6 formats on GPT; ext4, NTFS, F2FS, XFS and Btrfs on
    MBR).
 2. Disk Utility **Erase** on the whole USB drive.
 3. Disk Utility **Partition** tab creating multiple partitions with mixed
@@ -187,7 +203,7 @@ physical USB flash drive and MIP installed:
 ### Formatter sources
 
 The version files under `components/` pin the sources and checksums for e2fsprogs,
-ntfs-3g, f2fs-tools, btrfs-progs and apfsprogs. `build/build-formatters.sh` builds
+ntfs-3g, f2fs-tools, xfsprogs, btrfs-progs and apfsprogs. `build/build-formatters.sh` builds
 the formatters and the [First Aid](#first-aid) checkers. Each filesystem bundle
 includes its upstream license and notices.
 
@@ -204,7 +220,7 @@ filesystem's own checker:
 | NTFS | `ntfsfix -n`, and whether the volume is marked dirty: a check of the basics only | `ntfsfix`, only when Verify finds something: it fixes basic damage, and `chkdsk` on Windows must finish the job |
 | btrfs | `btrfs check --readonly` | none: `btrfs check --repair` is not safe; use a Linux machine |
 | APFS | `apfsck`; not encrypted volumes | none: apfsprogs has no repair; use OS X 10.13 or later |
-| XFS | none yet | none yet |
+| XFS | none yet (below) | none yet (below) |
 
 `fsck_macfuse_<fs>` exits 0 when its checker finds the volume clean or repairs it,
 and 8, with a one-line reason, when problems remain, the check could not be done,
@@ -217,6 +233,10 @@ tools on clean and damaged images (`tests/lib/first-aid-images.sh`):
   it exits 4. `-f -y` exits 1 (fixed). `-n` is not an f2fs option.
 - `ntfsfix -n` exits 1 on a damaged `$MFTMirr`; `ntfsfix` fixes it.
 - `btrfs check --readonly` and `apfsck` exit 1 on damage.
+
+XFS has no First Aid yet: its bundle names no checker. `xfs_repair` 7.3.0, built for 10.9, dies in its first temporary
+file (`SIGBUS` in `mkstemp`), and by its source it fills a block it could not read with zeros and rebuilds over it. Use a
+Linux machine.
 
 What a clean result does not cover:
 

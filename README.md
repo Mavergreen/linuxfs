@@ -30,7 +30,7 @@ linuxfs help
 - xfs
 - f2fs
 
-### Erase as ext4, NTFS, F2FS, Btrfs or APFS
+### Erase as ext4, NTFS, F2FS, XFS, Btrfs or APFS
 
 **Back up the entire disk first.** Erase destroys data. Disk Utility can replace the
 partition map and clear data before the formatter checks the target. A refusal
@@ -39,14 +39,14 @@ cannot undo those changes.
 Erase works on non-system drives (USB, Thunderbolt, FireWire, SD, SATA, NVMe, and
 disk images) with 512-byte or 4K sectors, and reformats non-blank partitions directly:
 
-- `ext4`, `NTFS`, `F2FS`, and `Btrfs` support GPT, MBR, Apple Partition Map (APM),
+- `ext4`, `NTFS`, `F2FS`, `XFS` and `Btrfs` support GPT, MBR, Apple Partition Map (APM),
   and partitionless whole disks.
 - `APFS` requires GPT and creates one unencrypted volume.
 - The startup disk, mounted volumes (including FileVault 2 / CoreStorage and
   AppleRAID backing partitions), and overlapping siblings are refused; separate
   unmounted data partitions on the same disk as the startup volume are allowed.
 - Formatting leaves `APFSWrite` and `NTFSTakeover` unchanged (both on by default,
-  so a new APFS volume, or NTFS on a removable disk, mounts read-write). XFS remains mount-only.
+  so a new APFS volume, or NTFS on a removable disk, mounts read-write).
 
 With MIP, Disk Utility takes filesystem-native volume names (lowercase, spaces, UTF-8,
 and each filesystem's real length limit). `diskutil` on the command line keeps
