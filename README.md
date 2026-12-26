@@ -100,6 +100,13 @@ linuxfs prefs NTFSTakeover off
 sudo mavergreen uninstall linuxfs
 ```
 
+If you uninstalled linuxfs in the past, installed it again, and it now ignores saved disk passwords, run this once as
+yourself, without `sudo`:
+
+```sh
+launchctl load -w /Library/LaunchAgents/dev.mavergreen.linuxfs.agent.plist
+```
+
 ### More
 
 How disks are mounted, ownership, the volume icon, preferences and known issues: [docs/DETAILS.md](docs/DETAILS.md).
