@@ -31,7 +31,6 @@ jobs:
             fsutil fsinfo ntfsinfo W: | Tee-Object -Append C:\out\log.txt
             New-Item -ItemType Directory W:\docs | Out-Null
             1..200 | ForEach-Object { "file $_ from Windows" | Set-Content "W:\docs\f$_.txt" }
-            Copy-Item C:\Windows\System32\notepad.exe W:\docs\
             if ($how -eq 'dismount') {
               CopyRange $dev $p.Offset $p.Size C:\out\inuse-now.img; Say 'inuse-now.img'
               Write-VolumeCache -DriveLetter W; Start-Sleep 45
