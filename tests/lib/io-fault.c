@@ -1,6 +1,6 @@
 /* spec: tests/fs-test.sh First Aid -- inserted (DYLD_INSERT_LIBRARIES) into a checker or the drop build to make a system call fail.
  * IOF_FILE: the file watched. IOF_OP (read or write) of any byte of [IOF_OFF, IOF_OFF + IOF_LEN) in it fails with EIO, IOF_COUNT
- * times (0: every time). IOF_LOG gets "failed read|write OFF LEN", "write OFF LEN in" for a write there that went ahead, and
+ * times (0: every time), after IOF_SKIP of them went ahead; IOF_OP fsync fails its fsyncs. IOF_LOG gets "failed read|write|fsync OFF LEN", "write OFF LEN in" for a write there that went ahead, and
  * "open rw" for each read-write open of it. IOF_OPENS: opens of it after that many fail with EBUSY, logged "failed open". IOF_PROC makes libproc's scan fail part-way: list (the second proc_listallpids), fds
  * (a second PROC_PIDLISTFDS) or fd (a proc_pidfdinfo). */
 #include <errno.h>
@@ -40,9 +40,9 @@ static int watched(int fd)
 
 static int fails(const char *op, int fd, long long off, long long len)
 {
-	static int done;
-	const char *want = getenv("IOF_OP"), *o = getenv("IOF_OFF"), *l = getenv("IOF_LEN"), *c = getenv("IOF_COUNT");
-	long long from, count = c ? atoll(c) : 0;
+	static int done, passed;
+	const char *want = getenv("IOF_OP"), *o = getenv("IOF_OFF"), *l = getenv("IOF_LEN"), *c = getenv("IOF_COUNT"), *s = getenv("IOF_SKIP");
+	long long from, count = c ? atoll(c) : 0, skip = s ? atoll(s) : 0;
 	int saved = errno, hit;
 
 	if (!want || !o || !l || !watched(fd)) {
@@ -51,9 +51,9 @@ static int fails(const char *op, int fd, long long off, long long len)
 	}
 	from = atoll(o);
 	hit = off < from + atoll(l) && off + len > from;
-	if (hit && strcmp(want, op) == 0 && (!count || done < count)) {
+	if (hit && strcmp(want, op) == 0 && passed++ >= skip && (!count || done < count)) {
 		done++;
-		note(op[0] == 'r' ? "failed read" : "failed write", off, len, "");
+		note(op[0] == 'r' ? "failed read" : op[0] == 'w' ? "failed write" : "failed fsync", off, len, "");
 		errno = EIO;
 		return 1;
 	}
@@ -67,6 +67,12 @@ static ssize_t my_pread(int fd, void *b, size_t n, off_t o) { return fails("read
 static ssize_t my_pwrite(int fd, const void *b, size_t n, off_t o) { return fails("write", fd, o, (long long)n) ? -1 : pwrite(fd, b, n, o); }
 static ssize_t my_read(int fd, void *b, size_t n) { return fails("read", fd, lseek(fd, 0, SEEK_CUR), (long long)n) ? -1 : read(fd, b, n); }
 static ssize_t my_write(int fd, const void *b, size_t n) { return fails("write", fd, lseek(fd, 0, SEEK_CUR), (long long)n) ? -1 : write(fd, b, n); }
+static int my_fsync(int fd)
+{
+	const char *o = getenv("IOF_OFF");
+
+	return o && fails("fsync", fd, atoll(o), 1) ? -1 : fsync(fd);
+}
 
 static int my_open(const char *path, int flags, ...)
 {
@@ -126,6 +132,7 @@ INTERPOSE(my_pread, pread);
 INTERPOSE(my_pwrite, pwrite);
 INTERPOSE(my_read, read);
 INTERPOSE(my_write, write);
+INTERPOSE(my_fsync, fsync);
 INTERPOSE(my_open, open);
 INTERPOSE(my_listallpids, proc_listallpids);
 INTERPOSE(my_pidinfo, proc_pidinfo);

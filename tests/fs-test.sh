@@ -1141,11 +1141,36 @@ fa ntfs -n "/dev/r$TD"; rc=$?
 [ $rc = 8 ] && [ "$(ran)" = "ntfsfix -n /dev/r$TD" ] && grep -q 'marked dirty.*chkdsk' "$FA/out"
 ok $? "ntfs -n on a dirty volume exits 8 and says chkdsk (rc $rc, ran '$(ran)', '$(cat "$FA/out")')"
 fa ntfs -y "/dev/r$TD"; rc=$?
-[ $rc = 8 ] && [ "$(ran | tr '\n' '|')" = "ntfsfix -n /dev/r$TD|ntfsfix /dev/r$TD|" ] && grep -q 'basic damage was fixed.*chkdsk.*read-only' "$FA/out"
-ok $? "ntfs -y on a dirty volume runs ntfsfix, exits 8 and says chkdsk must finish it, read-only until then (rc $rc, ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
+[ $rc = 8 ] && [ "$(ran | tr '\n' '|')" = "ntfsfix -n /dev/r$TD|ntfsfix /dev/r$TD|" ] && grep -q 'only marked dirty.*chkdsk.*read-only' "$FA/out" && ! grep -q 'damage was fixed' "$FA/out"
+ok $? "ntfs -y on a volume that is only dirty runs ntfsfix, exits 8, says chkdsk must finish it, read-only until then, and claims no fix (rc $rc, ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
 STUB_RC=1 fa ntfs -y "/dev/r$T"; rc=$?
 [ $rc = 8 ] && [ "$(ran | tr '\n' '|')" = "ntfsfix -n /dev/r$T|ntfsfix /dev/r$T|" ] && ! grep -q 'was fixed' "$FA/out" && grep -q chkdsk "$FA/out"
 ok $? "ntfs -y, ntfsfix failing: exit 8, and it does not say anything was fixed (rc $rc, '$(cat "$FA/out")')"
+# spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-rereview-1.md New Breakage 1 and 2 -- ntfsfix writes only after a Verify that ran to its
+#       end, on a volume whose dirty flag was read. In this stand-in ntfsfix -n does what $FA/verify says, and ntfsfix exits 0
+cp "$FA/stub/ntfsfix" "$FA/ntfsfix.plain"
+printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/ran"\n[ "$1" != -n ] || eval "$(cat "%s/verify")"\n' "$FA" "$FA" > "$FA/stub/ntfsfix"
+echo 'exit 1' > "$FA/verify"
+fa ntfs -y "/dev/r$T"; rc=$?
+[ $rc = 8 ] && [ "$(ran | tr '\n' '|')" = "ntfsfix -n /dev/r$T|ntfsfix /dev/r$T|" ] && grep -q 'basic damage was fixed.*chkdsk.*read-only' "$FA/out"
+ok $? "ntfs -y where Verify finds damage and ntfsfix fixes it: exit 8, and it says basic damage was fixed (rc $rc, '$(cat "$FA/out")')"
+for how in 'kill -9 $$' 'exit 127' 'exit 8'; do
+  echo "$how" > "$FA/verify"
+  for dev in "$T" "$TD"; do
+    fa ntfs -y "/dev/r$dev"; rc=$?
+    [ $rc = 8 ] && [ "$(ran)" = "ntfsfix -n /dev/r$dev" ] && grep -q 'did not finish.*not changed' "$FA/out"
+    ok $? "ntfs -y whose Verify ends by '$how' writes nothing, exits 8 and says so (rc $rc, ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
+  done
+  fa ntfs -n "/dev/r$T"; rc=$?
+  [ $rc = 8 ] && grep -q 'did not finish' "$FA/out" && ! grep -q 'is damaged' "$FA/out"; ok $? "ntfs -n ending by '$how' is exit 8, not called damaged (rc $rc, '$(cat "$FA/out")')"
+done
+for how in 'exit 0' 'exit 1'; do
+  echo "$how" > "$FA/verify"
+  fa ntfs -y "/dev/r$E"; rc=$?
+  [ $rc = 8 ] && [ "$(ran)" = "ntfsfix -n /dev/r$E" ] && grep -q 'cannot tell whether it is marked dirty.*not changed' "$FA/out"
+  ok $? "ntfs -y where the dirty flag cannot be read ('$how') writes nothing and exits 8 (rc $rc, ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
+done
+cp "$FA/ntfsfix.plain" "$FA/stub/ntfsfix"
 fa ntfs -n "/dev/r$E"; rc=$?
 [ $rc = 8 ]; ok $? "ntfs -n where the dirty flag cannot be read is exit 8, never clean (rc $rc, '$(cat "$FA/out")')"
 # spec: docs/DETAILS.md "First Aid" -- apfsck calls an encrypted volume's keybag damaged ("Keybag entry: is too big"): it is refused instead
@@ -1169,6 +1194,14 @@ for f in list fds fd; do
   ( DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_PROC=$f; export DYLD_INSERT_LIBRARIES IOF_PROC; fa ext4 -n "/dev/r$E" ); rc=$?
   [ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'cannot tell whether another program' "$FA/out"
   ok $? "a failed scan of open files ($f) refuses the check (rc $rc, '$(cat "$FA/out")')"
+done
+# spec: docs/DETAILS.md "First Aid" -- the first read of $Volume's record is the probe of the first 68 KiB; the next is of its flags
+for m in "-n $T" "-y $T" "-y $TD"; do
+  dev=${m#* }; : > "$D/iof.log"
+  ( DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_FILE=/dev/r$dev IOF_OP=read IOF_OFF=19456 IOF_LEN=1024 IOF_SKIP=1 IOF_LOG=$D/iof.log
+    export DYLD_INSERT_LIBRARIES IOF_FILE IOF_OP IOF_OFF IOF_LEN IOF_SKIP IOF_LOG; fa ntfs "${m% *}" "/dev/r$dev" ); rc=$?
+  grep -q '^failed read' "$D/iof.log" && [ $rc = 8 ] && [ "$(ran)" = "ntfsfix -n /dev/r$dev" ] && grep -q 'cannot tell whether it is marked dirty' "$FA/out"
+  ok $? "ntfs ${m% *} when \$Volume cannot be read: exit 8, never clean, nothing written (rc $rc, $(tr '\n' ' ' < "$D/iof.log"), ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
 done
 Gp=${G}s1
 sh -c 'exec sleep 30 3< "$1"' _ "/dev/r$G" & hp=$!; sleep 1
@@ -1284,6 +1317,25 @@ for i in zero ext4-io f2fs-io; do
   done
   [ $hits -gt 0 ] && [ -z "$wrong" ]; ok $? "$f: Repair of $i.img whose device stops opening is never 'repaired' ($hits runs; opens allowed:exit wrong:$wrong)"
 done
+# spec: docs/DETAILS.md "First Aid" -- no checker says clean or repaired after a read, write or fsync of the device failed
+sweep() { # FS VERIFY|REPAIR IMAGE read|write|fsync: run after run, fail one later such call, until none is left to fail; Repair works on a copy
+  hits=0 wrong= k=0 i=$D/fa-$3.img
+  while [ $k -lt 10000 ]; do
+    [ "$2" = VERIFY ] || { i=$D/fa-io.img; cp "$D/fa-$3.img" "$i"; }
+    ( fault "$4" "$i" 0 999999999999 1; IOF_SKIP=$k; export IOF_SKIP; real "$1" "$2" "$i" ); rc=$?
+    grep -q '^failed' "$D/iof.log" || break
+    hits=$((hits + 1)); case $rc in 0) wrong="$wrong $k:0" ;; 1) [ "$1" != f2fs ] || wrong="$wrong $k:1" ;; esac
+    [ "$2" = VERIFY ] && k=$((k + 1 + k / 6)) || k=$((k * 2 + 1))
+  done
+  [ $hits -gt 0 ] && [ -z "$wrong" ]; ok $? "$1: $2 of $3.img, one failed $4 at a time, never ends clean or repaired ($hits runs; call:exit wrong:$wrong)"
+}
+for f in f2fs btrfs ntfs apfs; do sweep $f VERIFY $f read; done
+for op in read write fsync; do sweep f2fs REPAIR f2fs-io $op; done
+( fault read "$D/fa-f2fs.img" 0 4096; real f2fs VERIFY "$D/fa-f2fs.img" ); rc=$?
+grep -q '^failed read' "$D/iof.log" && [ $rc = 8 ] && grep -q 'read or write errors' "$FA/out"; ok $? "f2fs: Verify with an unreadable first superblock is 8 and says why (rc $rc: $(said))"
+cp "$D/fa-f2fs-io.img" "$D/fa-io.img"
+( fault read "$D/fa-io.img" 0 4096; real f2fs REPAIR "$D/fa-io.img" ); rc=$?
+grep -q '^failed read' "$D/iof.log" && [ $rc = 8 ]; ok $? "f2fs: and so is Repair (rc $rc: $(said))"
 # spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Minor 4 -- ntfsfix -n whose first mount fails (one failed read) mounts again
 ( fault read "$D/fa-ntfs.img" 0 1048576 1; real ntfs VERIFY "$D/fa-ntfs.img" ); rc=$?
 grep -q '^failed read' "$D/iof.log" && grep -q 'Attempting to correct errors' "$FA/out" && ! grep -q '^open rw' "$D/iof.log"

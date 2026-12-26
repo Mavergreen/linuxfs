@@ -1912,15 +1912,16 @@ static int run_checker(const char *fs, const struct fscheck *c, const char *bsd,
 }
 
 /* NTFS's check, C for -n and REPAIR for -y: ntfsfix sees only basic damage and not that Windows left the volume dirty, so its word is
- * never enough for "clean"; and it marks what it touches dirty, so a healthy volume is only verified */
+ * never enough for "clean"; and it marks what it touches dirty, so a healthy volume is only verified. It writes
+ * only after a Verify that ran to its end (exit 0 or 1), on a volume whose dirty mark could be read */
 static int fsck_ntfs(const char *bsd, const struct fscheck *verify, const struct fscheck *repair)
 {
 	char label[256];
 	const char *type, *why;
-	int rc, dirty;
+	int rc, dirty, damaged;
 
 	type = probe_bsd(bsd, label, sizeof label);
-	dirty = !type || strcmp(type, "ntfs3") != 0 ? -1 :
+	dirty = !type || strcmp(type, "ntfs3") != 0 || !linuxfs_probe_dirty_known() ? -1 :
 	    (fsrules_probe_flags(linuxfs_probe_extra(), linuxfs_probe_flags()) & FSF_DIRTY) != 0;
 	rc = run_checker("ntfs", verify, bsd, &why);
 	if (rc == -2)
@@ -1931,6 +1932,8 @@ static int fsck_ntfs(const char *bsd, const struct fscheck *verify, const struct
 		printf("fsck_macfuse_ntfs: %s\n", verify->note);
 		return 0;
 	}
+	if (rc != 0 && rc != 1)
+		return check_refuse("ntfs", bsd, repair ? "the check did not finish, so the volume was not changed" : "the check did not finish");
 	if (!repair) {
 		if (dirty > 0)
 			return check_refuse("ntfs", bsd, "it is marked dirty: run chkdsk on Windows");
@@ -1938,10 +1941,15 @@ static int fsck_ntfs(const char *bsd, const struct fscheck *verify, const struct
 			return check_refuse("ntfs", bsd, "cannot tell whether it is marked dirty: run chkdsk on Windows");
 		return check_refuse("ntfs", bsd, "it is damaged: run chkdsk on Windows");
 	}
+	if (dirty < 0)
+		return check_refuse("ntfs", bsd, "cannot tell whether it is marked dirty, so it was not changed: run chkdsk on Windows");
+	damaged = rc == 1;
 	rc = run_checker("ntfs", repair, bsd, &why);
 	if (rc == -2)
 		return check_refuse("ntfs", bsd, why);
-	check_refuse("ntfs", bsd, rc == 0 ?
+	check_refuse("ntfs", bsd, rc == 0 && !damaged ?
+	    "it was only marked dirty, and no basic damage was found; Windows' chkdsk must finish the job; until then linuxfs mounts it read-only" :
+	    rc == 0 ?
 	    "basic damage was fixed, but Windows' chkdsk must finish the job; until then linuxfs mounts it read-only" :
 	    "ntfsfix could not repair it: run chkdsk on Windows");
 	return fsrules_checker_status("ntfs", 1, rc);

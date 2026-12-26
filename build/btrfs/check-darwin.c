@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/disk.h>
 #include <sys/ioctl.h>
@@ -13,6 +14,28 @@
 #include "common/device-utils.h"
 #include "check-darwin.h"
 #include "media-darwin.h"
+
+#undef pread
+
+static void io_stop(void)
+{
+	printf("\nlinuxfs checker: the disk has read errors.\n");
+	fflush(NULL);
+	_exit(8);
+}
+
+/* spec: docs/DETAILS.md "First Aid" -- btrfs check reads a duplicated block's other copy after a failed read, and says no error found */
+ssize_t btrfs_check_darwin_pread(int fd, void *buf, size_t len, off_t off)
+{
+	static int failed;
+	ssize_t r = pread(fd, buf, len, off);
+	int err = errno;
+
+	if (r < 0 && !failed++ && atexit(io_stop) != 0)
+		io_stop();
+	errno = err;
+	return r;
+}
 
 int btrfs_check_darwin_open(const char *path, int flags, ...)
 {

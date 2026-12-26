@@ -222,13 +222,20 @@ What a clean result does not cover:
   says so, and never passes a volume Windows left dirty. Repair leaves a healthy
   volume alone. When it does run `ntfsfix`, that marks the volume dirty; linuxfs
   keeps the mark, exits 8, and mounts the volume read-only until `chkdsk` has run.
+  If Verify did not finish, or the mark could not be read, Repair changes nothing.
 - APFS: `apfsck -u` stops at a feature it does not know and says "not supported",
   which is not damage. It raised no false alarm on a fresh `mkapfs` volume or on the
   eight that linuxfs wrote in CI run 51815134292. It cannot check an encrypted volume
   (it calls the keybag of a macOS-made one damaged), so linuxfs refuses those. An
   unencrypted volume written by macOS is UNVERIFIED.
-- ext4: a block `e2fsck` cannot read or write ends the run with exit 8. Upstream's
-  `-y` ignores the error, writes over a block it could not read, and exits 1 (fixed).
+- Disk errors: a failed read or write is never "clean" or "repaired"; the exit is 8.
+  Upstream's checkers can miss one: `e2fsck -y` writes over a block it could not read
+  and exits 1 (fixed); `fsck.f2fs` exits 0 or 1 when a superblock cannot be read, and 1
+  when a NAT bits block cannot be written; `btrfs check` exits 0 when a block's other
+  copy is good; `ntfsfix -n` exits 0 when its second try can read what the first could
+  not. linuxfs patches those four. `apfsck` already stopped at every failed read tried.
+  `e2fsck` tries a failed read or write of a block once more at once; if that works,
+  it goes on.
 
 Before the checker runs, Disk Utility and `diskutil` unmount the volume, then
 mount it again afterwards. They pass the block device (`/dev/diskNsM`);

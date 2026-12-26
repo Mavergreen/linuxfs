@@ -18,6 +18,8 @@ const char *linuxfs_probe_extra(void);
  * needs a password, "nocase" for one whose volume 0 is case-insensitive as a whole, "dirty" for an NTFS volume Windows
  * left in use (fsrules.h reads them). */
 const char *linuxfs_probe_flags(void);
+/* After linuxfs_probe_fd: whether an NTFS volume's flags were read, so that no "dirty" means it is not. */
+int linuxfs_probe_dirty_known(void);
 /* After linuxfs_probe_fd: the line every prober prints (without its newline): TYPE<TAB>LABEL, then <TAB>EXTRA and
  * <TAB>FLAGS when there are any (EXTRA empty when only FLAGS are). 0, or -1 when it does not fit in len. */
 int linuxfs_probe_line(char *out, size_t len, const char *type, const char *label);

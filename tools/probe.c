@@ -35,6 +35,7 @@ static int probe_fd = -1;	/* for the reads beyond SPAN that an APFS volume's nam
 static size_t uuid_off;		/* where the 16 UUID bytes sit in buf, or 0 when the filesystem has none */
 static char extra[64];		/* a third field: an APFS Fusion device's role and container */
 static char vflags[32];		/* a fourth: "encrypted", "nocase", "dirty" */
+static int dirty_known;		/* whether an NTFS volume's flags were read */
 
 const char *linuxfs_probe_extra(void)
 {
@@ -44,6 +45,11 @@ const char *linuxfs_probe_extra(void)
 const char *linuxfs_probe_flags(void)
 {
 	return vflags;
+}
+
+int linuxfs_probe_dirty_known(void)
+{
+	return dirty_known;
 }
 
 int linuxfs_probe_line(char *out, size_t len, const char *type, const char *label)
@@ -264,8 +270,11 @@ static void ntfs_label(char *out, size_t outlen)
 			uint32_t vl = get32(r, a + 0x10);
 			size_t vo = r[a + 0x14] | r[a + 0x15] << 8;
 
-			if (vl >= 12 && vo + 12 <= len && (r[a + vo + 10] & 1))
-				snprintf(vflags, sizeof vflags, "dirty");
+			if (vl >= 12 && vo + 12 <= len) {
+				dirty_known = 1;
+				if (r[a + vo + 10] & 1)
+					snprintf(vflags, sizeof vflags, "dirty");
+			}
 		}
 		a += len;
 	}
@@ -513,6 +522,7 @@ const char *linuxfs_probe_fd(int fd, char *lab, size_t lablen, int *err)
 	*err = 0;
 	extra[0] = '\0';
 	vflags[0] = '\0';
+	dirty_known = 0;
 	while (have < SPAN) {
 		r = pread(fd, buf + have, SPAN - have, have);
 		if (r < 0 && errno == EINTR && !(linuxfs_probe_stop && *linuxfs_probe_stop))

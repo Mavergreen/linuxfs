@@ -42,6 +42,123 @@
  	}
  	if (fd < 0) {
  		MSG(0, "\tError: Failed to open the device!\n");
+--- a/lib/libf2fs_io.c
++++ b/lib/libf2fs_io.c
+@@ -43,6 +43,60 @@
+ 
+ struct f2fs_configuration c;
+ 
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++/* The device failed a call: however the run ends, it exits 8, never "clean" or "repaired" */
++static void linuxfs_io_stop(void)
++{
++	printf("\nlinuxfs checker: the disk has read or write errors.\n");
++	fflush(NULL);
++	_exit(8);
++}
++
++static void linuxfs_io_error(void)
++{
++	static int failed;
++
++	if (!failed++ && atexit(linuxfs_io_stop) != 0)
++		linuxfs_io_stop();
++}
++
++static ssize_t linuxfs_read(int fd, void *buf, size_t len)
++{
++	ssize_t r = read(fd, buf, len);
++
++	if (r == (ssize_t)len)
++		return r;
++	linuxfs_io_error();
++	return -1;
++}
++
++static ssize_t linuxfs_write(int fd, const void *buf, size_t len)
++{
++	ssize_t r = write(fd, buf, len);
++
++	if (r == (ssize_t)len)
++		return r;
++	linuxfs_io_error();
++	return -1;
++}
++
++static int linuxfs_fsync(int fd)
++{
++	int r = fsync(fd);
++
++	if (r < 0)
++		linuxfs_io_error();
++	return r;
++}
++#define dev_io_read linuxfs_read
++#define dev_io_write linuxfs_write
++#define dev_io_fsync linuxfs_fsync
++#else
++#define dev_io_read read
++#define dev_io_write write
++#define dev_io_fsync fsync
++#endif
++
+ #ifdef HAVE_SPARSE_SPARSE_H
+ #include <sparse/sparse.h>
+ struct sparse_file *f2fs_sparse_file;
+@@ -284,7 +338,7 @@
+ 		MSG(0, "\n lseek64 fail.\n");
+ 		return -1;
+ 	}
+-	if (read(fd, dcache_buf + entry * F2FS_BLKSIZE, F2FS_BLKSIZE) < 0) {
++	if (dev_io_read(fd, dcache_buf + entry * F2FS_BLKSIZE, F2FS_BLKSIZE) < 0) {
+ 		MSG(0, "\n read() fail.\n");
+ 		return -1;
+ 	}
+@@ -539,7 +593,7 @@
+ 		return err;
+ 	if (lseek64(fd, (off64_t)offset, SEEK_SET) < 0)
+ 		return -1;
+-	if (read(fd, buf, len) < 0)
++	if (dev_io_read(fd, buf, len) < 0)
+ 		return -1;
+ 	return 0;
+ }
+@@ -584,7 +638,7 @@
+ 		return -1;
+ 	if (lseek64(fd, (off64_t)offset, SEEK_SET) < 0)
+ 		return -1;
+-	if (write(fd, buf, len) < 0)
++	if (dev_io_write(fd, buf, len) < 0)
+ 		return -1;
+ 	return 0;
+ }
+@@ -620,7 +674,7 @@
+ 		return -1;
+ 	if (lseek64(fd, (off64_t)offset, SEEK_SET) < 0)
+ 		return -1;
+-	if (write(fd, buf, len) < 0)
++	if (dev_io_write(fd, buf, len) < 0)
+ 		return -1;
+ 	return 0;
+ }
+@@ -646,7 +700,7 @@
+ 	int i;
+ 
+ 	for (i = 0; i < c.ndevs; i++) {
+-		if (fsync(c.devices[i].fd) < 0) {
++		if (dev_io_fsync(c.devices[i].fd) < 0) {
+ 			MSG(0, "\tError: Could not conduct fsync!!!\n");
+ 			return -1;
+ 		}
+@@ -792,7 +846,7 @@
+ 	 */
+ 	for (i = 0; i < c.ndevs; i++) {
+ #ifdef HAVE_FSYNC
+-		ret = fsync(c.devices[i].fd);
++		ret = dev_io_fsync(c.devices[i].fd);
+ 		if (ret < 0) {
+ 			MSG(0, "\tError: Could not conduct fsync!!!\n");
+ 			break;
 --- a/fsck/mount.c
 +++ b/fsck/mount.c
 @@ -1076,6 +1076,11 @@

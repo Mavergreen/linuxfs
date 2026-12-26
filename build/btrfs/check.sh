@@ -19,7 +19,7 @@ python3 -I "$here/check-narrow.py" "$here/shadow/scout-btrfs-file-tree.py"
 cc="$bin/clang --target=x86_64-apple-macos10.9 -isysroot $sdk"
 flags="-include include/config.h -DBTRFS_FLAT_INCLUDES -D_XOPEN_SOURCE=700 -D_DARWIN_C_SOURCE"
 objs="$(grep -v '^mkfs/' "$here/shadow/objects") check/main.o check/mode-common.o check/mode-lowmem.o check/qgroup-verify.o check/repair.o common/clear-cache.o common/help.o common/parse-utils.o"
-make -s -j4 -f "$here/shadow/build.mk" CC="$cc" CFLAGS="-O2 -std=gnu11 $flags -fno-strict-aliasing -I. -I./include -DCRYPTOPROVIDER_BUILTIN=1 -DCOMPRESSION_LZO=0 -DCOMPRESSION_ZSTD=0 -include $here/check-darwin.h" kernel-shared/disk-io.o kernel-shared/volumes.o
+make -s -j4 -f "$here/shadow/build.mk" CC="$cc" CFLAGS="-O2 -std=gnu11 $flags -fno-strict-aliasing -I. -I./include -DCRYPTOPROVIDER_BUILTIN=1 -DCOMPRESSION_LZO=0 -DCOMPRESSION_ZSTD=0 -include $here/check-darwin.h" kernel-shared/disk-io.o kernel-shared/volumes.o kernel-shared/extent_io.o
 make -s -j4 -f "$here/shadow/build.mk" CC="$cc" $objs
 $cc -O2 -std=gnu11 $flags -Wall -Werror -I. -I./include -I"$work" -c "$here/check-darwin.c" -o check-darwin.o
 $cc -O2 -std=gnu11 $flags -Wall -Werror -I. -I./include -c "$here/check-main.c" -o check-main.o
