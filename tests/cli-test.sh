@@ -34,6 +34,7 @@ case "\$mnt" in /dev/fd/*) fdn=\${mnt#/dev/fd/}; if { true >&"\$fdn"; } 2>/dev/n
 case "\${FAKE_MODE:-ok}" in
   dirty) case "\$*" in *,ro\ *|*,ro) ;; *) echo "ntfs3: volume is dirty and \"force\" flag is not set!"; exit 1 ;; esac ;;
   locked) echo "unable to exclusively lock /tmp/x.lock: Resource temporarily unavailable"; exit 2 ;;
+  apfsro-*) case "\$*" in *,ro\ *) ;; *) echo "APFS (vda): \${FAKE_APFSRO:-no reason}"; echo "can't mount disk: Invalid argument"; exit 1 ;; esac ;;
   exit0) exit 0 ;;   # macFUSE refused the mount (its mount is asynchronous): lklfuse ends, status 0, and nothing is mounted
   exit3) echo "lklfuse: refused"; exit 3 ;;
 esac
@@ -236,6 +237,25 @@ out=$(FAKE_PROBE=ntfs3 FAKE_LABEL=Win FAKE_FLAGS=dirty FAKE_MODE=dirty sh "$L" m
 ok $? "a volume the probe calls dirty mounts read-only at once: one lklfuse, with ro, and it says why (rc $rc: $(tr '\n' '|' < "$T/calls"))"
 grep -qx -- "--access ntfs3  dirty" "$T/accesscalls"; ok $? "the CLI asks linuxfs-probe --access with the probe's type, Fusion role and flags ($(tr '\n' '|' < "$T/accesscalls"))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
+
+# spec: tools/fsrules.h fsrules_access, linux-apfs-rw super.c -- an APFS volume linux-apfs-rw will not write (sealed, dataless snapshots, unknown
+#       read-only-compatible features): read-only at once when the probe says rdonly, and by a retry when only the kernel says so
+: > "$T/calls"
+out=$(FAKE_PROBE=apfs FAKE_LABEL=Seal FAKE_FLAGS="nocase rdonly" FAKE_MODE=apfsro- sh "$L" mount "$T/img" 2>&1); rc=$?
+[ $rc -eq 0 ] && [ "$(grep -c . "$T/calls")" = 1 ] && echo "$out" | grep -q "can only read.*read-only" && ! echo "$out" | grep -q experimental &&
+  case $(last) in *readwrite*) false ;; *,ro\ *) true ;; *) false ;; esac
+ok $? "an APFS volume the probe calls rdonly mounts read-only at once, and says so (rc $rc: $out)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1
+for m in "writes to sealed volumes are not yet supported" "writes to volumes with dataless snapshots not yet supported" "volume can't be mounted read-write" "container can't be mounted read-write"; do
+  : > "$T/calls"
+  out=$(FAKE_PROBE=apfs FAKE_LABEL=Seal FAKE_MODE=apfsro- FAKE_APFSRO=$m sh "$L" mount "$T/img" 2>&1); rc=$?
+  [ $rc -eq 0 ] && [ "$(grep -c . "$T/calls")" = 2 ] && echo "$out" | grep -q "can only read.*read-only" && sh "$L" status | grep -q "apfs	ro\$" &&
+    case $(last) in *readwrite*) false ;; *,ro\ *) true ;; *) false ;; esac
+  ok $? "when only the kernel refuses to write it ($m), it is mounted again read-only (rc $rc)"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1
+done
+out=$(FAKE_PROBE=apfs FAKE_LABEL=Seal FAKE_MODE=apfsro- FAKE_APFSRO="bad superblock" sh "$L" mount "$T/img" 2>&1); rc=$?
+[ $rc -eq 1 ] && echo "$out" | grep -q "cannot mount"; ok $? "any other APFS failure is not retried (rc $rc)"
 
 out=$(FAKE_MODE=locked sh "$L" mount "$T/img" 2>&1); rc=$?
 [ $rc -eq 1 ] && echo "$out" | grep -q "already mounted by linuxfs" && [ ! -e "$T/Volumes/my data" ]
@@ -686,6 +706,15 @@ sh "$L" prefs NTFSTakeover on   # (the dirty NTFS cases below)
  DA /dev/disk903s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1); rc=$?
 [ $rc -eq 1 ] && grep -q "dirty NTFS volume the check did not see; mount it again read-only (linuxfs mount --ro /dev/disk903s1)" "$T/out" && [ "$(grep -c '^open .*bin/lklfuse' "$T/calls")" = 1 ]
 ok $? "with root's channel, a dirty NTFS volume the probe missed is not retried: one lklfuse, and it says to mount it again read-only (rc $rc: $(tail -n 2 "$T/out" | tr '\n' '|'))"
+chanrun_apfsro() {
+  : > "$T/calls"
+  (LINUXFS_OPEN_INHERITED=1 LINUXFS_ALL_USERS=1 LINUXFS_FUSE_FD=4 LINUXFS_FUSE_CHAN=6 FAKE_PROBE=apfs FAKE_MODE=apfsro- FAKE_APFSRO="writes to sealed volumes are not yet supported" FAKE_FD_MNT=$T/dam
+   export LINUXFS_OPEN_INHERITED LINUXFS_ALL_USERS LINUXFS_FUSE_FD LINUXFS_FUSE_CHAN FAKE_PROBE FAKE_MODE FAKE_APFSRO FAKE_FD_MNT
+   DA /dev/disk903s1 "$T/dam" 4</dev/null 6</dev/null > "$T/out" 2>&1)
+}
+chanrun_apfsro; rc=$?
+[ $rc -eq 1 ] && grep -q "can only read this APFS volume; mount it again read-only (linuxfs mount --ro /dev/disk903s1)" "$T/out" && [ "$(grep -c '^open .*bin/lklfuse' "$T/calls")" = 1 ]
+ok $? "with root's channel, an APFS volume only the kernel refuses to write is not retried: it says to mount it again read-only (rc $rc: $(tail -n 2 "$T/out" | tr '\n' '|'))"
 # spec: tools/probe.c apfs_label -- a lookup that fails leaves an encrypted volume's flag unset: the mount fails, and says why
 : > "$T/calls"
 (LINUXFS_OPEN_INHERITED=1 LINUXFS_ALL_USERS=1 LINUXFS_FUSE_FD=4 LINUXFS_FUSE_CHAN=6 FAKE_PROBE=apfs FAKE_ENCRYPTED=s3cret FAKE_FD_MNT=$T/dam

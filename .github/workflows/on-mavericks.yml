@@ -53,7 +53,7 @@ jobs:
           #       from the Mac and the fsck job's check-xattrs.sh to read back (tests/lib/xattr-images.sh)
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/xattr-images.sh "$d"
           mkdir -p "$RUNNER_TEMP/up"
-          for fs in ext4 btrfs xfs f2fs ntfs exfat apfs; do gzip -c "$d/$fs.img" > "$RUNNER_TEMP/up/$fs.img.gz"; done
+          for fs in ext4 btrfs xfs f2fs ntfs exfat apfs apfs-dataless apfs-volro; do gzip -c "$d/$fs.img" > "$RUNNER_TEMP/up/$fs.img.gz"; done
           gzip -c "$d/ext4-names.img" > "$RUNNER_TEMP/up/ext4-names.img.gz"
           for l in slash ctl; do [ ! -f "$d/ext4-$l.img" ] || gzip -c "$d/ext4-$l.img" > "$RUNNER_TEMP/up/ext4-$l.img.gz"; done
           for s in ours netatalk fruit mixed; do gzip -c "$d/ext4-xa-$s.img" > "$RUNNER_TEMP/up/ext4-xa-$s.img.gz"; done

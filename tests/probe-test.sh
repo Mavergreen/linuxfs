@@ -50,6 +50,8 @@ want f2fs.img "f2fs${T}flash" 0
 #       APFS_INCOMPAT_CASE_INSENSITIVE), mkapfs's default; never for a case-sensitive one (mkapfs -s), nor for any other filesystem
 want apfs.img "apfs${T}Time Machine${T}${T}nocase" 0
 want apfs-cs.img "apfs${T}Sensitive" 0
+# spec: tools/probe.c apfs_label -- rdonly: each feature bit for which linux-apfs-rw refuses a read-write mount
+for i in dataless sealed volro nxro; do want apfs-$i.img "apfs${T}Time Machine${T}${T}nocase rdonly" 0; done
 # spec: tools/probe.c apfs_nx -- the newest checkpoint's container superblock names the volume, not block 0, which linux-apfs-rw
 #       leaves stale (its object map's block reused); a newer checkpoint whose checksum is wrong is passed over
 want apfs-newer.img "apfs${T}Renamed${T}${T}nocase" 0
@@ -146,6 +148,7 @@ acc "ro fusion" apfs "fusion-main 0011" "" apfs-write
 acc "ro encrypted" apfs "" "encrypted" apfs-write
 acc "refuse encrypted" apfs "" "encrypted" before-login
 acc "ro dirty" ntfs3 "" "dirty"
+acc "ro rdonly" apfs "" "nocase rdonly" apfs-write
 n=$((n + 1)); "$D/probe" --access ext4 "" "" bogus > /dev/null 2>&1; rc=$?
 if [ $rc -eq 2 ]; then echo "ok $n - --access with an unknown word is misuse (2)"; else echo "not ok $n - --access bogus: exit $rc, want 2"; bad=1; fi
 n=$((n + 1)); "$D/probe" --access ext4 "" > /dev/null 2>&1; rc=$?

@@ -31,7 +31,7 @@ mdpid= tp= wd= lastcg=
 cleanup() {
   for p in $mdpid $tp $wd; do kill "$p" 2>/dev/null; done
   test -z "$lastcg" || ! kill -0 -- "-$lastcg" 2>/dev/null || kill -9 -- "-$lastcg" 2>/dev/null
-  for d in $devs; do hdiutil detach -quiet -force "$d" 2>/dev/null; done; }
+  for d in $devs; do hdiutil detach -quiet "$d" 2>/dev/null || hdiutil detach -quiet -force "$d" 2>/dev/null; done; }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 e=$(att ext4.img); b=$(att btrfs.img); t=$(att ntfs.img); g=$(att gpt2.img); devs="$e $b $t $g"
@@ -674,8 +674,8 @@ while True:
         f.seek(-4096, 1); f.write(struct.pack('<II', lo, 0xffffffff - (s1 + lo) % 0xffffffff) + b[8:]); n += 1
 assert n > 0
 EOP
-td=$(att ntfs-dirty.img); a=$(att apfs.img); ae=$(att apfs-enc.img); devs="$devs $td $a $ae"
-TD=${td#/dev/} A=${a#/dev/} AE=${ae#/dev/}
+td=$(att ntfs-dirty.img); a=$(att apfs.img); ae=$(att apfs-enc.img); ad=$(att apfs-dataless.img); devs="$devs $td $a $ae $ad"
+TD=${td#/dev/} A=${a#/dev/} AE=${ae#/dev/} AD=${ad#/dev/}
 plist "$D/apfswrite.plist" "<key>APFSWrite</key><true/>"
 plist "$D/apfsoff.plist" "<key>APFSWrite</key><false/>"
 plist "$D/readonly.plist" "<key>ReadOnly</key><true/>"
@@ -693,6 +693,7 @@ fro "$TD" "a dirty NTFS volume"
 frw "$T" "a clean NTFS volume"
 frw "$A" "APFS with no prefs: APFSWrite is on by default"
 fro "$A" "APFS with APFSWrite off" "$D/apfsoff.plist"
+fro "$AD" "an APFS volume linux-apfs-rw will not write (dataless snapshots), with no prefs"
 frw "$A" "APFS with APFSWrite" "$D/apfswrite.plist"
 ! grep -q 'rdonly\|^argv --ro$' "$M/plan" || false; ok $? "and with APFSWrite set the plan has no rdonly for mount_macfuse and no --ro for the CLI: root is authoritative, the CLI takes ro from it alone"
 fro "$E" "the ReadOnly preference" "$D/readonly.plist"

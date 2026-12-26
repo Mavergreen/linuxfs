@@ -57,6 +57,9 @@ tab=$(printf '\t')
 fusefd=   # set only by da-mount, from LINUXFS_FUSE_FD
 chanused=   # root's channel went to a lklfuse (the device with it): a failure of that one is final
 fusechan=   # set only by da-mount, from LINUXFS_FUSE_CHAN: root's channel, the descriptor the macFUSE device comes on
+# spec: linux-apfs-rw super.c apfs_check_vol_features, apfs_check_nx_features -- what it logs when it refuses a read-write mount for a
+#       feature it can only read
+APFS_NO_WRITE="writes to .* not yet supported\|can't be mounted read-write"
 lockfile=   # the lock lklfuse takes, set by cmd_mount
 
 # The mount table's mount points, one per line (a dead FUSE mount hangs anything that touches its directory).
@@ -244,7 +247,7 @@ run_lklfuse() { # SOURCE MOUNTPOINT OPTIONS [OPENER-DEVICE [SECOND-OPENER-DEVICE
 }
 
 # The fields of a probe's "TYPE<TAB>LABEL[<TAB>FUSION[<TAB>FLAGS]]": sets type, label, fusion (an APFS Fusion device's role
-# and container, or "") and flags (space-separated: encrypted, nocase, dirty; or "").
+# and container, or "") and flags (space-separated: encrypted, nocase, rdonly, dirty; or "").
 fields() { # PROBE-LINE
   type=${1%%"$tab"*} label= fusion= flags=
   case $1 in *"$tab"*)
@@ -402,6 +405,7 @@ cmd_mount() {
           echo "linuxfs: writing APFS is experimental (linux-apfs-rw); it may damage the volume, so keep a backup" >&2
         fi ;;
     "ro encrypted") ro=1; [ -z "$aw" ] || echo "linuxfs: $target is an encrypted APFS volume, which linuxfs mounts read-only" >&2 ;;
+    "ro rdonly") ro=1; echo "linuxfs: linux-apfs-rw can only read this APFS volume (it is sealed, or has features linux-apfs-rw cannot write); mounting $target read-only" >&2 ;;
     "ro dirty") ro=1; echo "linuxfs: $target is a dirty NTFS volume (Windows hibernated or was not shut down); mounting it read-only" >&2 ;;
     ro|"ro "*) ro=1 ;;
     *) die "$target: cannot tell how to mount it ($access)" ;;
@@ -471,6 +475,7 @@ cmd_mount() {
       # what linuxfs's own check (the probe's flags, the access rule root also applies) could not see, and a retry read-only would
       # have mended: said, not retried (before login the one device went to the lklfuse that failed)
       grep -q 'volume is dirty' "$log" && die "$target is a dirty NTFS volume the check did not see; mount it again read-only (linuxfs mount --ro $target)"
+      [ -n "$apfs_rw" ] && grep -q "$APFS_NO_WRITE" "$log" && die "linux-apfs-rw can only read this APFS volume; mount it again read-only (linuxfs mount --ro $target)"
       grep -q 'can only be mounted read-only' "$log" && die "$target is an encrypted APFS volume, which mounts read-only only; mount it again read-only (linuxfs mount --ro $target)"
       die "cannot mount $target"
     fi
@@ -482,6 +487,11 @@ cmd_mount() {
     # (three tries) or taken from stdin; with neither, exit 4 (the agent asks, and mounts with --password-stdin)
     if [ -n "$apfs_rw" ] && grep -q 'can only be mounted read-only' "$log"; then
       echo "linuxfs: $target is an encrypted APFS volume, which linuxfs mounts read-only" >&2
+      apfs_rw= ro=1 mode=ro opts="$(printf '%s\n' "$opts" | sed 's/,opts=readwrite//'),ro"; continue
+    fi
+    # one linux-apfs-rw refuses to write, by a feature the probe did not name
+    if [ -n "$apfs_rw" ] && grep -q "$APFS_NO_WRITE" "$log"; then
+      echo "linuxfs: linux-apfs-rw can only read this APFS volume (it is sealed, or has features linux-apfs-rw cannot write); mounting $target read-only" >&2
       apfs_rw= ro=1 mode=ro opts="$(printf '%s\n' "$opts" | sed 's/,opts=readwrite//'),ro"; continue
     fi
     if [ "$type" = apfs ] && grep -q 'Required key not available\|Key was rejected' "$log"; then

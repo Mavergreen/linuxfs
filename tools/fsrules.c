@@ -115,6 +115,8 @@ unsigned fsrules_probe_flags(const char *fusion, const char *words)
 			f |= FSF_DIRTY;
 		else if (n == 6 && strncmp(words, "nocase", 6) == 0)
 			f |= FSF_NOCASE;
+		else if (n == 6 && strncmp(words, "rdonly", 6) == 0)
+			f |= FSF_RDONLY;
 		words += n;
 		while (*words == ' ')
 			words++;
@@ -142,6 +144,8 @@ enum fsaccess fsrules_access(const char *probed_type, unsigned flags, int ro, in
 		w = "fusion";
 	else if (strcmp(probed_type, "apfs") == 0 && !p->apfs_write)
 		w = "apfs";
+	else if (strcmp(probed_type, "apfs") == 0 && (flags & FSF_RDONLY))
+		w = "rdonly";
 	else if (strcmp(probed_type, "ntfs3") == 0 && (flags & FSF_DIRTY))
 		w = "dirty";
 	else

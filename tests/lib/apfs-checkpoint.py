@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # platform: host-agnostic
 """usage: apfs-checkpoint.py IN NEWER TORN PASTEND MANY
+       apfs-checkpoint.py --rdonly IN DATALESS SEALED VOLRO NXRO
 
 From IN, an untouched mkapfs image, makes the containers linux-apfs-rw leaves after it writes (spec: tools/probe.c
 apfs_nx). NEWER: block 0 is left as mkapfs wrote it (xid 1), while a newer checkpoint superblock (xid 2) in the
@@ -10,7 +11,13 @@ lklfuse: block 0 still xid 1 with omap block 5700, which held ASCII file data, a
 omap 1933312. TORN: NEWER plus a still newer checkpoint superblock (xid 3) whose checksum is wrong, as a write cut
 short leaves it. PASTEND: IN with its object map's value offset 16 bytes past the end of the value area, so the
 value would lie just before the block. MANY: IN with a checkpoint descriptor area of 4096 blocks (16 MiB), more than
-the probe reads. Both are checksummed, as whoever crafts one would."""
+the probe reads. Both are checksummed, as whoever crafts one would.
+
+--rdonly: from IN, a mkapfs image, written to or not, containers linux-apfs-rw mounts read-only alone (spec: linux-apfs-rw
+super.c apfs_check_vol_features, apfs_check_nx_features): every copy of volume 0's superblock with APFS_INCOMPAT_DATALESS_SNAPS
+(DATALESS), with APFS_INCOMPAT_SEALED_VOLUME (SEALED: only the bit, with none of a sealed volume's structures) or with an
+unknown read-only-compatible feature (VOLRO), and every copy of the container superblock with an unknown
+read-only-compatible feature (NXRO). Every changed block is checksummed again."""
 import struct
 import sys
 
@@ -117,7 +124,31 @@ def main(src, newer, torn, pastend, many):
     open(torn, 'wb').write(img)
 
 
+def rdonly(src, dataless, sealed, volro, nxro):
+    img = open(src, 'rb').read()
+
+    def put(out, magic, off, bit):
+        new, done = bytearray(img), 0
+        for at in range(0, len(img), BS):
+            b = new[at:at + BS]
+            if b[32:36] == magic and u64(b, 0) == fletcher64(bytes(b)):
+                struct.pack_into('<Q', b, off, u64(b, off) | bit)
+                seal(b)
+                new[at:at + BS] = b
+                done += 1
+        assert done
+        open(out, 'wb').write(new)
+
+    put(dataless, b'APSB', 56, 0x2)
+    put(sealed, b'APSB', 56, 0x20)
+    put(volro, b'APSB', 48, 1 << 40)
+    put(nxro, b'NXSB', 56, 1 << 40)
+
+
 if __name__ == '__main__':
+    if len(sys.argv) == 7 and sys.argv[1] == '--rdonly':
+        rdonly(*sys.argv[2:])
+        sys.exit()
     if len(sys.argv) != 6:
         sys.exit(__doc__)
     main(*sys.argv[1:])

@@ -995,6 +995,24 @@ defaults write dev.mavergreen.linuxfs APFSWrite -bool false
 if gunzip -c "$IN/apfs.img.gz" > "$W/img/da-apfs-ro.img"; then da_cycle apfs "$W/img/da-apfs-ro.img" APFS ro "raw, APFSWrite off"; else notok "apfs: cannot unpack $IN/apfs.img.gz"; fi
 rm -f "$W/img/da-apfs-ro.img"
 defaults delete dev.mavergreen.linuxfs APFSWrite
+# spec: tools/fsrules.h fsrules_access -- read-only by the volume, no preference set, through DiskArbitration (root's mount) and as an
+#       image file (the user's); nothing on the image changes. IN's image is the reference: it is unpacked twice
+ro_volume() {  # IMAGE-NAME FS PERSONALITY WHAT SAYS
+  rv=$W/img/ro-$1.img
+  if ! gunzip -c "$IN/$1.img.gz" > "$rv" || ! gunzip -c "$IN/$1.img.gz" > "$W/ro-was.img"; then notok "$2: cannot unpack $IN/$1.img.gz"; rm -f "$rv" "$W/ro-was.img"; return 1; fi
+  da_cycle "$2" "$rv" "$3" ro "raw, $4"
+  check "$2, $4: DiskArbitration's mount changed no byte of it" cmp "$W/ro-was.img" "$rv"
+  rv_mp=$W/mnt/ro-$1; mkdir -p "$rv_mp"
+  if check "$2, $4: linuxfs mount of the image file" bounded 1200 "$L" mount "$rv" "$rv_mp"; then
+    check "$2, $4: and says why it is read-only ($5)" grep -q "$5" "$CK_LOG"
+    check "$2, $4: it lists, and a write is refused" sh -c 'ls "$1" > /dev/null && ! ( echo x > "$1/c" ) 2> /dev/null && mount | grep -F " on $1 (" | grep -q read-only' _ "$rv_mp"
+    check "$2, $4: linuxfs unmount" bounded 600 "$L" unmount "$rv_mp"
+  fi
+  check "$2, $4: the image file's mount changed no byte of it" cmp "$W/ro-was.img" "$rv"
+  rm -f "$rv" "$W/ro-was.img"
+}
+ro_volume apfs-dataless apfs APFS "dataless snapshots" "can only read this APFS volume"
+ro_volume apfs-volro apfs APFS "an unknown read-only-compatible feature" "can only read this APFS volume"
 
 # spec: tests/parity-test.sh smoke_two_mounted -- one disk's two partitions mount side by side (tests/lib/twopart-images.sh's gpt2-ext4.img: ext4 "part
 #       one" and "part two"): the attach mounts both within 30 s, each root's and served by its own _linuxfs lklfuse, each

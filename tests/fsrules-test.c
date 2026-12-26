@@ -569,6 +569,8 @@ int main(int argc, char **argv)
 		is((int)fsrules_probe_flags("fusion-main 0123", "encrypted nocase"), FSF_FUSION | FSF_ENCRYPTED | FSF_NOCASE,
 		   "nocase beside encrypted, with a Fusion role");
 		is((int)fsrules_probe_flags("", "nocasex xnocase"), 0, "only the whole word nocase counts");
+		is((int)fsrules_probe_flags("", "encrypted nocase rdonly"), FSF_ENCRYPTED | FSF_NOCASE | FSF_RDONLY, "rdonly is FSF_RDONLY, beside the others");
+		is((int)fsrules_probe_flags("", "rdonlyx xrdonly ro"), 0, "only the whole word rdonly counts");
 #define ACC(type, flags, asked, login, prefs, want, wwhy, what) \
 		do { why = "unset"; is(fsrules_access(type, flags, asked, login, prefs, &why), want, what); iss(why, wwhy, what ": why"); } while (0)
 		ACC("ext4", 0, 0, 0, &d, FSA_RW, "", "ext4 mounts read-write");
@@ -582,6 +584,10 @@ int main(int argc, char **argv)
 		ACC("apfs", FSF_ENCRYPTED, 0, 0, &aw, FSA_RO, "encrypted", "an encrypted APFS volume: read-only whatever APFSWrite says");
 		ACC("apfs", FSF_ENCRYPTED, 0, 1, &aw, FSA_REFUSE, "encrypted", "an encrypted volume before login: refused (no keychain, no one to ask)");
 		ACC("apfs", FSF_ENCRYPTED, 1, 1, &ro, FSA_REFUSE, "encrypted", "refused before login even when read-only was asked");
+		ACC("apfs", FSF_RDONLY | FSF_NOCASE, 0, 0, &aw, FSA_RO, "rdonly", "an APFS volume linux-apfs-rw will not write: read-only whatever APFSWrite says");
+		ACC("apfs", FSF_RDONLY, 0, 0, &d, FSA_RO, "apfs", "with APFSWrite off, that is the reason");
+		ACC("apfs", FSF_RDONLY, 0, 1, &aw, FSA_RO, "rdonly", "before login too");
+		ACC("ext4", FSF_RDONLY, 0, 0, &d, FSA_RW, "", "rdonly means nothing but on APFS");
 		ACC("ntfs3", FSF_DIRTY, 0, 0, &d, FSA_RO, "dirty", "a dirty NTFS volume: read-only");
 		ACC("ntfs3", 0, 0, 0, &d, FSA_RW, "", "a clean NTFS volume: read-write");
 		ACC("ext4", FSF_DIRTY, 0, 0, &d, FSA_RW, "", "dirty means nothing but on NTFS");

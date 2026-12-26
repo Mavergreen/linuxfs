@@ -142,6 +142,29 @@ step "everything reads back on apfs" apfs_read
 step "the read-only apfs mount refuses a write" refuses_write
 step "unmount apfs again" unmount_fs
 step "apfs is still clean" checker apfs "$IMG/apfs.img"
+# spec: cli/linuxfs APFS_NO_WRITE, tools/probe.c apfs_label -- each feature linux-apfs-rw refuses to write: the words the CLI
+#       looks for in its log, the probe's rdonly, and a read-only mount that reads the file and changes nothing. (The sealed
+#       one has only the bit, so its file's extents are not where a sealed volume's are: it is mounted and listed, not read.)
+no_write=$(sed -n 's/^APFS_NO_WRITE="\(.*\)"$/\1/p' "$ROOT/cli/linuxfs")
+one_apfs() { "$LKLFUSE" -f -o "type=apfs,$2" "$IMG/$1.img" "$MNT" > "$WORK/lklfuse-$1.log" 2>&1 & pid=$!
+  i=0; until grep -q " $MNT " /proc/mounts; do i=$((i + 1)); [ $i -le 300 ] && kill -0 "$pid" 2>/dev/null || { cat "$WORK/lklfuse-$1.log"; return 1; }; sleep 0.1; done
+  ls "$MNT" > /dev/null && kill -0 "$pid" || { cat "$WORK/lklfuse-$1.log"; return 1; }; }
+apfs_no_write() { if one_apfs "$1" opts=readwrite > "$WORK/nowrite.log" 2>&1; then echo "mounted read-write"; unmount_fs; return 1; fi
+  wait "$pid"; pid=; grep "$no_write" "$WORK/lklfuse-$1.log"; }
+apfs_only_read() { cp "$IMG/$1.img" "$IMG/before.img" && one_apfs "$1" ro && ls "$MNT" | grep -qx f && { [ "$1" = apfs-sealed ] || [ "$(cat "$MNT/f")" = hello ]; } &&
+  ! touch "$MNT/nope" 2> /dev/null && unmount_fs && cmp "$IMG/before.img" "$IMG/$1.img"; }
+if cc -O2 -o "$WORK/probe" "$ROOT/tools/probe.c" "$ROOT/tools/fsrules.c"; then :; else echo "not ok - tools/probe.c does not build"; bad=1; fi
+truncate -s 64M "$IMG/apfs-small.img" && mkapfs -L small "$IMG/apfs-small.img" > /dev/null
+step "a small APFS volume, to write a file on" one_apfs apfs-small opts=readwrite
+step "write it" sh -c 'echo hello > "$1/f"' _ "$MNT"
+step "unmount it" unmount_fs
+step "copies of it with each feature linux-apfs-rw will not write" python3 -I "$ROOT/tests/lib/apfs-checkpoint.py" --rdonly "$IMG/apfs-small.img" \
+  "$IMG/apfs-dataless.img" "$IMG/apfs-sealed.img" "$IMG/apfs-volro.img" "$IMG/apfs-nxro.img"
+for f in dataless sealed volro nxro; do
+  step "$f: the probe says rdonly" sh -c '"$1" "$2" | grep -q "rdonly$"' _ "$WORK/probe" "$IMG/apfs-$f.img"
+  step "$f: linux-apfs-rw refuses to mount it read-write, in words cli/linuxfs knows" apfs_no_write "apfs-$f"
+  step "$f: it mounts read-only, and not a byte changes" apfs_only_read "apfs-$f"
+done
 # spec: patches/lkl/0007-lklfuse-passfd.patch --
 #       passfd=: an encrypted volume's password, from a descriptor, into the mount data (a volume that is not encrypted
 #       ignores it); the encrypted volumes themselves come from macOS (tests/apfs-fixtures-linux.sh)

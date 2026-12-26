@@ -34,7 +34,7 @@ static size_t have;
 static int probe_fd = -1;	/* for the reads beyond SPAN that an APFS volume's name needs */
 static size_t uuid_off;		/* where the 16 UUID bytes sit in buf, or 0 when the filesystem has none */
 static char extra[64];		/* a third field: an APFS Fusion device's role and container */
-static char vflags[32];		/* a fourth: "encrypted", "nocase", "dirty" */
+static char vflags[32];		/* a fourth: "encrypted", "nocase", "rdonly", "dirty" */
 static int dirty_known;		/* whether an NTFS volume's flags were read */
 
 const char *linuxfs_probe_extra(void)
@@ -426,10 +426,14 @@ static void apfs_label(char *out, size_t outlen)
 		if (level == 0) {
 			if (read_block(b, bs, best) == 0 && memcmp(b + 32, "APSB", 4) == 0 && apfs_object(b, bs, 0xd)) {
 				int enc = !(b[264] & 1), nocase = b[56] & 1;
+				/* spec: linux-apfs-rw super.c apfs_check_vol_features, apfs_check_nx_features -- what it refuses to
+				 *       mount read-write: dataless snapshots (0x2), a sealed volume (0x20), and any read-only-compatible
+				 *       feature of the volume (offset 48) or of the container (56), of which it knows none */
+				int rdonly = (get64(b, 56) & 0x22) || get64(b, 48) || get64(nx, 56);
 
 				label_bytes(b + 704, 256, out, outlen);
-				snprintf(vflags, sizeof vflags, "%s%s%s", enc ? "encrypted" : "", enc && nocase ? " " : "",
-					 nocase ? "nocase" : "");
+				snprintf(vflags, sizeof vflags, "%s%s%s%s%s", enc ? "encrypted" : "", enc && nocase ? " " : "",
+					 nocase ? "nocase" : "", rdonly && (enc || nocase) ? " " : "", rdonly ? "rdonly" : "");
 			}
 			goto done;
 		}
