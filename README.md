@@ -46,7 +46,7 @@ disk images) with 512-byte or 4K sectors, and reformats non-blank partitions dir
   AppleRAID backing partitions), and overlapping siblings are refused; separate
   unmounted data partitions on the same disk as the startup volume are allowed.
 - Formatting leaves `APFSWrite` and `NTFSTakeover` unchanged (both on by default,
-  so a new APFS volume, or NTFS on a removable disk, mounts read-write).
+  so a new APFS or NTFS volume on a removable disk mounts read-write).
 
 With MIP, Disk Utility takes filesystem-native volume names (lowercase, spaces, UTF-8,
 and each filesystem's real length limit). `diskutil` on the command line keeps
@@ -63,7 +63,8 @@ Mavericks' own rule: 1–11 uppercase ASCII characters without spaces. See
 
 Disk Utility's **First Aid** verifies ext4, F2FS, btrfs and unencrypted APFS
 volumes, and repairs ext4 and F2FS. On NTFS it checks and fixes only the basics;
-Windows' `chkdsk` does the rest. For btrfs or APFS repair, use Linux or a newer macOS. [More on First Aid](docs/DETAILS.md#first-aid).
+Windows' `chkdsk` does the rest. On btrfs and APFS, Repair only checks again;
+to repair damage there, use Linux or a newer macOS. [More on First Aid](docs/DETAILS.md#first-aid).
 
 ### Renaming a volume
 
@@ -77,7 +78,9 @@ Connecting one shows the Mac's own password dialog.
 
 ### APFS write support
 
-Read-write by default (never an encrypted or Fusion volume).
+Read-write by default, except encrypted, Fusion and sealed volumes and
+[a few others](docs/DETAILS.md#volumes-that-mount-read-only). An APFS volume on an internal disk
+does not mount by itself.
 [Write support is experimental](https://github.com/linux-apfs/linux-apfs-rw).
 To mount APFS read-only:
 
@@ -88,7 +91,9 @@ linuxfs prefs APFSWrite off
 ### NTFS write support
 
 linuxfs mounts NTFS on removable disks read-write by default; internal disks
-keep the Mac's read-only built-in NTFS. To leave removable disks to it too:
+keep the Mac's read-only built-in NTFS. A volume Windows left hibernated (Fast
+Startup does this too) or did not shut down cleanly mounts read-only: shut Windows
+down with Fast Startup off first. To leave removable disks to it too:
 
 ```sh
 linuxfs prefs NTFSTakeover off

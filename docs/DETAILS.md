@@ -94,9 +94,7 @@ made elsewhere keeps whatever label it has; only how the Mac shows it changes.
 `diskutil` on the command line (`diskutil eraseDisk` / `diskutil eraseVolume`)
 keeps DiskManagement's 1–11 uppercase rule (with MIP installed: measured for `diskutil rename`
 by `tests/smoke-mavericks.sh` `da_rename_refused`, UNVERIFIED for erase); invoking a bundle's `newfs_linuxfs_<fs>` wrapper
-directly uses the native rules above (with `LC_ALL=C` UTF-8 handling), except
-that rejecting a leading `.` is enforced by Disk Utility / the MIP bundle (not
-by `newfs_linuxfs_<fs>` when invoked directly).
+directly uses the native rules above (with `LC_ALL=C` UTF-8 handling).
 
 ### Storage admission and safety checks
 
@@ -171,7 +169,8 @@ filesystem signatures do not confuse DiskArbitration. It builds the container
 and volume metadata in memory, replays the ordered journal with flushes on the
 held exclusive descriptor, and verifies only the emitted metadata blocks without
 scanning the entire partition. Creating a volume leaves `APFSWrite` unchanged
-(on by default: the new volume mounts read-write).
+(on by default: the new volume mounts read-write, unless its disk is internal: see
+[Volumes that mount read-only](#volumes-that-mount-read-only)).
 
 ### Btrfs Erase
 
@@ -227,13 +226,14 @@ filesystem's own checker:
 | ext4 | `e2fsck -f -n` | `e2fsck -f -y` |
 | F2FS | `fsck.f2fs -f --dry-run` | `fsck.f2fs -f -y` |
 | NTFS | `ntfsfix -n`, and whether the volume is marked dirty: a check of the basics only | `ntfsfix`, only when Verify finds something: it fixes basic damage, and `chkdsk` on Windows must finish the job |
-| btrfs | `btrfs check --readonly` | none: `btrfs check --repair` is not safe; use a Linux machine |
-| APFS | `apfsck`; not encrypted volumes | none: apfsprogs has no repair; use OS X 10.13 or later |
+| btrfs | `btrfs check --readonly` | Verify again: `btrfs check --repair` is not safe, so for damage use a Linux machine |
+| APFS | `apfsck`; not encrypted volumes | Verify again: apfsprogs has no repair, so for damage use OS X 10.13 or later |
 | XFS | none yet (below) | none yet (below) |
 
 `fsck_macfuse_<fs>` exits 0 when its checker finds the volume clean or repairs it,
-and 8, with a one-line reason, when problems remain, the check could not be done,
-or the filesystem has no repair. Disk
+and 8, with a one-line reason, when problems remain or the check could not be done.
+Repair on btrfs and APFS runs Verify's checker, which never writes: 0 when it finds
+nothing, else 8 and "linuxfs cannot repair it". On 8, Disk
 Utility then reports that the disk needs repair. Measured on Linux with the pinned
 tools on clean and damaged images (`tests/lib/first-aid-images.sh`):
 
@@ -371,13 +371,36 @@ In Terminal, `diskutil rename` takes only 1 to 11 printable uppercase ASCII char
 volume, with MIP installed or not (`tests/smoke-mavericks.sh` `da_rename_refused` measures "rn lower" refused with MIP): Mavericks'
 own rule for third-party filesystems, as for `diskutil eraseVolume`. For any other name, use Finder.
 
-A read-only volume (APFS with `APFSWrite` off, or encrypted) cannot be renamed.
+A read-only volume ([which ones](#volumes-that-mount-read-only)) cannot be renamed. A volume `linuxfs ignore` knows by its
+name (NTFS, which has no UUID) is no longer ignored once it is renamed: ignore it again.
+
+## Volumes that mount read-only
+
+Whatever `APFSWrite` and `NTFSTakeover` say, linuxfs mounts these read-only:
+
+- APFS: an encrypted volume; a Fusion container; a volume linux-apfs-rw refuses to write: a sealed one (tested with
+  the feature bit alone; one macOS sealed is UNVERIFIED), one with dataless snapshots, and one whose volume or container has a read-only-compatible feature, of
+  which it knows none. The probe reads those feature bits, so the mount is read-only from the start; if only the driver
+  refuses, `linuxfs mount` tries again read-only.
+- NTFS: a volume marked dirty, and one with Windows hibernated on it, or shut down with Fast Startup, which keeps a
+  session that expects the volume as it was left and need not mark it dirty. Before every read-write NTFS mount,
+  `lklfuse -o hibercheck` mounts the volume read-only, on a disk its kernel cannot write, and reads the first page of
+  `hiberfil.sys`, judging as ntfs-3g does: `hibr` or `HIBR`, or a file shorter than that page, is a session. Unlike
+  ntfs-3g, it takes an empty file as none. A file that is there and cannot be read, a check that fails, and one with no
+  answer within 30 seconds all mean read-only too. How long the check takes on a very large volume is UNVERIFIED. Shut
+  Windows down with Fast Startup off, then connect the disk again. No `-o` option overrides either case.
+
+`linuxfs mount` says why. For a volume that mounted by itself, the reason is in `/var/log/system.log`.
+
+An APFS volume on an internal disk does not mount by itself: root's mount daemon refuses to write APFS on a disk that
+cannot be ejected, as the root helper does, and does not fall back to read-only. By the same rule `linuxfs mount --ro /dev/diskNsM` mounts it
+(UNVERIFIED on an internal disk).
 
 ## Preferences
 
 `linuxfs prefs` shows them; `linuxfs prefs KEY on|off` sets one for you. Keys: `ReadOnly` (off by default),
-`NTFSTakeover` (on: NTFS on removable disks is linuxfs's) and `APFSWrite` (on: APFS mounts read-write, but never an
-encrypted or Fusion volume). The mount program runs as root, so it reads your preferences
+`NTFSTakeover` (on: NTFS on removable disks is linuxfs's) and `APFSWrite` (on: APFS mounts read-write, but for
+[these volumes](#volumes-that-mount-read-only)). The mount program runs as root, so it reads your preferences
 (`~/Library/Preferences/dev.mavergreen.linuxfs.plist`, when you are at the console) and then the machine's, in
 `/Library/Preferences/dev.mavergreen.linuxfs.plist`. Set the machine's with `sudo defaults write
 /Library/Preferences/dev.mavergreen.linuxfs KEY -bool true`, for disks mounted before login, when no user's

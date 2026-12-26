@@ -89,7 +89,7 @@ void fsrules_volname(const char *label, char *out, size_t outlen);
 
 /* Whether NAME (UTF-8) can be the label of a volume of FS (ext4, ntfs or ntfs3, btrfs, xfs, f2fs, apfs, exfat) that Erase or a
  * rename sets: 1 yes, else 0. The one rule set for Disk Utility (the MIP bundle), the formatters (packaging/newfs-linuxfs,
- * held to it by tests/label-rules-test.sh) and a rename (lklfuse's setvolname, patches/lkl/0024). The filesystem's own length
+ * held to it by tests/formatters-test.sh) and a rename (lklfuse's setvolname, patches/lkl/0024). The filesystem's own length
  * (bytes for ext4 16, xfs 12, btrfs and apfs 255; UTF-16 units for f2fs 255, ntfs 32, exfat 11), and nothing that
  * fsrules_volname would show differently: no control characters or DEL, none of / : , = \, no leading dot, at most 200
  * characters. ntfs and exfat also refuse " * < > ? |. Not valid UTF-8, empty, or an unknown FS: 0. */
