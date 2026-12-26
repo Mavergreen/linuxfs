@@ -225,7 +225,7 @@ filesystem's own checker:
 | --- | --- | --- |
 | ext4 | `e2fsck -f -n` | `e2fsck -f -y` |
 | F2FS | `fsck.f2fs -f --dry-run` | `fsck.f2fs -f -y` |
-| NTFS | `ntfsfix -n`, and whether the volume is marked dirty: a check of the basics only | `ntfsfix`, only when Verify finds something: it fixes basic damage, and `chkdsk` on Windows must finish the job |
+| NTFS | `ntfsfix -n`, whether the volume is marked dirty, and whether Windows is hibernated on it: a check of the basics only | `ntfsfix`, only when Verify finds something and Windows is not hibernated: it fixes basic damage, and `chkdsk` on Windows must finish the job |
 | btrfs | `btrfs check --readonly` | Verify again: `btrfs check --repair` is not safe, so for damage use a Linux machine |
 | APFS | `apfsck`; not encrypted volumes | Verify again: apfsprogs has no repair, so for damage use OS X 10.13 or later |
 | XFS | none yet (below) | none yet (below) |
@@ -254,6 +254,13 @@ What a clean result does not cover:
   volume alone. When it does run `ntfsfix`, that marks the volume dirty; linuxfs
   keeps the mark, exits 8, and mounts the volume read-only until `chkdsk` has run.
   If Verify did not finish, or the mark could not be read, Repair changes nothing.
+- NTFS with Windows hibernated on it, or shut down with Fast Startup: Repair never
+  writes it, and exits 8. linuxfs's `ntfsfix` looks first, through a read-only open,
+  at `hiberfil.sys` by the rule [below](#volumes-that-mount-read-only); a file that is
+  there and cannot be read counts as hibernated, and when the root directory cannot be
+  searched for it (its record or the boot sector is damaged) Repair changes nothing
+  either: use `chkdsk`. Upstream's `ntfsfix` emptied the journal of such a volume and set its dirty mark
+  before it refused. Verify says Windows is hibernated, and exits 0 if that is all it finds.
 - APFS: `apfsck` passes over a feature it does not know. linuxfs has it name each
   one in the log as "not checked"; that does not change the result. Its `-u` option
   would instead fail the volume, and did on a `mkapfs` volume that a newer macOS had

@@ -1210,6 +1210,25 @@ done
 cp "$FA/ntfsfix.plain" "$FA/stub/ntfsfix"
 fa ntfs -n "/dev/r$E"; rc=$?
 [ $rc = 8 ]; ok $? "ntfs -n where the dirty flag cannot be read is exit 8, never clean (rc $rc, '$(cat "$FA/out")')"
+# spec: docs/DETAILS.md "First Aid" -- Windows hibernated on the volume: Verify's ntfsfix adds 10 to its exit status, which alone is no fault;
+#       Repair's ntfsfix is not run after that, and one that exits 10 or 12 (it cannot tell) wrote nothing
+printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/ran"\n[ "$1" != -n ] && exit $(cat "%s/rc")\nexit $(cat "%s/verify")\n' "$FA" "$FA" "$FA" > "$FA/stub/ntfsfix"
+for c in "10 $T 0 linuxfs.mounts.it.read-only" "10 $TD 8 may.have.work.to.finish" "11 $T 8 may.have.work.to.finish" "10 $E 8 may.have.work.to.finish"; do
+  set -- $c; echo "$1" > "$FA/verify"
+  fa ntfs -n "/dev/r$2"; rc=$?
+  [ $rc = "$3" ] && [ "$(ran)" = "ntfsfix -n /dev/r$2" ] && grep -q 'Windows is hibernated on this disk.*start Windows and shut it down fully' "$FA/out" && grep -q "$4" "$FA/out" && ! grep -qi 'damage' "$FA/out"
+  ok $? "ntfs -n, Windows hibernated (ntfsfix -n: $1): exit $3, says so, and does not call it damaged (rc $rc, '$(cat "$FA/out")')"
+  fa ntfs -y "/dev/r$2"; rc=$?
+  [ $rc = 8 ] && [ "$(ran)" = "ntfsfix -n /dev/r$2" ] && grep -q 'Windows is hibernated on this disk, so it was not changed: start Windows and shut it down fully' "$FA/out"
+  ok $? "ntfs -y there runs no repair, exits 8 and says so (rc $rc, ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
+done
+for c in "0 10 Windows.is.hibernated" "1 12 cannot.tell.whether.Windows.is.hibernated"; do
+  set -- $c; echo "$1" > "$FA/verify"
+  STUB_RC=$2 fa ntfs -y "/dev/r$TD"; rc=$?
+  [ $rc = 8 ] && [ "$(ran | tr '\n' '|')" = "ntfsfix -n /dev/r$TD|ntfsfix /dev/r$TD|" ] && grep -q "$3.*so it was not changed" "$FA/out" && ! grep -q 'was fixed' "$FA/out"
+  ok $? "ntfs -y whose ntfsfix refuses ($2): exit 8, says why, and that nothing changed (rc $rc, '$(cat "$FA/out")')"
+done
+cp "$FA/ntfsfix.plain" "$FA/stub/ntfsfix"
 # spec: docs/DETAILS.md "First Aid" -- apfsck calls an encrypted volume's keybag damaged ("Keybag entry: is too big"): it is refused instead
 for m in -n -y; do
   fa apfs $m "/dev/r$AE"; rc=$?
@@ -1317,6 +1336,24 @@ for fs in ext4 f2fs ntfs btrfs apfs; do
     [ $rc = 0 ]; ok $? "$fs: and Verify then exits 0 (rc $rc: $(said))" ;;
   esac
 done
+# spec: patches/formatters/ntfs-3g-media-guard.patch linuxfs_hibernated -- ntfsfix never opens for writing, or changes, a volume with a Windows
+#       session in hiberfil.sys, one whose hiberfil.sys cannot be read, or one where nothing says; the others it still fixes
+for c in "hiber 10 10" "hiber-dirty 10 10" "hiber-bad 11 10" "short 10 10" "nofile 10 10" "noroot 1 12"; do
+  set -- $c; img=$D/fa-ntfs-$1.img; a=$(sha "$img")
+  real ntfs VERIFY "$img"; rc=$?
+  [ $rc = "$2" ] && [ "$(sha "$img")" = "$a" ]; ok $? "ntfsfix -n on $1: exit $2, nothing changed (rc $rc: $(said))"
+  ( fault read "$img" 0 0; real ntfs REPAIR "$img" ); rc=$?
+  [ $rc = "$3" ] && [ "$(sha "$img")" = "$a" ] && ! grep -q '^open rw\|^write' "$D/iof.log" && grep -q 'No change made' "$FA/out"
+  ok $? "ntfsfix on $1: exit $3, the image is byte for byte what it was and was never opened for writing (rc $rc, $(tr '\n' ' ' < "$D/iof.log"): $(said))"
+done
+for i in zero-bad empty-bad; do
+  real ntfs VERIFY "$D/fa-ntfs-$i.img"; rc=$?
+  [ $rc = 1 ]; ok $? "ntfsfix -n on $i, whose hiberfil.sys holds no session: only the damage (rc $rc: $(said))"
+  real ntfs REPAIR "$D/fa-ntfs-$i.img"; rc=$?
+  [ $rc = 0 ]; ok $? "ntfsfix on $i fixes it (rc $rc: $(said))"
+  real ntfs VERIFY "$D/fa-ntfs-$i.img"; rc=$?
+  [ $rc = 0 ]; ok $? "and ntfsfix -n then exits 0 (rc $rc: $(said))"
+done
 # spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Critical 1 -- a volume that names another device or file: the paths in
 #       fa-f2fs-two.img are relative, so its checker runs beside it
 for m in VERIFY REPAIR; do
@@ -1392,7 +1429,12 @@ cp "$D/fa-f2fs-io.img" "$D/fa-io.img"
 ( fault read "$D/fa-io.img" 0 4096; real f2fs REPAIR "$D/fa-io.img" ); rc=$?
 grep -q '^failed read' "$D/iof.log" && [ $rc = 8 ]; ok $? "f2fs: and so is Repair (rc $rc: $(said))"
 # spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Minor 4 -- ntfsfix -n whose first mount fails (one failed read) mounts again
-( fault read "$D/fa-ntfs.img" 0 1048576 1; real ntfs VERIFY "$D/fa-ntfs.img" ); rc=$?
+#       (the reads before that mount's are of the look for a Windows session, whose number is not fixed)
+k=0; while [ $k -lt 100 ]; do
+  ( fault read "$D/fa-ntfs.img" 0 1048576 1; IOF_SKIP=$k; export IOF_SKIP; real ntfs VERIFY "$D/fa-ntfs.img" ); rc=$?
+  ! grep -q 'Attempting to correct errors' "$FA/out" || break
+  k=$((k + 1))
+done
 grep -q '^failed read' "$D/iof.log" && grep -q 'Attempting to correct errors' "$FA/out" && ! grep -q '^open rw' "$D/iof.log"
 ok $? "ntfsfix -n never opens the volume read-write, not even after its first mount fails (rc $rc, $(tr '\n' '|' < "$D/iof.log"))"
 rm -f "$D"/fa-*.img

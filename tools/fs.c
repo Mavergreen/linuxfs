@@ -1965,9 +1965,16 @@ static int run_checker(const char *fs, const struct fscheck *c, const char *bsd,
 	return st;
 }
 
+/* spec: patches/formatters/ntfs-3g-media-guard.patch linuxfs_hibercheck -- ntfsfix -n adds NTFSFIX_HIBERNATED to its exit status (0 or 1) when
+ *       Windows is hibernated on the volume; without -n it writes nothing then and exits NTFSFIX_HIBERNATED, or
+ *       NTFSFIX_HIBER_UNKNOWN when it cannot tell */
+#define NTFSFIX_HIBERNATED 10
+#define NTFSFIX_HIBER_UNKNOWN 12
+
 /* NTFS's check, C for -n and REPAIR for -y: ntfsfix sees only basic damage and not that Windows left the volume dirty, so its word is
  * never enough for "clean"; and it marks what it touches dirty, so a healthy volume is only verified. It writes
- * only after a Verify that ran to its end (exit 0 or 1), on a volume whose dirty mark could be read */
+ * only after a Verify that ran to its end (exit 0 or 1), on a volume whose dirty mark could be read, and never on one Windows is
+ * hibernated on: Verify says so, which alone is not a fault, and Repair is refused */
 static int fsck_ntfs(const char *bsd, const struct fscheck *verify, const struct fscheck *repair)
 {
 	char label[256];
@@ -1980,6 +1987,15 @@ static int fsck_ntfs(const char *bsd, const struct fscheck *verify, const struct
 	rc = run_checker("ntfs", verify, bsd, &why);
 	if (rc == -2)
 		return check_refuse("ntfs", bsd, why);
+	if (rc == NTFSFIX_HIBERNATED || rc == NTFSFIX_HIBERNATED + 1) {
+		if (repair)
+			return check_refuse("ntfs", bsd, "Windows is hibernated on this disk, so it was not changed: start Windows and shut it down fully, then try again");
+		if (rc != NTFSFIX_HIBERNATED || dirty != 0)
+			return check_refuse("ntfs", bsd, "Windows is hibernated on this disk, and may have work to finish on it: start Windows and shut it down fully, then try again");
+		printf("fsck_macfuse_ntfs: %s: Windows is hibernated on this disk, so linuxfs mounts it read-only: to write to it, start Windows and shut it down fully\n", bsd);
+		syslog(LOG_NOTICE, "fsck_ntfs: %s: Windows is hibernated on this disk", bsd);
+		rc = 0;
+	}
 	if (rc == 0 && dirty == 0) {
 		if (repair)
 			printf("fsck_macfuse_ntfs: no basic damage found, so the volume was not changed\n");
@@ -2001,6 +2017,10 @@ static int fsck_ntfs(const char *bsd, const struct fscheck *verify, const struct
 	rc = run_checker("ntfs", repair, bsd, &why);
 	if (rc == -2)
 		return check_refuse("ntfs", bsd, why);
+	if (rc == NTFSFIX_HIBERNATED)
+		return check_refuse("ntfs", bsd, "Windows is hibernated on this disk, so it was not changed: start Windows and shut it down fully, then try again");
+	if (rc == NTFSFIX_HIBER_UNKNOWN)
+		return check_refuse("ntfs", bsd, "cannot tell whether Windows is hibernated on this disk, so it was not changed: run chkdsk on Windows");
 	check_refuse("ntfs", bsd, rc == 0 && !damaged ?
 	    "it was only marked dirty, and no basic damage was found; Windows' chkdsk must finish the job; until then linuxfs mounts it read-only" :
 	    rc == 0 ?

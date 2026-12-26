@@ -32,23 +32,9 @@ truncate -s 64M ntfs-utf.img; mkntfs -q -F -Q -L "Données 😀" ntfs-utf.img >/
 #       an APFS Fusion container: main device (an SSD) and second device (an HDD); each says which it is, and of which
 truncate -s 64M fusion-ssd.img; truncate -s 256M fusion-hdd.img; mkapfs -L Fused -F fusion-hdd.img fusion-ssd.img >/dev/null
 # spec: tools/probe.c --
-#       a dirty NTFS volume (ntfs3 will not write it): VOLUME_IS_DIRTY (1) set in $Volume's $VOLUME_INFORMATION flags, as
-#       Windows leaves it, in the MFT and its mirror ($MFTMirr, which ntfs-3g compares); the record's update sequence
-#       fixups are left alone (the flags never sit at a sector's end)
+#       a dirty NTFS volume (ntfs3 will not write it), as Windows leaves it (tests/lib/ntfs-edit.py)
 cp ntfs.img ntfs-dirty.img
-python3 - ntfs-dirty.img <<'EOP'
-import struct, sys
-f = open(sys.argv[1], 'r+b'); b = f.read(512)
-bps, spc = struct.unpack_from('<HB', b, 0x0b); cpr = struct.unpack_from('<b', b, 0x40)[0]
-rs = 1 << -cpr if cpr < 0 else cpr * spc * bps
-for lcn in struct.unpack_from('<QQ', b, 0x30):
-    off = lcn * spc * bps + 3 * rs; f.seek(off); r = bytearray(f.read(rs))
-    a = struct.unpack_from('<H', r, 0x14)[0]
-    while struct.unpack_from('<I', r, a)[0] != 0x70: a += struct.unpack_from('<I', r, a + 4)[0]
-    v = a + struct.unpack_from('<H', r, a + 0x14)[0] + 10
-    assert v % bps < bps - 2
-    f.seek(off + v); f.write(struct.pack('<H', struct.unpack_from('<H', r, v)[0] | 1))
-EOP
+python3 -I "$HERE/ntfs-edit.py" dirty ntfs-dirty.img
 ntfsinfo -f -m ntfs-dirty.img 2>/dev/null | grep -q 'Volume Flags: .* DIRTY' || { echo "probe-images.sh: ntfs-dirty.img is not dirty" >&2; exit 1; }
 # spec: patches/lkl/0025-lklfuse-ntfs-hibercheck.patch -- NTFS volumes with a hiberfil.sys in the root and no dirty flag, as a Windows disk
 #       pulled after hibernation or Fast Startup has: its first bytes the hibernation signature (hiber); all zeroes (hiberzero),

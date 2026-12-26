@@ -10,6 +10,10 @@
 #          so, relative: its checker runs in DIR), fa-ext4-jdev.img, with its journal on another device, and fa-btrfs-two.img, one
 #          device of two. fa-apfs-mac.img is the clean APFS image with clone-info fields as a newer macOS leaves them, which apfsck does
 #          not know: apfsck passes it and apfsck -u does not. fa-ext4-root-inode holds the offset and length of fa-ext4-bad.img's block with the root inode.
+#          Volumes with a hiberfil.sys, all but the first marked dirty: a Windows session in it (fa-ntfs-hiber.img, fa-ntfs-hiber-dirty.img, and
+#          fa-ntfs-hiber-bad.img, whose $MFTMirr is damaged too); shorter than a page, a session as well (fa-ntfs-short.img); zeroes or nothing in
+#          it, no session, with that damage (fa-ntfs-zero-bad.img, fa-ntfs-empty-bad.img); its record destroyed (fa-ntfs-nofile.img), and
+#          the root directory's, so that nothing says whether there is one (fa-ntfs-noroot.img).
 set -eu
 [ "$#" -eq 1 ] || { echo 'usage: first-aid-images.sh DIR' >&2; exit 2; }
 [ "$(uname -s)" = Linux ] || { echo 'first-aid-images.sh: Linux only' >&2; exit 77; }
@@ -33,9 +37,16 @@ with open(sys.argv[1], "rb") as f:
         if nid == 3 and ino == 3 and struct.unpack_from("<H", b, 0)[0] == 0o40755: print(i); break
         i += 1' fa-f2fs-bad.img)
 printf '\011' | dd of=fa-f2fs-bad.img bs=1 seek=$((blk * 4096 + 12)) conv=notrunc 2> /dev/null
-le() { od -An -t u8 -j "$2" -N 8 "$1" | tr -d ' '; }
-cs=$(( $(od -An -t u2 -j 11 -N 2 fa-ntfs-bad.img | tr -d ' ') * $(od -An -t u1 -j 13 -N 1 fa-ntfs-bad.img | tr -d ' ') ))
-printf 'linuxfs first aid test damage!!' | dd of=fa-ntfs-bad.img bs=1 seek=$(( $(le fa-ntfs-bad.img 56) * cs + 1024 + 200 )) conv=notrunc 2> /dev/null
+python3 -I "$L/ntfs-edit.py" badmirror fa-ntfs-bad.img
+# spec: patches/formatters/ntfs-3g-media-guard.patch linuxfs_hibernated -- an image of each case it tells apart
+{ printf hibr; head -c 65532 /dev/zero | tr '\0' s; } > hiber.sys; head -c 65536 /dev/zero > zero.sys; : > empty.sys; head -c 100 /dev/zero > short.sys
+for i in hiber zero empty short; do cp fa-ntfs.img fa-ntfs-$i.img; ntfscp -q fa-ntfs-$i.img $i.sys hiberfil.sys; rm $i.sys; done
+cp fa-ntfs-hiber.img fa-ntfs-hiber-dirty.img; mv fa-ntfs-zero.img fa-ntfs-zero-bad.img; mv fa-ntfs-empty.img fa-ntfs-empty-bad.img
+for i in hiber-dirty zero-bad empty-bad short; do python3 -I "$L/ntfs-edit.py" dirty fa-ntfs-$i.img; done
+for i in hiber-bad nofile noroot; do cp fa-ntfs-hiber-dirty.img fa-ntfs-$i.img; done
+for i in hiber-bad zero-bad empty-bad; do python3 -I "$L/ntfs-edit.py" badmirror fa-ntfs-$i.img; done
+python3 -I "$L/ntfs-edit.py" badfile fa-ntfs-nofile.img; python3 -I "$L/ntfs-edit.py" badroot fa-ntfs-noroot.img
+for i in hiber-dirty short nofile; do ntfsinfo -f -m fa-ntfs-$i.img 2> /dev/null | grep -q 'Volume Flags: .* DIRTY' || { echo "first-aid-images.sh: fa-ntfs-$i.img is not dirty" >&2; exit 1; }; done
 rt=$(btrfs inspect-internal dump-super fa-btrfs-bad.img | awk '$1 == "root" { print $2 }')
 for ph in $(btrfs-map-logical -l "$rt" fa-btrfs-bad.img 2> /dev/null | awk '/mirror/ { print $6 }'); do
   printf 'linuxfs first aid test damage!!' | dd of=fa-btrfs-bad.img bs=1 seek=$((ph + 200)) conv=notrunc 2> /dev/null

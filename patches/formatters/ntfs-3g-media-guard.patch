@@ -293,7 +293,135 @@
  		return FALSE;
 --- a/ntfsprogs/ntfsfix.c
 +++ b/ntfsprogs/ntfsfix.c
-@@ -1646,7 +1646,11 @@
+@@ -68,6 +68,9 @@
+ 
+ #include "types.h"
+ #include "attrib.h"
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++#include "dir.h"
++#endif
+ #include "volume.h"
+ #include "bootsect.h"
+ #include "mft.h"
+@@ -1606,6 +1609,102 @@
+ 	return ret;
+ }
+ 
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++/*
++ * Windows hibernated, or shut down with Fast Startup, keeps a session in hiberfil.sys that expects the volume as it left
++ * it: such a volume is never written. Exit statuses beside upstream's 0 and 1: with -n, LINUXFS_HIBERNATED is added to
++ * them; else LINUXFS_HIBERNATED or LINUXFS_HIBER_UNKNOWN alone, with nothing written.
++ */
++#define LINUXFS_HIBERNATED 10
++#define LINUXFS_HIBER_UNKNOWN 12
++
++static int linuxfs_session;	/* what -n adds to its exit status */
++
++__attribute__((noreturn))
++static void linuxfs_exit(int status)
++{
++	exit(status + linuxfs_session);
++}
++
++/*
++ * Whether hiberfil.sys in the root directory holds a Windows session, by lklfuse -o hibercheck's rule: its first page
++ * begins "hibr" or "HIBR", it is shorter than that page but not empty, or it is there and cannot be read. 1 it does, 0 it
++ * does not or there is no such file, -1 the root directory cannot be searched for it. ntfs_volume_check_hiberfile is not
++ * used: it takes an empty file as a session, and a file whose record cannot be opened for ENOENT as none. It needs no
++ * more than ntfs_volume_startup, so it works on a volume ntfs_mount refuses, for a damaged $MFTMirr say.
++ */
++static int linuxfs_hibernated(ntfs_volume *vol)
++{
++	static char page[4096];
++	ntfschar *name = NULL;
++	ntfs_inode *ni;
++	ntfs_attr *na;
++	u64 mref = (u64)-1;
++	s64 br;
++	int len, err = EIO, ret = 1;
++
++	ni = ntfs_inode_open(vol, FILE_root);
++	if (!ni)
++		return -1;
++	len = ntfs_mbstoucs("hiberfil.sys", &name);
++	if (len > 0) {
++		errno = 0;
++		mref = ntfs_inode_lookup_by_name(ni, name, len);
++		err = errno;
++	}
++	free(name);
++	ntfs_inode_close(ni);
++	if (mref == (u64)-1)
++		return len > 0 && err == ENOENT ? 0 : -1;
++	ni = ntfs_inode_open(vol, MREF(mref));
++	na = ni ? ntfs_attr_open(ni, AT_DATA, AT_UNNAMED, 0) : NULL;
++	if (!na) {
++		ntfs_log_error("hiberfil.sys cannot be opened: taken as hibernated\n");
++	} else if (na->data_size == 0) {
++		ret = 0;
++	} else {
++		br = ntfs_attr_pread(na, 0, sizeof(page), page);
++		if (br < 0)
++			ntfs_log_error("hiberfil.sys cannot be read: taken as hibernated\n");
++		else if (br == (s64)sizeof(page) && memcmp(page, "hibr", 4) && memcmp(page, "HIBR", 4))
++			ret = 0;
++	}
++	if (na)
++		ntfs_attr_close(na);
++	if (ni)
++		ntfs_inode_close(ni);
++	return ret;
++}
++
++/* Before anything opens the volume to write it: looks for a Windows session through a read-only open of its own */
++static void linuxfs_hibercheck(void)
++{
++	struct ntfs_device *dev;
++	ntfs_volume *vol = NULL;
++	int found = -1;
++
++	dev = ntfs_device_alloc(opt.volume, 0, &ntfs_device_default_io_ops, NULL);
++	if (dev)
++		vol = ntfs_volume_startup(dev, NTFS_MNT_RDONLY);
++	if (vol) {
++		found = linuxfs_hibernated(vol);
++		ntfs_umount(vol, 1);	/* frees dev too */
++	} else if (dev)
++		ntfs_device_free(dev);
++	if (found == 0)
++		return;
++	ntfs_log_error(found > 0 ? "Windows is hibernated on this volume (hiberfil.sys)\n" :
++			"Cannot tell whether Windows is hibernated on this volume\n");
++	if (!opt.no_action) {
++		ntfs_log_error("No change made\n");
++		exit(found > 0 ? LINUXFS_HIBERNATED : LINUXFS_HIBER_UNKNOWN);
++	}
++	if (found > 0)
++		linuxfs_session = LINUXFS_HIBERNATED;
++}
++#define exit(status) linuxfs_exit(status)
++#endif
++
+ /**
+  * main
+  */
+@@ -1631,8 +1730,14 @@
+ 	} else
+ 		ntfs_log_perror("Failed to determine whether %s is mounted",
+ 				opt.volume);
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++	linuxfs_hibercheck();
++#endif
+ 	/* Attempt a full mount first. */
+ 	flags = (opt.no_action ? NTFS_MNT_RDONLY : 0);
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++	flags |= NTFS_MNT_IGNORE_HIBERFILE;	/* linuxfs_hibercheck has looked, and an empty one is no session */
++#endif
+ 	ntfs_log_info("Mounting volume... ");
+ 	vol = ntfs_mount(opt.volume, flags);
+ 	if (vol) {
+@@ -1646,7 +1751,11 @@
  				ntfs_log_info("No change made\n");
  			exit(1);
  		}
@@ -305,3 +433,13 @@
  		if (!vol) {
  			ntfs_log_perror("Remount failed");
  			exit(1);
+@@ -1708,6 +1817,9 @@
+ 		ntfs_log_info("Failed to unmount partition\n");
+ 		ret = 1;
+ 	}
++#ifdef LINUXFS_CHECKER_MEDIA_GUARD
++	exit(ret);
++#endif
+ 	if (ret)
+ 		exit(ret);
+ 	return ret;
