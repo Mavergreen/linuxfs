@@ -16,7 +16,8 @@ extern volatile sig_atomic_t *linuxfs_probe_stop;
 const char *linuxfs_probe_extra(void);
 /* After linuxfs_probe_fd: a fourth field, or "": space-separated words, "encrypted" for an APFS container whose volume 0
  * needs a password, "nocase" for one whose volume 0 is case-insensitive as a whole, "rdonly" for one linux-apfs-rw mounts
- * read-only alone, "dirty" for an NTFS volume Windows left in use (fsrules.h reads them). */
+ * read-only alone, "dirty" for an NTFS volume marked dirty, "inuse" for one whose journal ($LogFile) says Windows has not let go of
+ * it, "badlog" for one whose journal cannot be read or has a damaged restart page (fsrules.h reads them). */
 const char *linuxfs_probe_flags(void);
 /* After linuxfs_probe_fd: whether an NTFS volume's flags were read, so that no "dirty" means it is not. */
 int linuxfs_probe_dirty_known(void);

@@ -51,7 +51,8 @@ int fsrules_claims(const char *fs, const char *probed_type, int removable, const
 
 /* What linuxfs-probe says of a volume beyond its type and label (probe.h): its third field, an APFS Fusion device's role
  * ("fusion-main UUID", "fusion-tier2 UUID") or "", and its fourth, space-separated words: "encrypted" (an APFS volume 0
- * that needs its password), "dirty" (an NTFS volume Windows left in use), "rdonly" (an APFS volume 0 whose features
+ * that needs its password), "dirty" (an NTFS volume marked dirty), "inuse" (one whose journal says
+ * Windows has not let go of it), "badlog" (one whose journal does not tell), "rdonly" (an APFS volume 0 whose features
  * linux-apfs-rw refuses to write: sealed, dataless snapshots, unknown read-only-compatible ones) and "nocase" (an APFS volume 0
  * case-insensitive as a whole, which lklfuse's nocase tells macFUSE; it changes nothing in fsrules_access). Other words are ignored; NULL
  * is "". */
@@ -60,6 +61,8 @@ int fsrules_claims(const char *fs, const char *probed_type, int removable, const
 #define FSF_DIRTY 4u
 #define FSF_NOCASE 8u
 #define FSF_RDONLY 16u
+#define FSF_INUSE 32u
+#define FSF_BADLOG 64u
 unsigned fsrules_probe_flags(const char *fusion, const char *words);
 
 enum fsaccess { FSA_RW, FSA_RO, FSA_REFUSE };
@@ -68,9 +71,10 @@ enum fsaccess { FSA_RW, FSA_RO, FSA_REFUSE };
  * macFUSE mount) and cli/linuxfs (through linuxfs-probe --access) both follow. Before login an encrypted volume is
  * refused: no keychain and no one to ask for its password. Otherwise read-only when asked (ro, which DiskArbitration's
  * rdonly sets), when the ReadOnly preference is on, for an encrypted volume or an APFS Fusion container, for APFS without
- * APFSWrite (linux-apfs-rw's writing is experimental) or that linux-apfs-rw refuses to write (rdonly), and for a dirty NTFS volume (ntfs3 refuses to write it). *why, when
+ * APFSWrite (linux-apfs-rw's writing is experimental) or that linux-apfs-rw refuses to write (rdonly), and for an NTFS volume that is dirty (ntfs3
+ * refuses to write it), that Windows has not let go of (inuse), or whose journal does not tell (badlog). *why, when
  * why is not NULL, is the reason: "encrypted" for the refusal; for read-only the first of "asked", "ReadOnly",
- * "encrypted", "fusion", "apfs", "rdonly" and "dirty"; "" for read-write. A NULL probed_type or prefs is refused. */
+ * "encrypted", "fusion", "apfs", "rdonly", "inuse", "dirty" and "badlog"; "" for read-write. A NULL probed_type or prefs is refused. */
 enum fsaccess fsrules_access(const char *probed_type, unsigned flags, int ro, int before_login, const struct fsprefs *p,
 			     const char **why);
 

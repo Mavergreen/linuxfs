@@ -13,7 +13,10 @@
 #          Volumes with a hiberfil.sys, all but the first marked dirty: a Windows session in it (fa-ntfs-hiber.img, fa-ntfs-hiber-dirty.img, and
 #          fa-ntfs-hiber-bad.img, whose $MFTMirr is damaged too); shorter than a page, a session as well (fa-ntfs-short.img); zeroes or nothing in
 #          it, no session, with that damage (fa-ntfs-zero-bad.img, fa-ntfs-empty-bad.img); its record destroyed (fa-ntfs-nofile.img), and
-#          the root directory's, so that nothing says whether there is one (fa-ntfs-noroot.img).
+#          the root directory's, so that nothing says whether there is one (fa-ntfs-noroot.img); an index block in the root directory that is its own
+#          child (fa-ntfs-loop.img). Volumes Windows has not let go of, by $LogFile (restart pages of version 2.0): clean, marked dirty, and with that
+#          damage (fa-ntfs-inuse.img, fa-ntfs-inuse-dirty.img, fa-ntfs-inuse-bad.img); one with a torn restart page (fa-ntfs-badlog.img); and one Windows
+#          let go of (1.1), with that damage (fa-ntfs-let-go-bad.img).
 set -eu
 [ "$#" -eq 1 ] || { echo 'usage: first-aid-images.sh DIR' >&2; exit 2; }
 [ "$(uname -s)" = Linux ] || { echo 'first-aid-images.sh: Linux only' >&2; exit 77; }
@@ -46,7 +49,15 @@ for i in hiber-dirty zero-bad empty-bad short; do python3 -I "$L/ntfs-edit.py" d
 for i in hiber-bad nofile noroot; do cp fa-ntfs-hiber-dirty.img fa-ntfs-$i.img; done
 for i in hiber-bad zero-bad empty-bad; do python3 -I "$L/ntfs-edit.py" badmirror fa-ntfs-$i.img; done
 python3 -I "$L/ntfs-edit.py" badfile fa-ntfs-nofile.img; python3 -I "$L/ntfs-edit.py" badroot fa-ntfs-noroot.img
-for i in hiber-dirty short nofile; do ntfsinfo -f -m fa-ntfs-$i.img 2> /dev/null | grep -q 'Volume Flags: .* DIRTY' || { echo "first-aid-images.sh: fa-ntfs-$i.img is not dirty" >&2; exit 1; }; done
+for i in inuse:log2.0 inuse-dirty:log2.0 inuse-bad:log2.0-open badlog:log1.1-torn1 let-go-bad:log1.1; do
+  cp fa-ntfs.img fa-ntfs-${i%:*}.img; python3 -I "$L/ntfs-edit.py" ${i#*:} fa-ntfs-${i%:*}.img
+done
+for i in inuse-bad let-go-bad; do python3 -I "$L/ntfs-edit.py" badmirror fa-ntfs-$i.img; done
+python3 -I "$L/ntfs-edit.py" dirty fa-ntfs-inuse-dirty.img
+cp fa-ntfs.img fa-ntfs-loop.img; : > none; i=0
+while [ $i -lt 60 ]; do ntfscp -q fa-ntfs-loop.img none "z-name-after-hiberfil.sys-to-fill-the-root-directory-$i"; i=$((i + 1)); done; rm none
+for i in dirty loop; do python3 -I "$L/ntfs-edit.py" $i fa-ntfs-loop.img; done
+for i in hiber-dirty short nofile inuse-dirty; do ntfsinfo -f -m fa-ntfs-$i.img 2> /dev/null | grep -q 'Volume Flags: .* DIRTY' || { echo "first-aid-images.sh: fa-ntfs-$i.img is not dirty" >&2; exit 1; }; done
 rt=$(btrfs inspect-internal dump-super fa-btrfs-bad.img | awk '$1 == "root" { print $2 }')
 for ph in $(btrfs-map-logical -l "$rt" fa-btrfs-bad.img 2> /dev/null | awk '/mirror/ { print $6 }'); do
   printf 'linuxfs first aid test damage!!' | dd of=fa-btrfs-bad.img bs=1 seek=$((ph + 200)) conv=notrunc 2> /dev/null

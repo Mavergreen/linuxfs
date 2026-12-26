@@ -65,6 +65,8 @@ guarded() { # IMAGE OUT: probe-guard says OUT, and reads no more than 9 MiB in a
 }
 guarded apfs.img "apfs${T}Time Machine${T}${T}nocase"
 guarded ntfs-dirty.img "ntfs3${T}Windows${T}${T}dirty"
+guarded ntfs-log2.0-dirty.img "ntfs3${T}Windows${T}${T}dirty inuse"
+guarded ntfs-log2.0-none1-none2.img "ntfs3${T}Windows${T}${T}badlog"
 guarded apfs-pastend.img "apfs${T}"
 guarded apfs-many.img "apfs${T}Time Machine${T}${T}nocase"
 n=$((n + 1)); m=$("$D/probe" "$D/fusion-ssd.img"); t=$("$D/probe" "$D/fusion-hdd.img")
@@ -73,6 +75,14 @@ if [ -n "$u" ] && [ "$t" = "apfs${T}${T}fusion-tier2 $u" ]; then echo "ok $n - a
 else echo "not ok $n - Fusion: main '$m', second '$t'"; bad=1; fi
 # spec: tools/probe.c -- the fourth field: a dirty NTFS volume, an encrypted APFS volume (macOS made it: volume 0 encrypted)
 want ntfs-dirty.img "ntfs3${T}Windows${T}${T}dirty" 0
+# spec: tools/probe.c ntfs_log -- whether Windows let go of an NTFS volume, by $LogFile (tests/lib/probe-images.sh, which has ntfs-3g judge each): the
+#       newer restart page counts; an empty journal (ntfs.img, as mkntfs leaves it, and ntfs-hiberzero.img, which ntfscp wrote) is one let go of
+want ntfs-hiberzero.img "ntfs3${T}Windows" 0
+for i in log1.1 log2.0-new1.1; do want ntfs-$i.img "ntfs3${T}Windows" 0; done
+for i in log2.0 log2.0-open log2.0-old1.1 log2.0-torn1 log2.0-torn2 log2.0-none1; do want ntfs-$i.img "ntfs3${T}Windows${T}${T}inuse" 0; done
+for i in log3.0 log1.1-torn1 log1.1-torn2 log1.1-none1 log2.0-none1-none2 nolog; do want ntfs-$i.img "ntfs3${T}Windows${T}${T}badlog" 0; done
+want ntfs-log2.0-dirty.img "ntfs3${T}Windows${T}${T}dirty inuse" 0
+want ntfs-4k.img "ntfs3${T}four thousand${T}${T}dirty inuse" 0
 gunzip -c "$ROOT/tests/fixtures/apfs/enc.img.gz" > "$D/enc.img"
 n=$((n + 1)); got=$("$D/probe" "$D/enc.img"); rc=$?
 case $got in "apfs${T}"*"${T}${T}encrypted nocase") test $rc -eq 0 ;; *) false ;; esac
@@ -148,6 +158,8 @@ acc "ro fusion" apfs "fusion-main 0011" "" apfs-write
 acc "ro encrypted" apfs "" "encrypted" apfs-write
 acc "refuse encrypted" apfs "" "encrypted" before-login
 acc "ro dirty" ntfs3 "" "dirty"
+acc "ro inuse" ntfs3 "" "dirty inuse"
+acc "ro badlog" ntfs3 "" "badlog"
 acc "ro rdonly" apfs "" "nocase rdonly" apfs-write
 n=$((n + 1)); "$D/probe" --access ext4 "" "" bogus > /dev/null 2>&1; rc=$?
 if [ $rc -eq 2 ]; then echo "ok $n - --access with an unknown word is misuse (2)"; else echo "not ok $n - --access bogus: exit $rc, want 2"; bad=1; fi

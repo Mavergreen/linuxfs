@@ -724,6 +724,15 @@ s0=$(date +%s); kill -TERM "$tp"; wait "$tp"; rc=$?; tp=; hbp=$(sed -n 's/^pid /
 ok $? "hibernated: SIGTERM while it looks ends the mount program (exit 1) and the lklfuse, and nothing is mounted (rc $rc: $(tr '\n' ';' < "$M/plan"))"
 echo 0 > "$D/hiber.rc"; FP_ENV=LINUXFS_FS_TEST_LKLFUSE=$D/no-lklfuse; fro "$T" "an NTFS volume with no lklfuse to ask"; FP_ENV=
 : > "$D/hiber.log"
+# spec: tools/probe.c ntfs_log -- root's mount of an NTFS volume Windows has not let go of, by its journal, or whose journal does not tell (tests/lib/probe-images.sh)
+IU=$(att ntfs-log2.0.img); devs="$devs $IU"; IU=${IU#/dev/}; ID=$(att ntfs-log2.0-dirty.img); devs="$devs $ID"; ID=${ID#/dev/}
+BL=$(att ntfs-log1.1-torn1.img); devs="$devs $BL"; BL=${BL#/dev/}; LG=$(att ntfs-log1.1.img); devs="$devs $LG"; LG=${LG#/dev/}
+fro "$IU" "an NTFS volume Windows has not let go of"
+fro "$ID" "the same, dirty"
+fro "$BL" "an NTFS volume with a torn restart page"
+[ ! -s "$D/hiber.log" ]; ok $? "hibernated: nothing more is looked for on those ($(tr '\n' '|' < "$D/hiber.log"))"
+frw "$LG" "an NTFS volume Windows let go of (its journal back at version 1.1)"
+: > "$D/hiber.log"
 frw "$A" "APFS with no prefs: APFSWrite is on by default"
 fro "$A" "APFS with APFSWrite off" "$D/apfsoff.plist"
 fro "$AD" "an APFS volume linux-apfs-rw will not write (dataless snapshots), with no prefs"
@@ -1222,6 +1231,29 @@ for c in "10 $T 0 linuxfs.mounts.it.read-only" "10 $TD 8 may.have.work.to.finish
   [ $rc = 8 ] && [ "$(ran)" = "ntfsfix -n /dev/r$2" ] && grep -q 'Windows is hibernated on this disk, so it was not changed: start Windows and shut it down fully' "$FA/out"
   ok $? "ntfs -y there runs no repair, exits 8 and says so (rc $rc, ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
 done
+# spec: docs/DETAILS.md "First Aid" -- a volume Windows has not let go of, by its journal: as a hibernated one, with its own words; one whose journal
+#       does not tell: no repair, and no pass; one Windows let go of: as any other
+for c in "0 $IU 0 linuxfs.mounts.it.read-only" "1 $IU 8 may.have.work.to.finish" "0 $ID 8 may.have.work.to.finish"; do
+  set -- $c; echo "$1" > "$FA/verify"
+  fa ntfs -n "/dev/r$2"; rc=$?
+  [ $rc = "$3" ] && [ "$(ran)" = "ntfsfix -n /dev/r$2" ] && grep -q 'Windows did not let go of this disk (it was unplugged without ejecting, or Windows is hibernated).*connect it to Windows and eject it' "$FA/out" && grep -q "$4" "$FA/out" && ! grep -qi 'damage' "$FA/out"
+  ok $? "ntfs -n, Windows has not let go (ntfsfix -n: $1): exit $3, says so, and does not call it damaged (rc $rc, '$(cat "$FA/out")')"
+  fa ntfs -y "/dev/r$2"; rc=$?
+  [ $rc = 8 ] && [ "$(ran)" = "ntfsfix -n /dev/r$2" ] && grep -q 'Windows did not let go of this disk .*, so it was not changed: connect it to Windows and eject it' "$FA/out"
+  ok $? "ntfs -y there runs no repair, exits 8 and says so (rc $rc, ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
+done
+echo 10 > "$FA/verify"; fa ntfs -y "/dev/r$IU"; rc=$?
+[ $rc = 8 ] && grep -q 'Windows is hibernated on this disk, so it was not changed: start Windows' "$FA/out"; ok $? "ntfs -y on the disk Windows is installed on still says to start Windows (rc $rc, '$(cat "$FA/out")')"
+for v in 0 1; do
+  echo $v > "$FA/verify"
+  for m in -n -y; do
+    fa ntfs $m "/dev/r$BL"; rc=$?
+    [ $rc = 8 ] && [ "$(ran)" = "ntfsfix -n /dev/r$BL" ] && grep -q 'cannot tell whether Windows let go of this disk.*run chkdsk on Windows' "$FA/out"
+    ok $? "ntfs $m where the journal does not tell (ntfsfix -n: $v): exit 8, no repair (rc $rc, ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
+  done
+done
+echo 0 > "$FA/verify"; fa ntfs -n "/dev/r$LG"; rc=$?
+[ $rc = 0 ] && ! grep -q 'let go' "$FA/out"; ok $? "ntfs -n on a volume Windows let go of: exit 0, nothing said of that (rc $rc, '$(cat "$FA/out")')"
 for c in "0 10 Windows.is.hibernated" "1 12 cannot.tell.whether.Windows.is.hibernated"; do
   set -- $c; echo "$1" > "$FA/verify"
   STUB_RC=$2 fa ntfs -y "/dev/r$TD"; rc=$?
@@ -1346,9 +1378,17 @@ for c in "hiber 10 10" "hiber-dirty 10 10" "hiber-bad 11 10" "short 10 10" "nofi
   [ $rc = "$3" ] && [ "$(sha "$img")" = "$a" ] && ! grep -q '^open rw\|^write' "$D/iof.log" && grep -q 'No change made' "$FA/out"
   ok $? "ntfsfix on $1: exit $3, the image is byte for byte what it was and was never opened for writing (rc $rc, $(tr '\n' ' ' < "$D/iof.log"): $(said))"
 done
-for i in zero-bad empty-bad; do
+# spec: patches/formatters/ntfs-3g-media-guard.patch ntfs_inode_lookup_by_name -- a root directory whose index block is its own child ends the lookup
+cp "$D/fa-ntfs-loop.img" "$D/fa-loop.img"
+for c in "VERIFY -n" "REPAIR"; do
+  set -- $c; a=$(sha "$D/fa-loop.img")
+  LINUXFS_CHECKER_DEVICE=$D/fa-loop.img perl -e 'alarm 20; exec @ARGV' "$CK/ntfsfix" ${2:-} "$D/fa-loop.img" > "$FA/out" 2>&1 < /dev/null; rc=$?
+  { [ "$1" = VERIFY ] && [ $rc -lt 10 ]; } || [ $rc = 12 ]; r=$?
+  [ $r = 0 ] && [ "$(sha "$D/fa-loop.img")" = "$a" ]; ok $? "ntfsfix ${2:-} on a root directory that never ends: it stops, and changes nothing (rc $rc: $(said))"
+done
+for i in zero-bad empty-bad let-go-bad; do
   real ntfs VERIFY "$D/fa-ntfs-$i.img"; rc=$?
-  [ $rc = 1 ]; ok $? "ntfsfix -n on $i, whose hiberfil.sys holds no session: only the damage (rc $rc: $(said))"
+  [ $rc = 1 ]; ok $? "ntfsfix -n on $i, which Windows is not hibernated on: only the damage (rc $rc: $(said))"
   real ntfs REPAIR "$D/fa-ntfs-$i.img"; rc=$?
   [ $rc = 0 ]; ok $? "ntfsfix on $i fixes it (rc $rc: $(said))"
   real ntfs VERIFY "$D/fa-ntfs-$i.img"; rc=$?

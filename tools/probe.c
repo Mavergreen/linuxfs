@@ -6,7 +6,7 @@
  *        linuxfs-probe --groups
  * Prints "TYPE<TAB>LABEL" (the label empty where none is read), then a tab and the Fusion role, and a tab and the flags
  * (probe.h), when there are any; exits 0; prints "unknown" and exits 1 when no superblock it knows is there; exits 2 when
- * PATH cannot be read. Reads at most the first 68 KiB, and what an APFS or NTFS volume's name and flags need beyond it.
+ * PATH cannot be read. Reads at most the first 68 KiB, and what an APFS or NTFS volume's name and flags (NTFS's: its journal's restart pages) need beyond it.
  * --access prints how a volume the probe described so (its third and fourth fields, "" when absent) mounts, by
  * fsrules_access, with the request (ro) and preferences (readonly: ReadOnly; apfs-write: APFSWrite) the words name:
  * "rw", "ro REASON" or "refuse REASON"; exits 2 on misuse. It is the CLI's way to the root mount program's rule.
@@ -31,10 +31,10 @@
 
 static unsigned char buf[SPAN];
 static size_t have;
-static int probe_fd = -1;	/* for the reads beyond SPAN that an APFS volume's name needs */
+static int probe_fd = -1;	/* for the reads beyond SPAN that an APFS or NTFS volume needs */
 static size_t uuid_off;		/* where the 16 UUID bytes sit in buf, or 0 when the filesystem has none */
 static char extra[64];		/* a third field: an APFS Fusion device's role and container */
-static char vflags[32];		/* a fourth: "encrypted", "nocase", "rdonly", "dirty" */
+static char vflags[32];		/* a fourth: "encrypted", "nocase", "rdonly", "dirty", "inuse", "badlog" */
 static int dirty_known;		/* whether an NTFS volume's flags were read */
 
 const char *linuxfs_probe_extra(void)
@@ -210,10 +210,15 @@ static uint32_t get32(const unsigned char *b, size_t off)
 	return (uint32_t)b[off] | (uint32_t)b[off + 1] << 8 | (uint32_t)b[off + 2] << 16 | (uint32_t)b[off + 3] << 24;
 }
 
+volatile sig_atomic_t *linuxfs_probe_stop;
+
 static int read_at(unsigned char *b, size_t len, uint64_t off)
 {
-	ssize_t r = probe_fd < 0 ? -1 : pread(probe_fd, b, len, (off_t)off);
+	ssize_t r;
 
+	do
+		r = probe_fd < 0 ? -1 : pread(probe_fd, b, len, (off_t)off);
+	while (r < 0 && probe_fd >= 0 && errno == EINTR && !(linuxfs_probe_stop && *linuxfs_probe_stop));
 	return r == (ssize_t)len ? 0 : -1;
 }
 
@@ -222,37 +227,265 @@ static int read_block(unsigned char *b, uint32_t bs, uint64_t n)
 	return read_at(b, bs, n * bs);
 }
 
+static unsigned get16(const unsigned char *b, size_t off)
+{
+	return b[off] | b[off + 1] << 8;
+}
+
+static void add_flag(const char *word)
+{
+	size_t n = strlen(vflags);
+
+	snprintf(vflags + n, sizeof vflags - n, "%s%s", n ? " " : "", word);
+}
+
+/* Undoes the update sequence of the NTFS record R, LEN bytes: its offset is at 4, its count at 6, and it holds the last two bytes of each
+ * 512, whatever the sector size. 0; 1 when a 512 did not end in the sequence's number (a torn write); -1 when it does not fit R */
+static int ntfs_fixup(unsigned char *r, uint32_t len)
+{
+	size_t uo = get16(r, 4), uc = get16(r, 6), i;
+	int torn = 0;
+
+	if (uc != len / 512 + 1 || uo + 2 * uc > 510)
+		return -1;
+	for (i = 1; i < uc; i++) {
+		torn |= memcmp(r + i * 512 - 2, r + uo, 2) != 0;
+		memcpy(r + i * 512 - 2, r + uo + 2 * i, 2);
+	}
+	return torn;
+}
+
 /*
- * NTFS's volume name: the $VOLUME_NAME attribute (0x60, resident, UTF-16LE) of MFT record 3 ($Volume). The boot
- * sector gives bytes per sector (0x0b), sectors per cluster (0x0d), the MFT's first cluster (0x30) and the record
- * size (0x40: clusters, or 2^-n bytes when negative). The record's update sequence (offset 0x04, count 0x06) puts
- * back each sector's last two bytes; attributes start at 0x14 and end at type 0xffffffff.
+ * NTFS's MFT record N, one of the first (they are in the MFT's first extent), its update sequence undone, in malloc'd memory of *RS bytes;
+ * NULL when it cannot be read or is no record. The boot sector gives bytes per sector (0x0b), sectors per cluster (0x0d: above
+ * 0x80, 2^-n of them), the MFT's first cluster (0x30) and the record size (0x40: clusters, or 2^-n bytes when negative).
+ */
+static unsigned char *ntfs_record(unsigned n, uint32_t *rs, uint32_t *cluster, int *torn)
+{
+	uint32_t bps = le16(0x0b), spc = buf[0x0d];
+	int8_t cpr = (int8_t)buf[0x40];
+	unsigned char *r;
+
+	if (spc > 0x80)
+		spc = spc >= 0xf4 ? 1u << (256 - spc) : 0;
+	if (bps < 256 || bps > 4096 || (bps & (bps - 1)) || !spc)
+		return NULL;
+	*cluster = spc * bps;
+	*rs = cpr < 0 ? (cpr < -16 ? 0 : 1u << -cpr) : *cluster > 65536 ? 0 : (uint32_t)cpr * *cluster;
+	if (*rs < 512 || *rs > 65536 || !(r = malloc(*rs)))
+		return NULL;
+	if (read_at(r, *rs, get64(buf, 0x30) * *cluster + (uint64_t)n * *rs) < 0 || memcmp(r, "FILE", 4) != 0 ||
+	    (*torn = ntfs_fixup(r, *rs)) < 0) {
+		free(r);
+		return NULL;
+	}
+	return r;
+}
+
+/* $LogFile's data: SIZE bytes, INIT of them written, in the clusters the runs RL (to END) name */
+struct ntfs_log {
+	uint64_t size, init;
+	uint32_t cluster;
+	const unsigned char *rl, *end;
+};
+
+/* The 4096 bytes at OFF, a multiple of 4096, of the log: 0, or -1 */
+static int log_read(const struct ntfs_log *l, unsigned char *out, uint64_t off)
+{
+	uint64_t pos = off, stop = off + 4096;
+
+	if (stop > l->size)
+		return -1;
+	while (pos < stop && pos < l->init) {
+		const unsigned char *p = l->rl;
+		uint64_t vcn = 0, lcn = 0, len = 0, at, n;
+		unsigned nl, no, i;
+
+		for (;; vcn += len) {	/* the run pos is in: its length, then its start as a signed step from the last one's */
+			if (p >= l->end || !*p)
+				return -1;
+			nl = *p & 15, no = *p >> 4, p++;
+			if (nl < 1 || nl > 6 || no > 6 || (size_t)(l->end - p) < nl + no)
+				return -1;
+			for (i = nl, len = 0; i-- > 0;)
+				len = len << 8 | p[i];
+			for (i = no, at = no && p[nl + no - 1] & 0x80 ? ~(uint64_t)0 : 0; i-- > 0;)
+				at = at << 8 | p[nl + i];
+			lcn += at;
+			p += nl + no;
+			if (!len || vcn + len > (uint64_t)1 << 36)	/* far past NTFS's most, and no product below overflows */
+				return -1;
+			if (pos / l->cluster < vcn + len)
+				break;
+		}
+		if (!no || lcn >> 36)	/* a hole; before the volume's start, or past any */
+			return -1;
+		n = (vcn + len) * l->cluster - pos;
+		if (n > stop - pos)
+			n = stop - pos;
+		if (read_at(out + (pos - off), (size_t)n, lcn * l->cluster + (pos - vcn * l->cluster)) < 0)
+			return -1;
+		pos += n;
+	}
+	pos = l->init > off ? l->init : off;
+	if (pos < stop)
+		memset(out + (pos - off), 0, (size_t)(stop - pos));
+	return 0;
+}
+
+enum { LOG_EMPTY, LOG_NONE, LOG_RECORDS, LOG_DAMAGED, LOG_V1, LOG_V2 };	/* what log_page finds */
+
+/*
+ * What is at POS in the log, where a page may begin: nothing yet (0xffffffff), neither that nor a page it knows, a page of log records, or a
+ * restart page: damaged, or whole and of version 1.1 or 2.0, with its page size and its LSN. "Whole" is as ntfs-3g's
+ * ntfs_check_and_load_restart_page has it, but that a torn page is never whole. -1 when it cannot be read.
+ */
+static int log_page(const struct ntfs_log *l, uint64_t pos, uint32_t *page, int64_t *lsn)
+{
+	static unsigned char b[65536];
+	uint32_t sys, lps, ra, ca, ra_len, clients, uo, uc, i, k, bits;
+	uint64_t v;
+	int chkd, v2;
+
+	if (log_read(l, b, pos & ~(uint64_t)4095) < 0)
+		return -1;
+	memmove(b, b + (pos & 4095), 4096 - (pos & 4095));
+	if (get32(b, 0) == 0xffffffff)
+		return LOG_EMPTY;
+	if (memcmp(b, "RCRD", 4) == 0)
+		return LOG_RECORDS;
+	chkd = memcmp(b, "CHKD", 4) == 0;
+	if (!chkd && memcmp(b, "RSTR", 4) != 0)
+		return LOG_NONE;
+	/* the header, within the first 512 bytes */
+	sys = get32(b, 0x10), lps = get32(b, 0x14), ra = get16(b, 0x18), uo = get16(b, 4), uc = get16(b, 6);
+	if (sys < 512 || sys > sizeof b || (sys & (sys - 1)) || lps < 512 || (lps & (lps - 1)) || (pos && pos != sys))
+		return LOG_DAMAGED;
+	v2 = get16(b, 0x1c) == 2 && get16(b, 0x1a) == 0;
+	if (!v2 && !(get16(b, 0x1c) == 1 && get16(b, 0x1a) == 1))
+		return LOG_DAMAGED;
+	if (chkd && !uc)	/* chkdsk's may have no update sequence */
+		uo = 0x1e;
+	else if (uc != sys / 512 + 1 || uo < 0x1e || uo + 2 * uc > 510)
+		return LOG_DAMAGED;
+	if ((ra & 7) || ra < uo + 2 * uc || ra + 48 > 510 || (!chkd && get64(b, 8)))
+		return LOG_DAMAGED;
+	for (i = 4096; i < sys; i += 4096)
+		if (log_read(l, b + i, pos + i) < 0)
+			return -1;
+	if (uc && ntfs_fixup(b, sys) != 0)
+		return LOG_DAMAGED;
+	/* the restart area */
+	clients = get16(b, ra + 8), ra_len = get16(b, ra + 20), ca = get16(b, ra + 22);
+	if ((ca & 7) || ra + ca > 510 || ca + clients * 160 > ra_len || ra + ra_len > sys)
+		return LOG_DAMAGED;
+	for (v = get64(b, ra + 24), bits = 0; v; v >>= 1)
+		bits++;
+	if (get32(b, ra + 16) != 67 - bits || (get16(b, ra + 36) & 7) || (get16(b, ra + 38) & 7))
+		return LOG_DAMAGED;
+	/* its lists of clients, free and in use: in the array, and no longer than it */
+	for (k = 0; k < 2; k++)
+		if (get16(b, ra + 10 + 2 * k) != 0xffff && get16(b, ra + 10 + 2 * k) >= clients)
+			return LOG_DAMAGED;
+	if (!chkd && get16(b, ra + 12) != 0xffff)
+		for (k = 0, bits = clients; k < 2; k++) {
+			int first = 1;
+
+			for (i = get16(b, ra + 10 + 2 * k); i != 0xffff; i = get16(b, ra + ca + i * 160 + 18), first = 0)
+				if (!bits-- || i >= clients || (first && get16(b, ra + ca + i * 160 + 16) != 0xffff))
+					return LOG_DAMAGED;
+		}
+	*page = sys;
+	*lsn = (int64_t)get64(b, chkd ? 8 : ra);
+	return v2 ? LOG_V2 : LOG_V1;
+}
+
+/*
+ * Whether Windows let go of an NTFS volume, by the restart pages of its journal, $LogFile (MFT record 2), judged as ntfs-3g's
+ * ntfs_volume_check_logfile does (ntfs_check_logfile, logfile.c): the newer of the two pages counts, and version 2.0 there means that
+ * Windows 8 or later has the volume mounted, or keeps its metadata for when it wakes. Adds "inuse" for that; "badlog" when the journal
+ * cannot be read, or is not empty and has not two whole restart pages, of version 1.1 or 2.0 (ntfs-3g makes do with one); nothing when both
+ * are whole and the newer is 1.1, or the journal is empty, as mkntfs, ntfs3 and ntfs-3g leave it. On a tie of LSNs 2.0 wins. Everything read is
+ * bounded: a restart page, at most 64 KiB, at 0 and at its own size, or else 4 KiB at each power of 2.
+ */
+static void ntfs_log(void)
+{
+	struct ntfs_log l;
+	uint32_t rs, page = 0, page2 = 0, a;
+	int64_t lsn = 0, lsn2 = 0;
+	int torn, one, two, found = 0;
+	uint64_t pos;
+	unsigned char *r = ntfs_record(2, &rs, &l.cluster, &torn);
+
+	if (!r)
+		goto bad;
+	if (torn || !(get16(r, 0x16) & 1))
+		goto bad;
+	for (a = get16(r, 0x14); a + 24 <= rs; a += get32(r, a + 4)) {
+		uint32_t type = get32(r, a), len = get32(r, a + 4);
+
+		if (type == 0xffffffff || len < 24 || len > rs - a)
+			break;
+		if (type == 0x20)	/* an attribute list, which ntfs3 does not take here either */
+			goto bad;
+		if (type != 0x80 || r[a + 9])
+			continue;
+		/* $DATA: not resident, from its first cluster; not compressed, encrypted or sparse */
+		if (!r[a + 8] || len < 0x40 || get64(r, a + 0x10) || (get16(r, a + 0x0c) & 0xc0ff) || get16(r, a + 0x20) >= len)
+			goto bad;
+		l.size = get64(r, a + 0x30), l.init = get64(r, a + 0x38);
+		l.rl = r + a + get16(r, a + 0x20), l.end = r + a + len;
+		found = 1;
+		break;
+	}
+	if (!found)
+		goto bad;
+	if (l.size > (uint64_t)1 << 32)
+		l.size = (uint64_t)1 << 32;
+	l.size &= ~(uint64_t)4095;
+	if (l.size < 50 * 4096)
+		goto bad;
+	one = log_page(&l, 0, &page, &lsn);
+	if (one == LOG_V1 || one == LOG_V2)
+		two = log_page(&l, page, &page2, &lsn2);
+	else
+		for (pos = 512, two = one; pos < l.size; pos *= 2) {	/* an empty journal is empty at each; else a second page may still say 2.0 */
+			int t = log_page(&l, pos, &page2, &lsn2);
+
+			if (t != LOG_EMPTY)
+				two = t;
+			if (t < 0 || t == LOG_RECORDS || t == LOG_V1 || t == LOG_V2 || (t != LOG_EMPTY && one == LOG_EMPTY))
+				break;
+		}
+	if (one == LOG_EMPTY && two == LOG_EMPTY)
+		goto done;
+	if ((one == LOG_V2 && (two != LOG_V1 || lsn >= lsn2)) || (two == LOG_V2 && (one != LOG_V1 || lsn2 >= lsn)))
+		add_flag("inuse");
+	else if ((one != LOG_V1 && one != LOG_V2) || (two != LOG_V1 && two != LOG_V2))
+		goto bad;
+done:
+	free(r);
+	return;
+bad:
+	add_flag("badlog");
+	free(r);
+}
+
+/*
+ * NTFS's volume name: the $VOLUME_NAME attribute (0x60, resident, UTF-16LE) of MFT record 3 ($Volume). Attributes start at 0x14
+ * and end at type 0xffffffff.
  */
 static void ntfs_label(char *out, size_t outlen)
 {
-	uint32_t bps = le16(0x0b), spc = buf[0x0d], rs;
-	int8_t cpr = (int8_t)buf[0x40];
-	uint64_t mft = get64(buf, 0x30);
+	uint32_t rs, cluster;
+	int torn;
 	unsigned char *r;
 	size_t a;
 
 	out[0] = '\0';
-	if (bps < 256 || bps > 4096 || (bps & (bps - 1)) || !spc)
+	r = ntfs_record(3, &rs, &cluster, &torn);
+	if (!r)
 		return;
-	rs = cpr < 0 ? (cpr < -16 ? 0 : 1u << -cpr) : (uint32_t)cpr * spc * bps;
-	if (rs < 512 || rs > 65536 || !(r = malloc(rs)))
-		return;
-	if (read_at(r, rs, mft * spc * bps + 3ull * rs) < 0 || memcmp(r, "FILE", 4) != 0)
-		goto done;
-	{
-		size_t uo = r[4] | r[5] << 8, uc = r[6] | r[7] << 8, i;
-
-		if (uc < 1 || uo + 2 * uc > rs || (uc - 1) * bps > rs)
-			goto done;
-		for (i = 1; i < uc; i++) {
-			memcpy(r + i * bps - 2, r + uo + 2 * i, 2);
-		}
-	}
 	for (a = r[0x14] | r[0x15] << 8; a + 24 <= rs;) {
 		uint32_t type = get32(r, a), len = get32(r, a + 4);
 
@@ -273,12 +506,11 @@ static void ntfs_label(char *out, size_t outlen)
 			if (vl >= 12 && vo + 12 <= len) {
 				dirty_known = 1;
 				if (r[a + vo + 10] & 1)
-					snprintf(vflags, sizeof vflags, "dirty");
+					add_flag("dirty");
 			}
 		}
 		a += len;
 	}
-done:
 	free(r);
 }
 
@@ -489,6 +721,7 @@ static const char *probe(char *lab, size_t lablen)
 	}
 	if (is(3, "NTFS    ", 8) && has(0, 512)) {
 		ntfs_label(lab, lablen);
+		ntfs_log();
 		return "ntfs3";
 	}
 	if (is(3, "EXFAT   ", 8) && has(0, 512)) {
@@ -513,8 +746,6 @@ static const char *probe(char *lab, size_t lablen)
 	}
 	return NULL;
 }
-
-volatile sig_atomic_t *linuxfs_probe_stop;
 
 const char *linuxfs_probe_fd(int fd, char *lab, size_t lablen, int *err)
 {

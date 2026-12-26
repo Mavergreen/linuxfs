@@ -256,9 +256,42 @@ hib ro "when the check fails the volume mounts read-only, and says so" "cannot t
 hib ro "with lklfuse's own reason, not its kernel's last line" "can't mount disk: No such device" FAKE_HIBER=1 FAKE_HIBER_LOG="can't mount disk: No such device
 [    0.1] reboot: Restarting system"
 hib ro "and when it does not answer in time" "cannot tell whether Windows is hibernated on .*; mounting it read-only" FAKE_HIBER=hang LINUXFS_HIBER_WAIT=5
+# spec: tools/probe.c ntfs_log -- Windows has not let go of the volume (inuse), or its journal does not tell (badlog): read-only. hiberfil.sys is
+#       looked for only to say which disk it is
+letgo="Windows did not let go of $T/img (it was unplugged without ejecting, or Windows is hibernated): connect it to Windows and eject it; mounting it read-only"
+hib ro "a data disk Windows did not let go of mounts read-only, and says what to do" "$letgo" FAKE_FLAGS=inuse FAKE_HIBER=0
+hib ro "and when it is dirty too" "$letgo" FAKE_FLAGS="dirty inuse" FAKE_HIBER=0
+hib ro "and when the look for hiberfil.sys fails" "$letgo" FAKE_FLAGS=inuse FAKE_HIBER=1
+hib ro "the disk Windows is installed on keeps the hibernated volume's words" "is a dirty NTFS volume (Windows hibernated or was not shut down); mounting it read-only" FAKE_FLAGS=inuse FAKE_HIBER=10
+: > "$T/calls"
+out=$(FAKE_PROBE=ntfs3 FAKE_FLAGS=badlog sh "$L" mount "$T/img" 2>&1); rc=$?
+[ $rc -eq 0 ] && echo "$out" | grep -q "cannot tell whether Windows let go of .* (its NTFS journal is damaged or cannot be read); mounting it read-only" && case $(last) in *,ro\ *) true ;; *) false ;; esac
+ok $? "a volume whose journal does not tell mounts read-only, and says so (rc $rc: $out)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1
+: > "$T/calls"
+out=$(FAKE_PROBE=ntfs3 FAKE_HIBER=0 sh "$L" mount -o part=2 "$T/img" 2>&1); rc=$?
+[ $rc -eq 0 ] && echo "$out" | grep -q "cannot tell whether Windows let go of" && case $(last) in *,ro,*|*,ro\ *) true ;; *) false ;; esac
+ok $? "the probe read no partition's journal, so -o part= mounts NTFS read-only (rc $rc: $out)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1
+# spec: cli/linuxfs hibernated -- a CLI that is stopped while it looks takes its lklfuse with it
+for sig in INT TERM HUP; do
+  : > "$T/hibercalls"
+  FAKE_PROBE=ntfs3 FAKE_HIBER=hang python - "$sig" "$L" "$T/img" <<'EOP' > /dev/null 2>&1 &
+import os, signal, sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+os.execv('/bin/sh', ['sh', sys.argv[2], 'mount', sys.argv[3]])
+EOP
+  cp=$!; i=0; until [ -s "$T/hibercalls" ] || [ $i -gt 100 ]; do sleep 0.1; i=$((i + 1)); done
+  sleep 0.3; hp=$(pgrep -P "$cp" | while read -r k; do ps -o pid=,command= -p "$k"; done | awk '/sleep 30/ { print $1 }')
+  kill -"$sig" "$cp"; wait "$cp" 2>/dev/null; rc=$?
+  i=0; while [ -n "$hp" ] && kill -0 "$hp" 2>/dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+  [ $rc -gt 128 ] && [ -n "$hp" ] && ! kill -0 "$hp" 2>/dev/null; r=$?; [ -z "$hp" ] || kill "$hp" 2>/dev/null
+  ok $r "SIG$sig while it looks ends the CLI and the lklfuse it started (rc $rc, lklfuse ${hp:-not seen})"
+done
 : > "$T/hibercalls"
 FAKE_PROBE=ntfs3 sh "$L" mount --ro "$T/img" > /dev/null 2>&1; sh "$L" unmount "$T/img" > /dev/null 2>&1
 FAKE_PROBE=ntfs3 FAKE_FLAGS=dirty sh "$L" mount "$T/img" > /dev/null 2>&1; sh "$L" unmount "$T/img" > /dev/null 2>&1
+FAKE_PROBE=ntfs3 FAKE_FLAGS=badlog sh "$L" mount "$T/img" > /dev/null 2>&1; sh "$L" unmount "$T/img" > /dev/null 2>&1
 sh "$L" mount "$T/img" > /dev/null 2>&1; sh "$L" unmount "$T/img" > /dev/null 2>&1
 [ ! -s "$T/hibercalls" ]; ok $? "nothing is checked for a read-only mount, a dirty volume or another filesystem"
 FAKE_PROBE=ntfs3 FAKE_HIBER=10 sh "$L" mount -o opts=force,part=2 "$T/img" > /dev/null 2>&1
@@ -786,6 +819,10 @@ sh "$L" unmount "$T/dam" > /dev/null 2>&1
 chanrun FAKE_PROBE=ntfs3 FAKE_FLAGS=dirty -- /dev/disk903s1 "$T/dam"
 [ $rc -eq 1 ] && grep -q "root mounted macFUSE read-write, but this volume would be read-only" "$T/out" && ! grep -q "fuse-chan" "$T/calls"
 ok $? "root said rw but the volume probes dirty: the CLI refuses before the opener, so no mount (rc $rc: $(head -n 2 "$T/out" | tr '\n' '|'))"
+for f in inuse badlog; do
+  chanrun FAKE_PROBE=ntfs3 FAKE_FLAGS=$f -- /dev/disk903s1 "$T/dam"
+  [ $rc -eq 1 ] && grep -q "root mounted macFUSE read-write, but this volume would be read-only (ro $f)" "$T/out" && ! grep -q "fuse-chan" "$T/calls"; ok $? "and so when it probes $f (rc $rc: $(head -n 2 "$T/out" | tr '\n' '|'))"
+done
 chanrun FAKE_PROBE=ntfs3 FAKE_FLAGS=dirty -- --ro /dev/disk903s1 "$T/dam"
 [ $rc -eq 0 ] && grep -q "^open --fuse-chan .*,ro " "$T/calls"; ok $? "root said ro for the same dirty volume: it mounts read-only on the first try (rc $rc)"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1

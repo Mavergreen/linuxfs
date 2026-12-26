@@ -1716,6 +1716,10 @@ static int mount_as_root(const char *fs, const struct mountreq *req)
 			return refuse(fs, "an encrypted volume before login: no keychain, and no one to ask for its password");
 		case FSA_RO:
 			ro = 1;
+			if (strcmp(why, "inuse") == 0)
+				why = "Windows did not let go of it: it was unplugged without ejecting, or Windows is hibernated";
+			else if (strcmp(why, "badlog") == 0)
+				why = "cannot tell whether Windows let go of it: its journal is damaged or cannot be read";
 			break;
 		default:
 			ro = 0;
@@ -1974,16 +1978,18 @@ static int run_checker(const char *fs, const struct fscheck *c, const char *bsd,
 /* NTFS's check, C for -n and REPAIR for -y: ntfsfix sees only basic damage and not that Windows left the volume dirty, so its word is
  * never enough for "clean"; and it marks what it touches dirty, so a healthy volume is only verified. It writes
  * only after a Verify that ran to its end (exit 0 or 1), on a volume whose dirty mark could be read, and never on one Windows is
- * hibernated on: Verify says so, which alone is not a fault, and Repair is refused */
+ * hibernated on or has not let go of (the probe's inuse): Verify says so, which alone is not a fault, and Repair is refused. Where the
+ * journal does not tell (badlog), Repair is refused too, and Verify is not a pass */
 static int fsck_ntfs(const char *bsd, const struct fscheck *verify, const struct fscheck *repair)
 {
 	char label[256];
 	const char *type, *why;
 	int rc, dirty, damaged;
+	unsigned flags;
 
 	type = probe_bsd(bsd, label, sizeof label);
-	dirty = !type || strcmp(type, "ntfs3") != 0 || !linuxfs_probe_dirty_known() ? -1 :
-	    (fsrules_probe_flags(linuxfs_probe_extra(), linuxfs_probe_flags()) & FSF_DIRTY) != 0;
+	flags = type && strcmp(type, "ntfs3") == 0 ? fsrules_probe_flags(linuxfs_probe_extra(), linuxfs_probe_flags()) : 0;
+	dirty = !type || strcmp(type, "ntfs3") != 0 || !linuxfs_probe_dirty_known() ? -1 : (flags & FSF_DIRTY) != 0;
 	rc = run_checker("ntfs", verify, bsd, &why);
 	if (rc == -2)
 		return check_refuse("ntfs", bsd, why);
@@ -1995,6 +2001,17 @@ static int fsck_ntfs(const char *bsd, const struct fscheck *verify, const struct
 		printf("fsck_macfuse_ntfs: %s: Windows is hibernated on this disk, so linuxfs mounts it read-only: to write to it, start Windows and shut it down fully\n", bsd);
 		syslog(LOG_NOTICE, "fsck_ntfs: %s: Windows is hibernated on this disk", bsd);
 		rc = 0;
+	} else if ((rc == 0 || rc == 1) && (flags & FSF_INUSE)) {
+		if (repair)
+			return check_refuse("ntfs", bsd, "Windows did not let go of this disk (it was unplugged without ejecting, or Windows is hibernated), so it was not changed: connect it to Windows and eject it, then try again");
+		if (rc != 0 || dirty != 0)
+			return check_refuse("ntfs", bsd, "Windows did not let go of this disk (it was unplugged without ejecting, or Windows is hibernated), and may have work to finish on it: connect it to Windows and eject it, then try again");
+		printf("fsck_macfuse_ntfs: %s: Windows did not let go of this disk (it was unplugged without ejecting, or Windows is hibernated), so linuxfs mounts it read-only: to write to it, connect it to Windows and eject it\n", bsd);
+		syslog(LOG_NOTICE, "fsck_ntfs: %s: Windows did not let go of this disk", bsd);
+	} else if ((rc == 0 || rc == 1) && (flags & FSF_BADLOG)) {
+		return check_refuse("ntfs", bsd, repair ?
+		    "cannot tell whether Windows let go of this disk (its journal is damaged or cannot be read), so it was not changed: run chkdsk on Windows" :
+		    "cannot tell whether Windows let go of this disk (its journal is damaged or cannot be read): run chkdsk on Windows");
 	}
 	if (rc == 0 && dirty == 0) {
 		if (repair)

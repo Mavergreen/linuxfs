@@ -218,7 +218,33 @@ step "a volume whose hiberfil.sys is zeroes mounts read-write" mount_fs ntfs-zer
 step "and takes a write" sh -c 'echo x > "$1/new" && [ "$(cat "$1/new")" = x ]' _ "$MNT"
 step "unmount it" unmount_fs
 step "and is clean" checker ntfs "$IMG/ntfs-zero.img"
+# spec: tools/probe.c ntfs_log -- the probe reads whether Windows let go of a volume from $LogFile. Volumes Windows never had must not look held: as
+#       mkntfs made it, as ntfscp (libntfs-3g) and as ntfs3 wrote and unmounted it, and as an lklfuse killed mid-write leaves it, whose journal
+#       ntfs3 keeps empty while it is mounted, so that the dirty flag alone makes it read-only
+probe_flags() { got=$("$WORK/probe" "$IMG/$1.img" | cut -f 4); echo "flags '$got'"; [ "$got" = "$2" ]; }
+log_image() { cp "$IMG/ntfs-plain.img" "$IMG/ntfs-$1.img" && python3 -I "$ROOT/tests/lib/ntfs-edit.py" "$1" "$IMG/ntfs-$1.img"; }
+step "build the probe" cc -std=gnu11 -O2 -Wall -Werror -o "$WORK/probe" "$ROOT/tools/probe.c" "$ROOT/tools/fsrules.c"
+step "a volume mkntfs made is let go of" probe_flags ntfs-plain ""
+step "one ntfscp wrote" probe_flags ntfs-lower ""
+step "one ntfs3 wrote and unmounted" probe_flags ntfs-zero ""
+step "make one Windows let go of: restart pages of version 1.1" log_image log1.1
+step "it is let go of" probe_flags ntfs-log1.1 ""
+step "lklfuse mounts it read-write" mount_fs ntfs-log1.1 ntfs3
+step "and it takes a write" sh -c 'echo x > "$1/new" && [ "$(cat "$1/new")" = x ]' _ "$MNT"
+step "unmount it" unmount_fs
+step "it is still let go of" probe_flags ntfs-log1.1 ""
+step "and is clean" checker ntfs "$IMG/ntfs-log1.1.img"
+for c in log2.0:inuse log2.0-open:inuse log1.1-torn1:badlog; do
+  k=ntfs-${c%:*}
+  step "make a volume with a journal of ${c%:*}" log_image "${c%:*}"
+  step "$k: ${c#*:}" probe_flags "$k" "${c#*:}"
+  cp "$IMG/$k.img" "$IMG/before.img"
+  step "$k: lklfuse mounts it read-only" mount_fs "$k" ntfs3,ro
+  step "$k: unmount it" unmount_fs
+  step "$k: not a byte of it changed" cmp "$IMG/before.img" "$IMG/$k.img"
+done
 step "kill -9 lklfuse mid-write on ntfs" killed ntfs
+step "the probe says that is dirty, and not that Windows holds it" probe_flags ntfs dirty
 step "lklfuse refuses the dirty NTFS volume, and says why" dirty_refused
 lock_symlink() {
   ln -sf "$WORK/victim" "$WORK/lock-link"; : > "$WORK/victim"

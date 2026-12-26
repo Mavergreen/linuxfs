@@ -44,6 +44,21 @@ for i in hiber hiberzero hiberempty; do
   cp ntfs.img ntfs-$i.img; ntfscp -q ntfs-$i.img $i.sys hiberfil.sys; rm $i.sys
   ! ntfsinfo -m ntfs-$i.img 2>/dev/null | grep 'Volume Flags' | grep -q DIRTY || { echo "probe-images.sh: ntfs-$i.img is dirty" >&2; exit 1; }
 done
+# spec: tools/probe.c ntfs_log -- NTFS volumes by the restart pages of $LogFile (tests/lib/ntfs-edit.py): 2.0, as Windows 8 and later leave them while a
+#       volume is mounted; 1.1; neither; the newer of two; damaged ones. mkntfs leaves the journal empty. ntfs-3g.probe says each is what it is meant
+#       to be: 14, Windows keeps the volume; 15, the journal is no good; 0, it would mount it read-write
+truncate -s 8M log.img; mkntfs -q -F -Q -L Windows log.img > /dev/null 2>&1
+for c in log1.1:0 log2.0:14 log2.0-open:14 log3.0:15 log2.0-torn1:14 log2.0-torn2:14 log1.1-torn1:15 log1.1-torn2:0 log2.0-old1.1:14 log2.0-new1.1:0 log1.1-none1:0 \
+         log2.0-none1:14 log2.0-none1-none2:15 nolog:13; do
+  i=ntfs-${c%:*}.img; cp log.img "$i"; python3 -I "$HERE/ntfs-edit.py" "${c%:*}" "$i"
+  r=0; ntfs-3g.probe --readwrite "$i" > /dev/null 2>&1 || r=$?
+  [ "$r" = "${c#*:}" ] || { echo "probe-images.sh: ntfs-3g.probe says $r of $i, not ${c#*:}" >&2; exit 1; }
+done
+cp ntfs-log2.0.img ntfs-log2.0-dirty.img; python3 -I "$HERE/ntfs-edit.py" dirty ntfs-log2.0-dirty.img; rm log.img
+# spec: tools/probe.c ntfs_fixup, ntfs_record -- 4096-byte sectors, whose records keep their update sequence by 512s; clusters above 64 KiB, whose size is
+#       written as a power of 2
+truncate -s 8M ntfs-4k.img; mkntfs -q -F -Q -s 4096 -L "four thousand" ntfs-4k.img > /dev/null 2>&1
+for i in dirty log2.0; do python3 -I "$HERE/ntfs-edit.py" $i ntfs-4k.img; done
 head -c 600 /dev/zero > short.img
 head -c 1100 ext4.img > ext4-cut.img
 head -c 1048576 /dev/zero > zero.img

@@ -1815,11 +1815,14 @@ run_first_aid_images() {
       rm -f "$fi_img"
     done
   done
-  # spec: docs/DETAILS.md "First Aid" -- Repair never writes an NTFS volume Windows is hibernated on, dirty or damaged as it may be, nor one where
-  #       that cannot be told; one whose hiberfil.sys is zeroes it still fixes. Verify of a sound one exits 0 and says so
+  # spec: docs/DETAILS.md "First Aid" -- Repair never writes an NTFS volume Windows is hibernated on, dirty or damaged as it may be, nor one Windows has not
+  #       let go of, by its journal, nor one where either cannot be told; one whose hiberfil.sys is zeroes, or that Windows let go of, it still
+  #       fixes. Verify of a sound one exits 0 and says so. A root directory whose index never ends does not hang either
   fi_ck=/System/Library/Filesystems/macfuse_ntfs.fs/Contents/Resources/fsck_macfuse_ntfs
   for fi_c in "hiber 0 Windows.is.hibernated" "hiber-dirty 8 Windows.is.hibernated" "hiber-bad 8 Windows.is.hibernated" "nofile 8 Windows.is.hibernated" \
-              "noroot 8 whether.Windows.is.hibernated" "zero-bad 8 basic.damage.was.fixed"; do
+              "noroot 8 whether.Windows.is.hibernated" "zero-bad 8 basic.damage.was.fixed" \
+              "inuse 0 Windows.did.not.let.go" "inuse-dirty 8 Windows.did.not.let.go" "inuse-bad 8 Windows.did.not.let.go" \
+              "badlog 8 whether.Windows.let.go" "let-go-bad 8 basic.damage.was.fixed" "loop 8 whether.Windows.is.hibernated"; do
     set -- $fi_c; fi_kind=$1 fi_want=$2 fi_says=$3
     fi_img=$W/fa-ntfs-$fi_kind.img fi_gz=$fi_dir/fa-ntfs-$fi_kind.img.gz
     gzip -dc "$fi_gz" > "$fi_img" || { notok "First Aid (ntfs): cannot unpack $fi_gz"; continue; }
@@ -1830,13 +1833,16 @@ run_first_aid_images() {
     case $fi_kind in hiber*|nofile)
       check "First Aid (ntfs): and says Windows is hibernated, not that the volume is damaged" \
         sh -c 'grep -q "Windows is hibernated on this disk" "$1" && ! grep -q "it is damaged" "$1"' _ "$W/fa.out" ;;
+      inuse*)
+      check "First Aid (ntfs): and says Windows did not let go of it, not that the volume is damaged" \
+        sh -c 'grep -q "Windows did not let go of this disk" "$1" && ! grep -q "it is damaged" "$1"' _ "$W/fa.out" ;;
     esac
     fi_rc=0
     bounded 3000 sudo -n "$fi_ck" -y "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fi_rc=$?
     check "First Aid (ntfs): fsck_macfuse_ntfs -y on $fi_kind exits 8 and says why (rc $fi_rc: $(tail -n 1 "$W/fa.out"))" \
       sh -c '[ "$1" = 8 ] && grep -q "$2" "$3"' _ "$fi_rc" "$fi_says" "$W/fa.out"
     cleanup_disk
-    if [ "$fi_kind" = zero-bad ]; then
+    if [ "$fi_kind" = zero-bad ] || [ "$fi_kind" = let-go-bad ]; then
       check "First Aid (ntfs): and the $fi_kind image was changed" sh -c '! gzip -dc "$1" | cmp -s - "$2"' _ "$fi_gz" "$fi_img"
     else
       check "First Aid (ntfs): and the $fi_kind image is byte for byte what it was" sh -c 'gzip -dc "$1" | cmp - "$2"' _ "$fi_gz" "$fi_img"

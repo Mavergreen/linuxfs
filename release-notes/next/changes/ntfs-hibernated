@@ -1,1 +1,1 @@
-A disk with Windows installed that was left hibernated, or shut down with Fast Startup, now mounts read-only, so writing to it cannot damage the saved Windows session.
+A Windows disk that was unplugged without ejecting it, or while Windows was hibernated or shut down with Fast Startup, now mounts read-only, so writing to it cannot damage it.

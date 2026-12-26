@@ -589,6 +589,13 @@ int main(int argc, char **argv)
 		ACC("apfs", FSF_RDONLY, 0, 1, &aw, FSA_RO, "rdonly", "before login too");
 		ACC("ext4", FSF_RDONLY, 0, 0, &d, FSA_RW, "", "rdonly means nothing but on APFS");
 		ACC("ntfs3", FSF_DIRTY, 0, 0, &d, FSA_RO, "dirty", "a dirty NTFS volume: read-only");
+		is((int)fsrules_probe_flags("", "dirty inuse"), FSF_DIRTY | FSF_INUSE, "inuse is FSF_INUSE, beside dirty");
+		is((int)fsrules_probe_flags("", "badlog"), FSF_BADLOG, "badlog is FSF_BADLOG");
+		ACC("ntfs3", FSF_INUSE, 0, 0, &d, FSA_RO, "inuse", "an NTFS volume Windows has not let go of: read-only");
+		ACC("ntfs3", FSF_INUSE | FSF_DIRTY, 0, 1, &d, FSA_RO, "inuse", "that is the reason though it is dirty too, and before login");
+		ACC("ntfs3", FSF_BADLOG, 0, 0, &d, FSA_RO, "badlog", "one whose journal does not tell: read-only");
+		ACC("ntfs3", FSF_BADLOG | FSF_DIRTY, 0, 0, &d, FSA_RO, "dirty", "dirty is the better reason");
+		ACC("ext4", FSF_INUSE | FSF_BADLOG, 0, 0, &d, FSA_RW, "", "neither means anything but on NTFS");
 		ACC("ntfs3", 0, 0, 0, &d, FSA_RW, "", "a clean NTFS volume: read-write");
 		ACC("ext4", FSF_DIRTY, 0, 0, &d, FSA_RW, "", "dirty means nothing but on NTFS");
 		ACC("apfs", FSF_ENCRYPTED, 1, 0, &aw, FSA_RO, "asked", "asked comes first among the reasons for read-only");

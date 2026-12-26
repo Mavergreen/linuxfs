@@ -1014,10 +1014,13 @@ ro_volume() {  # IMAGE-NAME FS PERSONALITY WHAT SAYS
 ro_volume apfs-dataless apfs APFS "dataless snapshots" "can only read this APFS volume"
 ro_volume apfs-volro apfs APFS "an unknown read-only-compatible feature" "can only read this APFS volume"
 # spec: tools/fs.c hibernated, cli/linuxfs hibernated -- an NTFS volume Windows is hibernated on, its dirty flag clear: read-only by both paths
-#       and not a byte changed; one whose hiberfil.sys is zeroes or empty mounts read-write, and Linux checks the first (the fsck job)
+#       and not a byte changed; one whose hiberfil.sys is zeroes or empty mounts read-write, and Linux checks them (the fsck job)
 defaults write dev.mavergreen.linuxfs NTFSTakeover -bool true
 ro_volume ntfs-hiber ntfs NTFS-linuxfs "Windows hibernated" "Windows hibernated or was not shut down"
-for h in hiberzero hiberempty; do
+# spec: tools/probe.c ntfs_log -- one Windows has not let go of, by its journal (restart pages of version 2.0, closed or in use): the same; one it let go of
+#       (version 1.1) mounts read-write
+for h in log2.0 log2.0-open; do ro_volume ntfs-$h ntfs NTFS-linuxfs "Windows has not let go, $h" "Windows did not let go of .*connect it to Windows and eject it"; done
+for h in hiberzero hiberempty log1.1; do
   if gunzip -c "$IN/ntfs-$h.img.gz" > "$W/img/da-ntfs-$h.img"; then
     da_cycle ntfs "$W/img/da-ntfs-$h.img" NTFS-linuxfs rw "raw, $h"
     mkdir -p "$W/mnt/$h"

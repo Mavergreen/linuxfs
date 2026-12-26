@@ -225,7 +225,7 @@ filesystem's own checker:
 | --- | --- | --- |
 | ext4 | `e2fsck -f -n` | `e2fsck -f -y` |
 | F2FS | `fsck.f2fs -f --dry-run` | `fsck.f2fs -f -y` |
-| NTFS | `ntfsfix -n`, whether the volume is marked dirty, and whether Windows is hibernated on it: a check of the basics only | `ntfsfix`, only when Verify finds something and Windows is not hibernated: it fixes basic damage, and `chkdsk` on Windows must finish the job |
+| NTFS | `ntfsfix -n`, whether the volume is marked dirty, and whether Windows is hibernated on it or has not let go of it: a check of the basics only | `ntfsfix`, only when Verify finds something and Windows has let go of the volume: it fixes basic damage, and `chkdsk` on Windows must finish the job |
 | btrfs | `btrfs check --readonly` | Verify again: `btrfs check --repair` is not safe, so for damage use a Linux machine |
 | APFS | `apfsck`; not encrypted volumes | Verify again: apfsprogs has no repair, so for damage use OS X 10.13 or later |
 | XFS | none yet (below) | none yet (below) |
@@ -261,6 +261,9 @@ What a clean result does not cover:
   searched for it (its record or the boot sector is damaged) Repair changes nothing
   either: use `chkdsk`. Upstream's `ntfsfix` emptied the journal of such a volume and set its dirty mark
   before it refused. Verify says Windows is hibernated, and exits 0 if that is all it finds.
+- NTFS that Windows has not let go of, by its journal ([below](#volumes-that-mount-read-only)): the
+  same, with the advice to connect the disk to Windows and eject it. When the journal cannot be
+  read or is damaged, Repair changes nothing and Verify does not pass the volume; both exit 8.
 - APFS: `apfsck` passes over a feature it does not know. linuxfs has it name each
   one in the log as "not checked"; that does not change the result. Its `-u` option
   would instead fail the volume, and did on a `mkapfs` volume that a newer macOS had
@@ -395,10 +398,16 @@ Whatever `APFSWrite` and `NTFSTakeover` say, linuxfs mounts these read-only:
   `hiberfil.sys`, judging that file as ntfs-3g does: `hibr` or `HIBR`, or a file shorter than that page, is a session. Unlike
   ntfs-3g, it takes an empty file as none. A file that is there and cannot be read, a check that fails, and one with no
   answer within 30 seconds all mean read-only too. How long the check takes on a very large volume is UNVERIFIED. Shut
-  Windows down with Fast Startup off, then connect the disk again. No `-o` option overrides either case.
-  This covers only the disk Windows is installed on, where `hiberfil.sys` is. A data disk that was connected when Windows
-  hibernated has none, and mounts read-write unless it is marked dirty. ntfs-3g refuses such a disk by its `$LogFile`
-  version (2.0), which by its source a plain unplug leaves too; linuxfs does not look at it. Eject data disks in Windows first.
+  Windows down with Fast Startup off, then connect the disk again. No `-o` option overrides any NTFS case.
+- NTFS that Windows has not let go of. `hiberfil.sys` is only on the disk Windows is installed on, so for any disk the probe also
+  reads the two restart pages of the volume's journal, `$LogFile`, before anything is written, and takes the newer one, as
+  ntfs-3g does. Version 2.0 there means read-only: by ntfs-3g's source, Windows 8 and later write it while they have the
+  volume mounted, so a hibernated Windows or a plain unplug leaves it. Version 1.1 and an empty journal are fine. UNVERIFIED: that ejecting the
+  disk or a full shutdown puts 1.1 back, which is what the advice to connect it to Windows and eject it rests on.
+  A journal that cannot be read, or that has a damaged restart page or one of another version, means read-only too. That is stricter than
+  ntfs-3g, which makes do with one good page. `mkntfs`, ntfs-3g and ntfs3 leave the journal empty (all `0xff`). So does
+  an lklfuse killed while it writes, as measured by `tests/gate0b-linux.sh`; the volume is then read-only for its dirty mark. With
+  `-o part=` or `-o type=ntfs3` on an image the probe takes for something else, the journal was not read, so that mount is read-only.
 
 `linuxfs mount` says why. For a volume that mounted by itself, the reason is in `/var/log/system.log`.
 

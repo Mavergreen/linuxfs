@@ -53,7 +53,7 @@ jobs:
           #       from the Mac and the fsck job's check-xattrs.sh to read back (tests/lib/xattr-images.sh)
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/xattr-images.sh "$d"
           mkdir -p "$RUNNER_TEMP/up"
-          for fs in ext4 btrfs xfs f2fs ntfs exfat apfs apfs-dataless apfs-volro ntfs-hiber ntfs-hiberzero ntfs-hiberempty; do gzip -c "$d/$fs.img" > "$RUNNER_TEMP/up/$fs.img.gz"; done
+          for fs in ext4 btrfs xfs f2fs ntfs exfat apfs apfs-dataless apfs-volro ntfs-hiber ntfs-hiberzero ntfs-hiberempty ntfs-log1.1 ntfs-log2.0 ntfs-log2.0-open; do gzip -c "$d/$fs.img" > "$RUNNER_TEMP/up/$fs.img.gz"; done
           gzip -c "$d/ext4-names.img" > "$RUNNER_TEMP/up/ext4-names.img.gz"
           for l in slash ctl; do [ ! -f "$d/ext4-$l.img" ] || gzip -c "$d/ext4-$l.img" > "$RUNNER_TEMP/up/ext4-$l.img.gz"; done
           for s in ours netatalk fruit mixed; do gzip -c "$d/ext4-xa-$s.img" > "$RUNNER_TEMP/up/ext4-xa-$s.img.gz"; done
@@ -359,7 +359,7 @@ jobs:
           done
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh -c '
             rc=0
-            for c in ext4:ext4 btrfs:btrfs xfs:xfs ntfs:ntfs exfat:exfat f2fs:f2fs ext4:da-ext4 btrfs:da-btrfs xfs:da-xfs ntfs:da-ntfs ntfs:da-ntfs-hiberzero ntfs:da-ntfs-hiberempty f2fs:da-f2fs ext4:da-ext4-noauto ntfs:da-ntfs-noauto ext4:da-ext4-ro ext4:login-ext4 ext4:census-ext4 ext4:da-ext4-names ext4:ext4-xa-ours ext4:ext4-xa-netatalk ext4:ext4-xa-fruit ext4:ext4-xa-mixed; do
+            for c in ext4:ext4 btrfs:btrfs xfs:xfs ntfs:ntfs exfat:exfat f2fs:f2fs ext4:da-ext4 btrfs:da-btrfs xfs:da-xfs ntfs:da-ntfs ntfs:da-ntfs-hiberzero ntfs:da-ntfs-hiberempty ntfs:da-ntfs-log1.1 f2fs:da-f2fs ext4:da-ext4-noauto ntfs:da-ntfs-noauto ext4:da-ext4-ro ext4:login-ext4 ext4:census-ext4 ext4:da-ext4-names ext4:ext4-xa-ours ext4:ext4-xa-netatalk ext4:ext4-xa-fruit ext4:ext4-xa-mixed; do
               fs=${c%%:*} img=$1/${c#*:}.img
               if [ ! -f "$img" ]; then echo "not ok - $img: the guest returned no such image"; rc=1
               elif sh tests/lib/check-fs.sh "$fs" "$img"; then echo "ok - $img is clean ($fs)"
