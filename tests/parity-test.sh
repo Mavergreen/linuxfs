@@ -338,7 +338,7 @@ expect control_attach_message has "$r" "hdiutil attach of $W/ctl/fat32.img faile
 # spec: tests/lib/fisher.py -- fisher_values: fisher.py's two-sided p to 4 places, under every Python found (2.7 in the guest, 3 on Linux)
 pys=
 for py in /usr/bin/python python3; do command -v "$py" > /dev/null 2>&1 && pys="$pys $py"; done
-test -n "$pys" || echo "ok - fisher_values # SKIP no python here"
+expect fisher_python test -n "$pys"
 for py in $pys; do
   r=$(for t in "12 38 12 38" "13 37 4 46" "5 45 0 50" "10 40 0 50"; do "$py" "$here/lib/fisher.py" $t; done 2>&1)
   expect "fisher_values ($py)" test "$r" = "$(printf '%s\n' 1.0000 0.0310 0.0563 0.0012)"

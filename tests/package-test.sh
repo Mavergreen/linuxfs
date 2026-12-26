@@ -10,6 +10,10 @@ REPO_ROOT="${REPO_ROOT:-$(cd "$HERE/.." && pwd)}"
 export REPO_ROOT
 . "$REPO_ROOT/build/lib.sh"
 . "$REPO_ROOT/build/msc.sh"
+# platform: host-agnostic -- 10.9 has python (2.7, no -I) and no python3, Linux python3 and no python; with neither, exit 1
+if command -v python3 > /dev/null; then py() { python3 -I "$@"; }
+elif command -v python > /dev/null; then py() { python -E -s "$@"; }
+else echo "FAIL: package-test.sh needs python3 or python" >&2; exit 1; fi
 fails=0
 fail() { printf 'FAIL: %s\n' "$*" >&2; fails=$((fails + 1)); }
 T="$(mktemp -d "${TMPDIR:-/tmp}/package-test.XXXXXX")"
@@ -79,9 +83,10 @@ mkdir -p "$T/plist"; (cd "$T/plist" && gzip -dc < "$comp/Payload" | cpio -id --q
 pl="$T/plist/Library/LaunchDaemons/$H.plist"
 (cd "$T/plist" && gzip -dc < "$comp/Payload" | cpio -id --quiet "./Library/LaunchDaemons/$M.plist" 2>/dev/null) || fail "cannot extract $M.plist from the payload"
 # spec: packaging/dev.mavergreen.linuxfs.mountd.plist -- launchd owns the socket and starts the daemon on demand: exactly these keys, no RunAtLoad and no KeepAlive
-python3 -I - "$T/plist/Library/LaunchDaemons/$M.plist" <<'PY' || fail "$M.plist is wrong"
+py - "$T/plist/Library/LaunchDaemons/$M.plist" <<'PY' || fail "$M.plist is wrong"
+from __future__ import print_function
 import plistlib, sys
-d = plistlib.load(open(sys.argv[1], "rb"))
+d = (plistlib.load if hasattr(plistlib, "load") else plistlib.readPlist)(open(sys.argv[1], "rb"))
 def need(c, m):
     if not c: print(m, file=sys.stderr); sys.exit(1)
 need(sorted(d) == ["AbandonProcessGroup", "Label", "ProgramArguments", "Sockets", "StandardErrorPath"], "keys %r" % sorted(d))
@@ -197,9 +202,10 @@ for e in "$MIP/Info.plist	100644	0/0" "$MIP/MacOS/LinuxFSDiskUtility	100755	0/0"
   grep -qxF "$e" "$T/list" || fail "the payload lacks: $e"
 done
 mkdir -p "$T/mip"; (cd "$T/mip" && gzip -dc < "$comp/Payload" | cpio -id --quiet "$MIP/Info.plist" 2>/dev/null) || fail "cannot extract $MIP/Info.plist from the payload"
-python3 -I - "$T/mip/$MIP/Info.plist" <<'PY' || fail "LinuxFSDiskUtility.bundle Info.plist is wrong"
+py - "$T/mip/$MIP/Info.plist" <<'PY' || fail "LinuxFSDiskUtility.bundle Info.plist is wrong"
+from __future__ import print_function
 import plistlib, sys
-d = plistlib.load(open(sys.argv[1], "rb"))
+d = (plistlib.load if hasattr(plistlib, "load") else plistlib.readPlist)(open(sys.argv[1], "rb"))
 def need(c, m):
     if not c: print(m, file=sys.stderr); sys.exit(1)
 need(d["CFBundleIdentifier"] == "dev.mavergreen.linuxfs.mip.diskutility", "CFBundleIdentifier")
@@ -234,10 +240,11 @@ n="$(grep -c "^$D/" "$T/list" || :)"
 mkdir -p "$T/bundles"; (cd "$T/bundles" && gzip -dc < "$comp/Payload" | cpio -id --quiet "$S/*") || fail "the payload's bundles under $S do not extract"
 while IFS='	' read -r fs ptype bundle ftn pers fsname sub; do
   ip="$T/bundles/System/Library/Filesystems/$bundle.fs/Contents/Info.plist"
-  python3 -I - "$ip" "$fs" "$bundle" "$pers" "$fsname" "$sub" "$V" <<'PY' || fail "$bundle.fs/Contents/Info.plist is wrong"
+  py - "$ip" "$fs" "$bundle" "$pers" "$fsname" "$sub" "$V" <<'PY' || fail "$bundle.fs/Contents/Info.plist is wrong"
+from __future__ import print_function
 import plistlib, sys
 ip, fs, bundle, pers, fsname, sub, v = sys.argv[1:8]
-d = plistlib.load(open(ip, "rb"))
+d = (plistlib.load if hasattr(plistlib, "load") else plistlib.readPlist)(open(ip, "rb"))
 def need(c, m):
     if not c: print(m, file=sys.stderr); sys.exit(1)
 need(d["CFBundleIdentifier"] == "dev.mavergreen.linuxfs." + fs, "CFBundleIdentifier")

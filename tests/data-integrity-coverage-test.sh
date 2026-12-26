@@ -10,7 +10,8 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/integrity-coverage.XXXXXX") || exit 1
 trap 'rm -rf "${W:?}"' EXIT
 n=0 bad=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; bad=1; fi; }
-pys=python3; [ ! -x /usr/bin/python2.7 ] || pys="python3 /usr/bin/python2.7"
+pys=; for py in python3 /usr/bin/python2.7; do ! command -v "$py" > /dev/null || pys="$pys $py"; done
+[ -n "$pys" ]; ok $? "there is a python to test with:$pys"
 for py in $pys; do
   rm -rf "${W:?}/d" "${W:?}/s"; mkdir "$W/d" "$W/s"
   "$py" - "$HERE/lib" "$W" <<'P'

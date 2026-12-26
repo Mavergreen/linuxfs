@@ -279,9 +279,11 @@ out=$(FAKE_PROBE=ntfs3 FAKE_HIBER=0 sh "$L" mount -o part=0 "$T/img" 2>&1); rc=$
 ok $? "part=0 is the whole image, which the probe did read: -o part=0 mounts NTFS read-write (rc $rc: $out: $(last))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
 # spec: cli/linuxfs hibernated -- a CLI that is stopped while it looks takes its lklfuse with it
+# platform: host-agnostic -- 10.9 has python and no python3, Linux (the build container) python3 and no python; with neither these fail
+py=$(command -v python3 || command -v python)
 for sig in INT TERM HUP; do
   : > "$T/hibercalls"
-  FAKE_PROBE=ntfs3 FAKE_HIBER=hang python - "$sig" "$L" "$T/img" <<'EOP' > /dev/null 2>&1 &
+  FAKE_PROBE=ntfs3 FAKE_HIBER=hang "$py" - "$sig" "$L" "$T/img" <<'EOP' > /dev/null 2>&1 &
 import os, signal, sys
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 os.execv('/bin/sh', ['sh', sys.argv[2], 'mount', sys.argv[3]])
