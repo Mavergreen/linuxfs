@@ -4,6 +4,8 @@
  *        linuxfs-probe --uuid PATH
  *        linuxfs-probe --access TYPE FUSION FLAGS [ro] [readonly] [apfs-write] [before-login]
  *        linuxfs-probe --groups
+ *        linuxfs-probe --mounts
+ *        linuxfs-probe --mount-at PATH
  * Prints "TYPE<TAB>LABEL" (the label empty where none is read), then a tab and the Fusion role, and a tab and the flags
  * (probe.h), when there are any; exits 0; prints "unknown" and exits 1 when no superblock it knows is there; exits 2 when
  * PATH cannot be read. Reads at most the first 68 KiB, and what an APFS or NTFS volume's name and flags (NTFS's: its journal's restart pages) need beyond it.
@@ -15,15 +17,25 @@
  * --groups prints the process's own groups (its credential's, which macFUSE judges allow_root by), decimal, space-separated, on
  * one line, and exits 0. On Darwin through the kernel's getgroups (_getgroups), never getgroups$DARWIN_EXTSN, which asks the
  * directory for the user's groups, as id -G prints them: a process DiskArbitration starts has not the user's groups.
+ * --mounts (Darwin) prints the mount table, a line a mount, the last on top: ID<TAB>SOURCE<TAB>MOUNTPOINT<TAB>TYPE<TAB>rw|ro<TAB>UID. The
+ * ID is the filesystem's (f_fsid), which no other mount has while this one is up, and UID its owner's. It asks no filesystem.
+ * --mount-at prints that line for the mount PATH is the mount point of, and exits 0; prints nothing and exits 1 when it is none's.
  */
 #include "probe.h"
 #include "fsrules.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/param.h>
+#ifdef __APPLE__
+#include <sys/mount.h>
+#endif
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -820,6 +832,121 @@ static int print_groups(void)
 	return 0;
 }
 
+#ifdef __APPLE__
+static void print_name(const char *s)
+{
+	for (; *s; s++)
+		putchar(*s == '\t' || *s == '\n' ? '?' : *s);	/* (either would end the field or the line) */
+	putchar('\t');
+}
+
+static void print_mount(const struct statfs *m)
+{
+	printf("%x:%x\t", (unsigned)m->f_fsid.val[0], (unsigned)m->f_fsid.val[1]);
+	print_name(m->f_mntfromname);
+	print_name(m->f_mntonname);
+	print_name(m->f_fstypename);
+	printf("%s\t%u\n", m->f_flags & MNT_RDONLY ? "ro" : "rw", (unsigned)m->f_owner);
+}
+
+static int print_mounts(void)
+{
+	struct statfs *m;
+	int i, n = getmntinfo(&m, MNT_NOWAIT);
+
+	for (i = 0; i < n; i++)
+		print_mount(&m[i]);
+	return n > 0 ? 0 : 2;
+}
+
+#ifdef LINUXFS_PROBE_TEST_STAT
+/* tests: a filesystem that denies this user, or never answers */
+static int test_stat(const char *path, struct stat *st)
+{
+	const char *how = getenv("PROBE_TEST_STAT");
+
+	if (how && strcmp(how, "hang") == 0)
+		for (;;)
+			pause();
+	(void)path;
+	(void)st;
+	errno = EACCES;
+	return -1;
+}
+#define stat(p, s) test_stat(p, s)
+#endif
+
+/* The mount PATH is the mount point of, into *OUT: 1, 0 when it is none's, -1 when the filesystem does not say. No name is compared: a
+ * mount point's st_dev is its filesystem's ID (f_fsid.val[0]) in the table, and it is that mount's root when it is the same directory as the table's mount point. */
+static int mount_of(const char *path, struct statfs *out)
+{
+	struct stat st, on;
+	struct statfs *m;
+	int i, n;
+
+	if (stat(path, &st) != 0)
+		return -1;
+	n = getmntinfo(&m, MNT_NOWAIT);
+	for (i = n - 1; i >= 0; i--)
+		if ((dev_t)m[i].f_fsid.val[0] == st.st_dev) {
+			if (stat(m[i].f_mntonname, &on) != 0)
+				return -1;
+			if (on.st_dev != st.st_dev || on.st_ino != st.st_ino)
+				return 0;
+			*out = m[i];
+			return 1;
+		}
+	return n > 0 ? 0 : -1;
+}
+
+/* --mount-at. A dead macFUSE mount can hang whoever asks it anything, so a child asks and has 2 s; it is killed, and not waited for, since it may not die.
+ * When it cannot say (that, or the filesystem denies this user), the table's own name for a mount point, byte for byte, still finds it: never
+ * another spelling, so never another mount. */
+#define ASK_MS 2000
+static int mount_at(const char *path)
+{
+	struct { int found; struct statfs m; } a;
+	struct statfs *m;
+	struct pollfd p;
+	size_t got = 0;
+	int fds[2], i, n;
+	pid_t pid;
+
+	if (pipe(fds) != 0 || (pid = fork()) < 0) {
+		fprintf(stderr, "linuxfs-probe: %s\n", strerror(errno));
+		return 2;
+	}
+	if (pid == 0) {
+		memset(&a, 0, sizeof a);
+		a.found = mount_of(path, &a.m);
+		_exit(write(fds[1], &a, sizeof a) == (ssize_t)sizeof a ? 0 : 1);
+	}
+	close(fds[1]);
+	p.fd = fds[0];
+	p.events = POLLIN;
+	while (got < sizeof a && poll(&p, 1, ASK_MS) > 0) {
+		ssize_t r = read(fds[0], (char *)&a + got, sizeof a - got);
+
+		if (r <= 0)
+			break;
+		got += r;
+	}
+	kill(pid, SIGKILL);
+	if (got == sizeof a && a.found >= 0) {
+		if (a.found)
+			print_mount(&a.m);
+		return a.found ? 0 : 1;
+	}
+	n = getmntinfo(&m, MNT_NOWAIT);
+	for (i = n - 1; i >= 0; i--)
+		if (strcmp(m[i].f_mntonname, path) == 0) {
+			print_mount(&m[i]);
+			return 0;
+		}
+	return 1;
+}
+#endif
+
 int main(int argc, char **argv)
 {
 	char lab[512], uuid[40], line[700];
@@ -828,6 +955,14 @@ int main(int argc, char **argv)
 
 	if (argc == 2 && strcmp(argv[1], "--groups") == 0)
 		return print_groups();
+#ifdef __APPLE__
+	if (argc == 2 && strcmp(argv[1], "--mounts") == 0)
+		return print_mounts();
+	if (argc == 3 && strcmp(argv[1], "--mount-at") == 0)
+		return mount_at(argv[2]);
+	if (argc == 2 && strcmp(argv[1], "--mount-at") == 0)
+		goto usage;
+#endif
 	if (argc >= 5 && strcmp(argv[1], "--access") == 0) {
 		static const char *const names[] = { "rw", "ro", "refuse" };
 		struct fsprefs p;
@@ -857,7 +992,7 @@ int main(int argc, char **argv)
 usage:
 		fprintf(stderr, "usage: linuxfs-probe PATH\n       linuxfs-probe --uuid PATH\n"
 			"       linuxfs-probe --access TYPE FUSION FLAGS [ro] [readonly] [apfs-write] [before-login]\n"
-			"       linuxfs-probe --groups\n");
+			"       linuxfs-probe --groups\n       linuxfs-probe --mounts\n       linuxfs-probe --mount-at PATH\n");
 		return 2;
 	}
 	path = argv[argc - 1];

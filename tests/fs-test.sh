@@ -337,7 +337,7 @@ R=$M/real; rm -rf "$R"; mkdir -p "$R/mnt"
   -o "$D/linuxfs-probe" "$ROOT/tools/probe.c" "$ROOT/tools/fsrules.c" || exit 1
 cat > "$R/open" <<'EOS'
 #!/bin/sh
-case $1 in --access) exec "$REAL_PROBE" "$@" ;; --probe) printf '%s\tlbl\n' "${FAKE_PROBE:-ext4}"; exit 0 ;; esac
+case $1 in --access|--mounts|--mount-at) exec "$REAL_PROBE" "$@" ;; --probe) printf '%s\tlbl\n' "${FAKE_PROBE:-ext4}"; exit 0 ;; esac
 [ "$1" != --ro ] || shift
 shift
 exec "$@"

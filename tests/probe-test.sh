@@ -182,6 +182,42 @@ if [ "$(uname -s)" = Darwin ]; then
   if printf '%s\n' "$u" | grep -qx '_getgroups' && ! printf '%s\n' "$u" | grep -qF 'getgroups$DARWIN_EXTSN'; then echo "ok $n - groups_kernel: linuxfs-probe imports _getgroups, not _getgroups\$DARWIN_EXTSN"
   else echo "not ok $n - groups_kernel: nm -u: $(printf '%s\n' "$u" | grep getgroups | tr '\n' ' ')"; bad=1; fi
 fi
+if [ "$(uname -s)" = Darwin ]; then
+  # spec: tools/probe.c mount_at -- which mount a path is the root of, told by the filesystem's ID and never by a name: HFS+ keeps a name
+  #       decomposed by its own rules, so `Café` is not the string the mount table has
+  t() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - mount_at: $2"; else echo "not ok $n - mount_at: $2"; bad=1; fi; }
+  tb=$(printf '\t'); V=${D:?}/vols; mkdir -p "$V"
+  got=$("$D/probe" --mounts 2>&1); rc=$?
+  [ $rc -eq 0 ] && printf '%s\n' "$got" | grep -qE "^[0-9a-f]+:[0-9a-f]+$tb/dev/[^$tb]*$tb/${tb}hfs${tb}rw${tb}0\$"; t $? "--mounts lists / with an ID, its source, type, mode and owner ($(printf '%s\n' "$got" | head -n 1))"
+  one=$("$D/probe" --mount-at / 2>&1); [ $? -eq 0 ] && printf '%s\n' "$got" | grep -qxF "$one"; t $? "--mount-at / is that line"
+  for p in /usr /private/tmp "$D/none" "$D/ext4.img"; do out=$("$D/probe" --mount-at "$p" 2>&1); rc=$?; [ $rc -eq 1 ] && [ -z "$out" ]; t $? "$p is no mount's root (rc $rc: $out)"; done
+  "$D/probe" --mount-at > /dev/null 2>&1; [ $? -eq 2 ]; t $? "--mount-at without a path is misuse (2)"
+  mnt_hfs() { # NAME: an HFS+ image mounted at V/NAME; its disk goes to dk
+    # platform: guarded macOS-only call -- only where uname says Darwin, above
+    mkdir -p "$V/$1"; rm -f "$D/h.dmg"; hdiutil create -quiet -size 4m -fs HFS+ -volname x "$D/h.dmg" || return 1
+    # platform: guarded macOS-only call -- only where uname says Darwin, above
+    dk=$(hdiutil attach -nobrowse -mountpoint "$V/$1" "$D/h.dmg" | awk 'NR == 1 { print $1 }'); }
+  nfd=$(printf 'Cafe\314\201')
+  # platform: 10.9 -- HFS+'s decomposition is not NFD everywhere: U+2126 (ohm) and U+F900 are ranges it treats its own way
+  for nm in Café "$nfd" 한글 ガぎ 'Ω豈'; do
+    mnt_hfs "$nm"; out=$("$D/probe" --mount-at "$V/$nm" 2>&1); rc=$?
+    [ $rc -eq 0 ] && case $out in *"$tb$dk"*"$tb$V/"*"${tb}hfs$tb"*) true ;; *) false ;; esac; t $? "$nm: found by the name as typed (rc $rc: $out)"
+    [ "$nm" != Café ] || { out2=$("$D/probe" --mount-at "$V/$nfd" 2>&1); [ -n "$out" ] && [ "$out2" = "$out" ]; t $? "and by the decomposed name, the same mount"; }
+    ln -s "$V/$nm" "$D/ln"; out2=$("$D/probe" --mount-at "$D/ln" 2>&1); rm -f "$D/ln"; [ -n "$out" ] && [ "$out2" = "$out" ]; t $? "$nm: and through a symlink"
+    mkdir -p "$V/$nm/sub"; out2=$("$D/probe" --mount-at "$V/$nm/sub" 2>&1); rc=$?; [ $rc -eq 1 ] && [ -z "$out2" ]; t $? "$nm: a folder inside is no mount's root (rc $rc)"
+    # platform: guarded macOS-only call -- only where uname says Darwin, above
+    hdiutil detach -quiet "$dk"; out2=$("$D/probe" --mount-at "$V/$nm" 2>&1); rc=$?; [ $rc -eq 1 ] && [ -z "$out2" ]; t $? "$nm: and unmounted, nothing (rc $rc: $out2)"
+    rmdir "${V:?}/${nm:?}" 2>/dev/null
+  done
+  rm -f "$D/h.dmg"
+  # spec: tools/probe.c mount_at -- where stat says nothing (the filesystem denies this user, or does not answer within 2 s), the table's own exact name does
+  "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O2 -Wall -Werror -fuse-ld=lld -DLINUXFS_PROBE_TEST_STAT -o "$D/probe-stat" "$ROOT/tools/probe.c" "$ROOT/tools/fsrules.c" || exit 1
+  for how in deny hang; do
+    s0=$(date +%s); out=$(PROBE_TEST_STAT=$how "$D/probe-stat" --mount-at / 2>&1); rc=$?; s1=$(date +%s)
+    [ $rc -eq 0 ] && [ "$out" = "$one" ] && [ $((s1 - s0)) -le 4 ]; t $? "stat that would $how: the table's exact name (rc $rc, $((s1 - s0)) s)"
+    out=$(PROBE_TEST_STAT=$how "$D/probe-stat" --mount-at /usr 2>&1); rc=$?; [ $rc -eq 1 ] && [ -z "$out" ]; t $? "stat that would $how: and no other name (rc $rc)"
+  done
+fi
 # spec: tools/probe.h linuxfs_probe_stop -- a read the probe's caller's SIGTERM interrupts (EINTR) gives up only
 #       once the flag it points at is set; unset, or a flag of 0, and the probe reads on (tests/lib/probe-eintr.c injects one EINTR)
 eintr() { # MODE WANT WHAT

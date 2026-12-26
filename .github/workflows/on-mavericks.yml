@@ -478,6 +478,8 @@ jobs:
             /usr/local/bin/guest-macosx-aqua sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
             status=0; sh tests/data-integrity.sh --path "$INTEGRITY_PATH" images integrity-after || status=$?
             [ "$status" -eq 0 ] || { echo "tests/data-integrity.sh exited $status (77 is a skip, a failure here)"; exit 1; }
+            # spec: tests/mount-names.sh -- names the Mac spells its own way, on the CLI's mounts and on DiskArbitration's
+            case $INTEGRITY_PATH in cli|da) sh tests/mount-names.sh "$INTEGRITY_PATH" || { echo "tests/mount-names.sh exited $? (77 is a skip, a failure here)"; exit 1; } ;; esac
       - uses: actions/upload-artifact@v7
         if: always()
         with:

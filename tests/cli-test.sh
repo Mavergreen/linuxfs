@@ -58,12 +58,29 @@ esac
 # exFAT and FAT have no fstypename, so their type is plain macfuse
 fsn=\$(echo "\$*" | tr , "\\n" | sed -n "s/^fsname=//p" | tail -n 1); ft=\$(echo "\$*" | tr , "\\n" | sed -n "s/^fstypename=//p" | tail -n 1)
 case \$* in *type=exfat,*|*type=vfat,*) mt=macfuse ;; *) mt=macfuse_\${ft:-ext4} ;; esac
+# platform: MEASURED on 10.9 -- the table has the mount point as HFS+ keeps it, decomposed, whatever the caller wrote
+[ "\$(uname -s)" != Darwin ] || { d=\$(printf %s "\$mnt" | /usr/bin/iconv -f UTF-8 -t UTF-8-MAC 2>/dev/null) && mnt=\$d; }
 echo "\${fsn:-linuxfs@x} on \$mnt (\$mt, local, nodev, nosuid, synchronous, mounted by \$(id -un))" >> "$T/mtab"
 while grep -qF " on \$mnt (" "$T/mtab"; do sleep 0.1; done
 exit 0
 EOF
 cat > "$T/bin/probe" <<EOF
 #!/bin/sh
+# --mounts and --mount-at, as tools/probe.c answers them, from the stand-in table; test's -ef is the filesystem's own word on whether
+# two names are one directory, and a mount point that is not there here is known by its exact name alone
+if [ "\$1" = --mounts ]; then
+  LC_ALL=C awk -v me="\$(/usr/bin/id -un 2> /dev/null)" -v uid="\$(/usr/bin/id -u)" 'BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i }
+    { o = index(\$0, " on "); if (!o) next; r = substr(\$0, o + 4); for (i = length(r); i > 0; i--) if (substr(r, i, 2) == " (") break
+      s = substr(\$0, 1, o - 1); m = substr(r, 1, i - 1); p = substr(r, i + 2); sub(/\)\$/, "", p); t = p; sub(/,.*\$/, "", t); u = 0
+      if (match(p, /mounted by [^,]*/)) { u = substr(p, RSTART + 11, RLENGTH - 11); u = u == me ? uid : 99 }
+      h = 7; k = s "\t" m; for (i = 1; i <= length(k); i++) h = (h * 31 + ord[substr(k, i, 1)]) % 16777213
+      printf "%x:f\t%s\t%s\t%s\t%s\t%s\n", h, s, m, t, p ~ /read-only/ ? "ro" : "rw", u }' "$T/mtab"
+  exit 0
+fi
+if [ "\$1" = --mount-at ]; then
+  l=\$("\$0" --mounts | while IFS='	' read -r a b c d; do [ "\$c" = "\$2" ] || [ "\$c" -ef "\$2" ] || continue; printf '%s\t%s\t%s\t%s\n' "\$a" "\$b" "\$c" "\$d"; done | sed -n '\$p')
+  [ -n "\$l" ] || exit 1; printf '%s\n' "\$l"; exit 0
+fi
 if [ "\$1" = --access ]; then echo "\$*" >> "$T/accesscalls"; exec "$T/realprobe" "\$@"; fi
 # the process's own groups (linuxfs-probe --groups): FAKE_GROUPS, else 20 alone
 if [ "\$1" = --groups ]; then echo "\${FAKE_GROUPS-20}"; exit 0; fi
@@ -155,11 +172,11 @@ EOF2
 case $#:$1:$2 in 2:-c:1-*) N=${2#1-} LC_ALL=C exec perl -CS -ne 'chomp; print substr($_, 0, $ENV{N}), "\n"' ;; esac
 exec /usr/bin/cut "$@"
 EOF2
-  # platform: Linux -- GNU ps writes ? for a byte its locale cannot show, and the container has no en_US.UTF-8; 10.9's ps shows it there
+  # platform: Linux -- GNU ps works lstart out from the time since boot, so it can move by a second; the kernel's own number does not
   cat > "$T/bin/ps" <<'EOF2'
 #!/bin/sh
-[ "$1 $2 $3" = "-o command= -p" ] || exec /usr/bin/ps "$@"
-[ -r "/proc/$4/cmdline" ] && tr '\0' ' ' < "/proc/$4/cmdline" | LC_ALL=C sed 's/ $//'
+[ "$1 $2 $3" = "-o lstart= -p" ] || exec /usr/bin/ps "$@"
+[ -r "/proc/$4/stat" ] && sed 's/^.*) //' "/proc/$4/stat" | cut -d ' ' -f 20
 EOF2
   chmod +x "$T/bin/stat" "$T/bin/cut" "$T/bin/ps"
 fi
@@ -1063,6 +1080,8 @@ sh "$L" unmount "$T/a,blocksize=65536.img" > /dev/null 2>&1; rm -f "$T/a,blocksi
 #       stopped at a byte that is not UTF-8, so `volname=\377x,type=ntfs3,part=2` was mounted read-write as a type the CLI never saw
 utf=en_US.UTF-8; [ "$(uname -s)" = Darwin ] || utf=C.UTF-8
 xff=$(printf '\377') cut_=$(printf '\303') lc_was=${LC_ALL-unset}
+kept() { if [ "$(uname -s)" = Darwin ] && k_=$(printf %s "$1" | /usr/bin/iconv -f UTF-8 -t UTF-8-MAC 2>/dev/null); then printf %s "$k_"; else printf %s "$1"; fi; }
+sweep() { pkill -f "${T:?}/bin/lklfuse" 2>/dev/null; : > "$T/mtab"; rm -rf "${T:?}/state" "${T:?}/locks"; mkdir -p "$T/state" "$T/locks"; }
 for lc in $utf C; do
   export LC_ALL=$lc
   no 'not UTF-8' "$lc: a bad byte before type= and part=" -o "volname=${xff}x,type=ntfs3,part=2"
@@ -1084,8 +1103,8 @@ for lc in $utf C; do
   for v in Café "V$xff" "$(printf 'Cafe\314\201')" 日本 "$(printf '\314\201[a]*?')"; do
     mkdir -p "$T/$v"; cp "$T/img" "$T/$v.img"
     out=$(FAKE_PROBE=ext4 LINUXFS_VOLUMES="$T/$v" LINUXFS_WAIT=20 sh "$L" mount "$T/$v.img" 2>&1); rc=$?
-    [ $rc -eq 0 ] && [ "$out" = "$T/$v/my data" ]; ok $? "$lc: an image and a volumes directory named $v mount (rc $rc: $out)"
-    st=$(sh "$L" status 2>&1); case $st in *"$T/$v.img$(printf '\t')$T/$v/my data$(printf '\t')ext4"*) r=0 ;; *) r=1 ;; esac
+    [ $rc -eq 0 ] && [ "$out" = "$(kept "$T/$v/my data")" ]; ok $? "$lc: an image and a volumes directory named $v mount (rc $rc: $out)"
+    st=$(sh "$L" status 2>&1); case $st in *"$T/$v.img$(printf '\t')$(kept "$T/$v/my data")$(printf '\t')ext4"*) r=0 ;; *) r=1 ;; esac
     ok $r "$lc: status lists it, and keeps its record ($st)"
     out=$(FAKE_BUSY=1 sh "$L" unmount "$T/$v.img" 2>&1); rc=$?
     [ $rc -eq 1 ] && printf '%s\n' "$out" | LC_ALL=C grep -q 'Finder (pid 187)'; ok $? "$lc: busy, it names the program that has it open (rc $rc: $out)"
@@ -1094,6 +1113,38 @@ for lc in $utf C; do
     pkill -f "$T/bin/lklfuse" 2>/dev/null; : > "$T/mtab"; rm -rf "$T/$v" "$T/$v.img" "$T/state"/* "$T/locks"/*.held
   done
 done
+# spec: cli/linuxfs mount_at, records -- a mount is told by its filesystem's ID and its record by its lklfuse's start, never by comparing names
+nfd=$(printf 'Cafe\314\201') tb=$(printf '\t')
+cp "$T/img" "$T/$nfd.img"
+for lc in $utf C; do
+  export LC_ALL=$lc
+  sweep
+  for v in Café "$nfd" 한글 ガぎ 'Ω豈'; do
+    out=$(FAKE_LABEL=$v LINUXFS_WAIT=20 sh "$L" mount "$T/img" 2>&1); rc=$?; w=$(kept "$T/Volumes/$v")
+    [ $rc -eq 0 ] && [ "$out" = "$w" ]; ok $? "$lc: a volume labelled $v mounts (rc $rc: $out)"
+    [ "$(sh "$L" status | grep -cF "$T/img$tb$w${tb}ext4${tb}rw")" = 1 ] && [ "$(sh "$L" status | wc -l | tr -d ' ')" = 2 ]; ok $? "$lc: $v: status lists it, once"
+    out=$(sh "$L" unmount "$T/Volumes/$v" 2>&1); rc=$?; [ $rc -eq 0 ] && [ ! -s "$T/mtab" ] && [ ! -e "$T/Volumes/$v" ] && [ -z "$(ls "$T/state")" ]; ok $? "$lc: $v: unmounts by its mount point as typed; folder and record go (rc $rc: $out)"
+    FAKE_LABEL=$v LINUXFS_WAIT=20 sh "$L" mount "$T/img" > /dev/null 2>&1; out=$(sh "$L" unmount "$T/img" 2>&1); rc=$?; [ $rc -eq 0 ] && [ ! -s "$T/mtab" ]; ok $? "$lc: $v: and by the image (rc $rc: $out)"
+    mkdir -p "$T/$v"; out=$(LINUXFS_WAIT=20 sh "$L" mount "$T/img" "$T/$v" 2>&1); rc=$?; out2=$(sh "$L" unmount "$T/$v" 2>&1); rc2=$?
+    [ $rc -eq 0 ] && [ "$out" = "$(kept "$T/$v")" ] && [ $rc2 -eq 0 ] && [ ! -s "$T/mtab" ] && [ -d "$T/$v" ]; ok $? "$lc: $v: a mount point the user names so mounts, and unmounts by that name (rc $rc: $out, rc $rc2: $out2)"
+    rmdir "${T:?}/${v:?}"; sweep
+  done
+  if [ "$(uname -s)" = Darwin ]; then
+    sh "$L" mount "$T/$nfd.img" > /dev/null 2>&1; out=$(sh "$L" unmount "$T/Café.img" 2>&1); rc=$?; [ $rc -eq 0 ] && [ ! -s "$T/mtab" ]; ok $? "$lc: an image unmounts by either way to write its name (rc $rc: $out)"
+    sweep
+  fi
+  # platform: 10.9 -- ps writes some bytes of both names below as M^X, so a match loose enough for that took one for the other
+  cp "$T/img" "$T/two.img"; a1=$(FAKE_LABEL=日本 sh "$L" mount "$T/img" 2>/dev/null); a2=$(FAKE_LABEL=日本x日本 sh "$L" mount "$T/two.img" 2>/dev/null)
+  [ "$(sh "$L" status | wc -l | tr -d ' ')" = 3 ]; ok $? "$lc: two mounts whose names ps mangles are both listed"
+  sh "$L" unmount "$T/Volumes/日本" > /dev/null 2>&1; rc=$?; out=$(sh "$L" status)
+  [ $rc -eq 0 ] && ! grep -qF " on $a1 (" "$T/mtab" && grep -qF " on $a2 (" "$T/mtab" && [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 2 ]; ok $? "$lc: unmounting one leaves the other mounted, and its record (rc $rc: $out)"
+  lp=$(printf '%s\n' "$out" | sed -n 2p | cut -f 1); rec=$(cat "$T/state/$lp")
+  printf '%s\n' "$rec" | awk -F"$tb" -v OFS="$tb" '{ $NF = "Thu Jan  1 00:00:00 1970"; print }' > "$T/state/$lp"
+  sh "$L" status > /dev/null 2>&1; [ -n "$lp" ] && [ ! -e "$T/state/$lp" ] && grep -qF " on $a2 (" "$T/mtab" && [ -d "$a2" ]; ok $? "$lc: a record whose pid is a later lklfuse on the same mount point is forgotten, and the mount stays"
+  out=$(sh "$L" unmount "$a2" 2>&1); rc=$?; [ $rc -eq 0 ] && [ ! -s "$T/mtab" ]; ok $? "$lc: which still unmounts by its mount point (rc $rc: $out)"
+  sweep; rm -f "$T/two.img"; rmdir "${T:?}/Volumes"/*日本* 2>/dev/null
+done
+rm -f "$T/$nfd.img"
 if [ "$lc_was" = unset ]; then unset LC_ALL; else export LC_ALL="$lc_was"; fi
 # spec: cli/linuxfs cmd_mount -- the other paths that become options: refused, since they cannot be written as one
 : > "$T/calls"; cp "$T/hdd.img" "$T/h,blocksize=65536.img"
