@@ -1811,6 +1811,19 @@ run_first_aid_images() {
       rm -f "$fi_img"
     done
   done
+  # spec: docs/DETAILS.md "First Aid" -- features a newer macOS leaves, which apfsck does not know: named, not damage
+  fi_img=$W/fa-apfs-mac.img
+  gzip -dc "$fi_dir/fa-apfs-mac.img.gz" > "$fi_img"
+  if attach_nomount "$fi_img"; then
+    fi_rc=0
+    bounded 3000 sudo -n /System/Library/Filesystems/macfuse_apfs.fs/Contents/Resources/fsck_macfuse_apfs -n "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fi_rc=$?
+    check "First Aid (apfs): fsck_macfuse_apfs -n passes a volume with a newer macOS's features and names them (rc $fi_rc: $(tr '\n' ' ' < "$W/fa.out"))" \
+      sh -c '[ "$1" = 0 ] && grep -q "not checked: Cloneinfo id epoch" "$2"' _ "$fi_rc" "$W/fa.out"
+  else
+    notok "First Aid (apfs): cannot attach the image with a newer macOS's features"
+  fi
+  cleanup_disk
+  rm -f "$fi_img"
   fi_img=$W/fa-ext4-mounted.img
   gzip -dc "$fi_dir/fa-ext4.img.gz" > "$fi_img" || { notok "First Aid: cannot unpack the ext4 image"; return 0; }
   if attach_nomount "$fi_img" && bounded 600 diskutil mount "/dev/$disk" > /dev/null 2>&1 && da_wait_dev "$disk" 300 > /dev/null; then

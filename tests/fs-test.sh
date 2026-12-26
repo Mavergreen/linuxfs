@@ -1119,12 +1119,12 @@ STUB_RC=1 fa ext4 -y "/dev/r$E"; rc=$?
 [ $rc = 0 ] && [ "$(ran)" = "e2fsck -f -y /dev/r$E" ]; ok $? "-y runs e2fsck -f -y; corrected (1) is exit 0 (rc $rc, ran '$(ran)')"
 STUB_RC=4 fa ext4 -y "/dev/r$E"; rc=$?
 [ $rc = 8 ]; ok $? "e2fsck -y leaving problems (4) is exit 8 (rc $rc)"
-for c in "f2fs -n fsck.f2fs -f --dry-run" "f2fs -y fsck.f2fs -f -y" "btrfs -n btrfs check --readonly" "apfs -n apfsck -u"; do
+for c in "f2fs -n fsck.f2fs -f --dry-run" "f2fs -y fsck.f2fs -f -y" "btrfs -n btrfs check --readonly" "apfs -n apfsck"; do
   set -- $c; f=$1 flag=$2; shift 2
   fa "$f" "$flag" "/dev/r$E"; rc=$?
   [ $rc = 0 ] && [ "$(ran)" = "$* /dev/r$E" ]; ok $? "fsck_macfuse_$f $flag runs '$*' (rc $rc, ran '$(ran)')"
 done
-grep -q "not supported" "$FA/out"; ok $? "apfs -n says what apfsck's 'not supported' means ($(cat "$FA/out"))"
+grep -q "not checked.*not damage" "$FA/out"; ok $? "apfs -n says what apfsck's 'not checked' means ($(cat "$FA/out"))"
 # spec: tools/media-darwin.h MEDIA_CHECKER_DEVICE -- the one device a checker may open; e2fsck reads no configuration or blkid cache file as root
 fa ext4 -y "/dev/$E"
 [ "$(grep -v '^_=\|^PWD=\|^SHLVL=\|^OLDPWD=' "$FA/env" | sort | tr '\n' ' ')" = "BLKID_FILE=/dev/null E2FSCK_CONFIG=/dev/null LC_ALL=C LINUXFS_CHECKER_DEVICE=/dev/r$E PATH=/usr/bin:/bin:/usr/sbin:/sbin " ]
@@ -1246,7 +1246,7 @@ real() { # FS VERIFY|REPAIR IMAGE: the bundle's checker, with fsck_macfuse_FS's 
     f2fs:VERIFY) set -- "$CK/fsck.f2fs" -f --dry-run "$3" ;; f2fs:REPAIR) set -- "$CK/fsck.f2fs" -f -y "$3" ;;
     ntfs:VERIFY) set -- "$CK/ntfsfix" -n "$3" ;; ntfs:REPAIR) set -- "$CK/ntfsfix" "$3" ;;
     btrfs:VERIFY) set -- "$CK/btrfs" check --readonly "$3" ;;
-    apfs:VERIFY) set -- "$CK/apfsck" -u "$3" ;;
+    apfs:VERIFY) set -- "$CK/apfsck" "$3" ;;
   esac
   LINUXFS_CHECKER_DEVICE=${ONLY-$img} E2FSCK_CONFIG=${CONF:-/dev/null} BLKID_FILE=/dev/null "$@" > "$FA/out" 2>&1 < /dev/null
 }
@@ -1282,6 +1282,12 @@ for m in VERIFY REPAIR; do
 done
 real btrfs VERIFY "$D/fa-btrfs-two.img"; rc=$?
 [ $rc != 0 ] && grep -q 'more than one device' "$FA/out"; ok $? "btrfs: one device of two is refused and says so (rc $rc: $(said))"
+# spec: docs/DETAILS.md "First Aid" -- what a newer macOS leaves on a sound volume is not damage: apfsck says what it did not check, each once
+real apfs VERIFY "$D/fa-apfs-mac.img"; rc=$?
+[ $rc = 0 ] && [ "$(grep -c 'not checked: Cloneinfo id epoch' "$FA/out")" = 1 ] && [ "$(grep -c 'not checked: Out of date cloneinfo xid' "$FA/out")" = 1 ]
+ok $? "apfs: Verify passes a volume with features apfsck does not know, and names each (rc $rc: $(said))"
+real apfs VERIFY "$D/fa-apfs.img"; rc=$?
+[ $rc = 0 ] && ! grep -q 'not checked' "$FA/out"; ok $? "apfs: and names none on a plain one (rc $rc: $(said))"
 # spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Important 2 -- E2FSCK_CONFIG, as fsck_macfuse_ext4 sets it, is the file e2fsck reads
 printf '[options]\n\tlog_filename = %s\n' "$D/e2fsck-wrote" > "$D/e2fsck.conf"
 ( CONF=$D/e2fsck.conf; real ext4 VERIFY "$D/fa-ext4.img" ); rc=$?

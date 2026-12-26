@@ -486,7 +486,7 @@ static const struct { const char *fs; struct fscheck verify, repair; } checkers[
 	  { "ntfsfix", { NULL }, NULL, NULL } },
 	{ "btrfs", { "btrfs", { "check", "--readonly", NULL }, NULL, NULL },
 	  { NULL, { NULL }, "btrfs check --repair is not safe; use a Linux machine", NULL } },
-	{ "apfs", { "apfsck", { "-u", NULL }, NULL, "'not supported' from apfsck means it could not check the volume, not that it is damaged" },
+	{ "apfs", { "apfsck", { NULL }, NULL, "a feature apfsck does not know is listed as 'not checked'; that is not damage" },
 	  { NULL, { NULL }, "apfsprogs has no repair; repair APFS on a Mac that has it (OS X 10.13 or later)", NULL } },
 };
 

@@ -8,7 +8,8 @@
 #          $MFTMirr copy of record 1; btrfs, both copies of the root tree's first block; APFS, the checkpoint block's checksum.
 #          Beside them, volumes that name a second device: fa-f2fs-two.img, whose second member is the file fa-f2fs-2nd.img (named
 #          so, relative: its checker runs in DIR), fa-ext4-jdev.img, with its journal on another device, and fa-btrfs-two.img, one
-#          device of two. fa-ext4-root-inode holds the offset and length of fa-ext4-bad.img's block with the root inode.
+#          device of two. fa-apfs-mac.img is the clean APFS image with clone-info fields as a newer macOS leaves them, which apfsck does
+#          not know: apfsck passes it and apfsck -u does not. fa-ext4-root-inode holds the offset and length of fa-ext4-bad.img's block with the root inode.
 set -eu
 [ "$#" -eq 1 ] || { echo 'usage: first-aid-images.sh DIR' >&2; exit 2; }
 [ "$(uname -s)" = Linux ] || { echo 'first-aid-images.sh: Linux only' >&2; exit 77; }
@@ -50,6 +51,29 @@ debugfs -w -R 'feature has_journal' fa-ext4-jdev.img > /dev/null 2>&1
 debugfs -w -R 'set_super_value journal_uuid 11111111-2222-3333-4444-555555555555' fa-ext4-jdev.img > /dev/null 2>&1
 dumpe2fs -h fa-ext4-jdev.img 2> /dev/null | grep -qi 'journal uuid: *11111111-2222' || { echo 'first-aid-images.sh: fa-ext4-jdev.img names no journal device' >&2; exit 1; }
 truncate -s 128M fa-btrfs-two.img fa-btrfs-2nd.img; mkfs.btrfs -q -f -L two fa-btrfs-two.img fa-btrfs-2nd.img > /dev/null; rm fa-btrfs-2nd.img
+cp fa-apfs.img fa-apfs-mac.img
+python3 -I - fa-apfs-mac.img <<'EOP'
+import struct, sys
+n = 0
+with open(sys.argv[1], "r+b") as f:
+    data = f.read()
+    for off in range(0, len(data), 4096):
+        b = bytearray(data[off:off + 4096])
+        if b[32:36] != b"APSB": continue
+        struct.pack_into("<QQ", b, 0x3d8, 17, struct.unpack_from("<Q", b, 16)[0] + 1)
+        s1 = s2 = 0
+        for w in struct.unpack_from("<1022I", b, 8):
+            s1 = (s1 + w) % 0xffffffff
+            s2 = (s2 + s1) % 0xffffffff
+        c1 = 0xffffffff - (s1 + s2) % 0xffffffff
+        c2 = 0xffffffff - (s1 + c1) % 0xffffffff
+        struct.pack_into("<II", b, 0, c1, c2)
+        f.seek(off); f.write(b); n += 1
+if not n: sys.exit("first-aid-images.sh: no APFS volume superblock")
+EOP
+apfsck fa-apfs-mac.img || { echo 'first-aid-images.sh: apfsck does not pass fa-apfs-mac.img' >&2; exit 1; }
+if apfsck -u fa-apfs-mac.img > fa-apfs-mac.txt 2>&1 || ! grep -q '^Cloneinfo id epoch: not supported' fa-apfs-mac.txt; then echo 'first-aid-images.sh: apfsck -u passes fa-apfs-mac.img' >&2; exit 1; fi
+rm fa-apfs-mac.txt
 bs=$(dumpe2fs -h fa-ext4-bad.img 2> /dev/null | awk '/^Block size:/ { print $3 }')
 debugfs -R 'imap <2>' fa-ext4-bad.img 2> /dev/null | sed -n 's/.*located at block \([0-9]*\),.*/\1/p' | awk -v bs="$bs" '{ print $1 * bs, bs }' > fa-ext4-root-inode
 [ -s fa-ext4-root-inode ] || { echo 'first-aid-images.sh: no root inode block' >&2; exit 1; }

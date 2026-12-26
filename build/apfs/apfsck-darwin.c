@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/disk.h>
@@ -109,6 +110,20 @@ int apfsck_darwin_munmap(void *addr, size_t len)
 int apfsck_darwin_open(const char *path, int flags)
 {
 	return media_darwin_checker_file(path, flags, 0);
+}
+
+void apfsck_darwin_not_checked(const char *feature)
+{
+	static const char *said[128];
+	size_t i;
+
+	for (i = 0; i < sizeof said / sizeof said[0] && said[i]; i++)
+		if (strcmp(said[i], feature) == 0)
+			return;
+	if (i == sizeof said / sizeof said[0])
+		return;
+	said[i] = feature;
+	printf("linuxfs checker: not checked: %s\n", feature);
 }
 
 int apfsck_darwin_size(int fd, unsigned long long *bytes)

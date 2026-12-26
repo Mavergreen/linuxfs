@@ -1,0 +1,10 @@
+--- a/apfsck/apfsck.c
++++ b/apfsck/apfsck.c
+@@ -95,6 +95,7 @@
+  */
+ void report_unknown(const char *feature)
+ {
++	apfsck_darwin_not_checked(feature);
+ 	if (options & OPT_REPORT_UNKNOWN)
+ 		report(feature, "not supported.");
+ }
