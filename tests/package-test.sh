@@ -26,6 +26,11 @@ P=".$LINUXFS_PREFIX"
 mkdir -p "$T/built"
 for f in lklfuse linuxfs-probe linuxfs-open linuxfs-fs linuxfs-helper linuxfs-agent linuxfs-volicon linuxfs-mountd mke2fs mkntfs mkfs.f2fs mkfs.btrfs mkapfs mkfs.xfs e2fsck ntfsfix fsck.f2fs btrfs apfsck; do printf '#!/bin/sh\n' > "$T/built/$f"; chmod 775 "$T/built/$f"; done
 for f in mke2fs.conf e2fsprogs-COPYING ntfs-3g-COPYING ntfs-3g-COPYING.LIB f2fs-tools-COPYING btrfs-progs-COPYING apfsprogs-COPYING xfsprogs-COPYING xfsprogs-COPYING.LIB; do printf 'formatter fixture\n' > "$T/built/$f"; done
+# spec: .github/workflows/release.yml "Compat guard on every shipped binary" -- each program build/stage.sh takes from the build is in its list
+guard=$(sed -n '/name: Compat guard on every shipped binary/,/^$/p' "$REPO_ROOT/.github/workflows/release.yml")
+for f in $(sed -n -e 's/.*put "$built\/\([a-z0-9.-]*\)" .* 755.*/\1/p' -e 's/.*for p in \(linuxfs-[a-z -]*\); do.*put "$built.*/\1/p' "$REPO_ROOT/build/stage.sh" | tr ' ' '\n' | sort -u); do
+  case $guard in *"\"\$b/$f\""*) ;; *) fail "release.yml's compat guard does not check $f, which stage.sh ships" ;; esac
+done
 mkdir -p "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS"
 cp "$REPO_ROOT/tools/mip-diskutility/Info.plist" "$T/built/LinuxFSDiskUtility.bundle/Contents/Info.plist"
 printf '#!/bin/sh\n' > "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility"

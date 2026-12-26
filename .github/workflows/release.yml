@@ -166,6 +166,7 @@ jobs:
           sh "$SHIPYARD_SCRIPTS/assert_binary_compatible.sh" \
             "$b/lklfuse" "$b/linuxfs-probe" "$b/linuxfs-open" "$b/linuxfs-fs" "$b/linuxfs-helper" "$b/linuxfs-agent" "$b/linuxfs-mountd" \
             "$b/linuxfs-volicon" "$b/mke2fs" "$b/mkntfs" "$b/mkfs.f2fs" "$b/mkfs.btrfs" "$b/mkapfs" "$b/mkfs.xfs" \
+            "$b/e2fsck" "$b/ntfsfix" "$b/fsck.f2fs" "$b/btrfs" "$b/apfsck" \
             "$b/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility"
 
       - name: Stage the product, build the updater, package
