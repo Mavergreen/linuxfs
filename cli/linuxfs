@@ -325,6 +325,23 @@ mount_device() { # BLOCKNODE PASSWORD-STDIN RO
   printf '%s\n' "$at"
 }
 
+# Whether LIST (a user's -o) sets a macFUSE blocksize over 4096: 0 yes. macFUSE drops an offset's remainder by its blocksize, so a
+# read or write that begins inside a bigger block goes to the block's start; a page, 4096 bytes, is the smallest it asks for.
+# platform: MEASURED with macFUSE 5.5.0-mavericks.33: libfuse undoes \C and \OOO (octal) in an option, and the number is strtol's,
+#   rounded up to a power of two: "+65536", " 65536", b\locksize=65536 and -1 (1 MiB) all count. So only a plain number to 4096 passes.
+big_blocksize() { # LIST
+  printf '%s\n' "$1" | awk '{ s = s (NR > 1 ? "\n" : "") $0 }
+    function done_(o) { if (o == "blocksize" || (index(o, "blocksize=") == 1 && (o !~ /^blocksize=[1-9][0-9]*$/ || length(o) > 14 || substr(o, 11) + 0 > 4096))) big = 1 }
+    END { n = length(s); o = ""
+      for (i = 1; i <= n; i++) { c = substr(s, i, 1)
+        if (c == ",") { done_(o); o = ""; continue }
+        if (c == "\\" && i < n) { q = substr(s, i + 1, 3)
+          if (q ~ /^[0-3][0-7][0-7]$/) { c = sprintf("%c", substr(q, 1, 1) * 64 + substr(q, 2, 1) * 8 + substr(q, 3, 1)); i += 3 }
+          else { c = substr(q, 1, 1); i++ } }
+        o = o c }
+      done_(o); exit !big }'
+}
+
 cmd_mount() {
   target= mnt= ro= ids= extra= tier2= pwstdin=
   unset password
@@ -346,6 +363,9 @@ cmd_mount() {
       echo "linuxfs: for a device, use linuxfs prefs; these options are for image files" >&2; exit 2
     fi
     mount_device "$blk" "$pwstdin" "$ro"; return
+  fi
+  if big_blocksize "$extra"; then
+    echo "linuxfs: -o blocksize takes a number up to 4096: with anything larger, macFUSE corrupts files; leave it out" >&2; exit 2
   fi
   open_dev= fsn=
   if device_nodes "$target"; then
@@ -485,10 +505,8 @@ cmd_mount() {
     [ -n "$fsn" ] || fsn=linuxfs@$(safe_name "$(basename "$src")")
     opts="$opts,local,volname=$name,fsname=$fsn,noappledouble"
     ft=$(fstype_opts "$type"); [ -z "$ft" ] || opts="$opts,$ft"
-    # platform: macFUSE reads in blocks of its blocksize (4096 unless given): at 65536 the volume icon IconServicesAgent reads after
-    #   every mount takes 16 round trips to lklfuse, not 256, and no longer holds it open long enough to make an unmount busy.
-    #   (tools/fs.c mount_by_root gives root's mount the same.) A user's own -o blocksize, with a value or bare, stands alone, as an allow_other does.
-    case ,$extra, in *,blocksize=*|*,blocksize,*) ;; *) opts="$opts,blocksize=65536" ;; esac
+    # spec: tools/fsrules.c fsrules_root_opts -- why 4096, and why it is said. A user's own (smaller: big_blocksize) stands alone
+    case ,$extra, in *,blocksize=*) ;; *) opts="$opts,blocksize=4096" ;; esac
     # root's fseventsd and mds reach the volume only if macFUSE lets this user share (an admin, or allow_other on)
     case ,$extra, in *,allow_other,*|*,allow_root,*) ;; *)  # the user's own -o says it already: macFUSE refuses both
       if [ "${LINUXFS_ALL_USERS:-}" != 1 ]; then sh_opt=$(share_opt); [ -z "$sh_opt" ] || opts="$opts,$sh_opt"; fi ;;

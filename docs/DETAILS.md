@@ -30,10 +30,36 @@ For a disk, `linuxfs mount DEVICE` is `diskutil mount` plus the options `--ro` a
 image files (a mount point, `--linux-ids`, `--tier2`, `-o`) are not for disks. Everything else about a disk is set
 with `linuxfs prefs`.
 
-Every linuxfs volume, however it is mounted, reads in 64 KiB blocks (macFUSE's `blocksize=65536`; macFUSE's own default
-is 4 KiB), so the Mac fetches a large file in a sixteenth of the requests, and a file's preferred I/O size (`stat -f %k`)
-is 65536. A volume's capacity and free space (`df`, Finder) are the filesystem's own, as before. An image mounted with
-`linuxfs mount IMAGE -o blocksize=N` uses N instead.
+### Block size
+
+Every linuxfs volume, however it is mounted, has macFUSE's `blocksize` at 4096, and lklfuse tells the Mac to read and write
+64 KiB at a time (`stat -f %k` says 65536 for every file), so a large file moves in few requests. A volume's capacity and
+free space (`df`, Finder) and a file's size on disk (`du`) are the filesystem's own.
+
+`linuxfs mount IMAGE -o blocksize=N` refuses an N over 4096, however it is written, because it corrupts files. macFUSE's
+kernel extension divides each request's offset by its blocksize and drops the remainder. A read or write that begins inside a
+larger block goes to the block's start, and nothing reports an error.
+
+**linuxfs 6.12.0.20260928-mavericks.4 (November 30, 2026, US time) to 6.18.0.20261220-mavericks.8 mounted every volume with
+`blocksize=65536`, so they had this fault.** Writing a whole new file from its start, or reading one whole, was right in the
+tests' traces. Changing part of a file already on the disk, or reading from its middle, could go wrong: databases, disk
+images, archives updated in place. For a file changed on a linuxfs volume by one of those versions, or copied off one:
+
+1. Read it again with this version, or on Linux. A file that only read wrong is still right on the disk.
+2. If it is wrong there too, restore it from a backup. The bytes written to the wrong place cannot be put back.
+
+What was measured, with macFUSE 5.5.0-mavericks.33 on 10.9.5 (`tests/data-integrity.sh` on disk images mounted
+by `linuxfs mount`; each filesystem has about 150 test files and names):
+
+| | `blocksize=65536` (before) | `blocksize=4096` alone | now |
+| --- | --- | --- | --- |
+| A read of 4096 bytes at 20480 reaches lklfuse at | 0 | 20480 | 20480 |
+| Entries wrong after a remount, on each of eight filesystems | 102 or 103 | 0 | 0 |
+| ext4: write, MiB/s (three runs) | 219, 232, 237 | 31, 38, 41 | 190, 193, 207 |
+| ext4: read, MiB/s (three runs) | 371, 391, 441 | 56, 82, 126 | 370, 383, 393 |
+
+One thing is still open: in a test, a file renamed on NTFS was not whole on the disk 30 seconds later, though the program had asked
+for that with `fsync`; after 45 seconds it was. Eject a Windows disk before unplugging it.
 
 ## Erase formatters
 

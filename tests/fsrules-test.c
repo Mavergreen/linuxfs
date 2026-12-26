@@ -442,15 +442,15 @@ int main(int argc, char **argv)
 	{
 		/* spec: tools/fsrules.h fsrules_root_opts -- root's -o for mount_macfuse, never cut; the longest it can be (a
 		 * 32-character BSD name, the most fsrules_valid_bsd takes, a 255-byte volname, owners, rdonly, the longest fstypename
-		 * and fssubtype) fits FSRULES_OPTS_MAX, and would not have fitted the 400 bytes before blocksize=65536 */
+		 * and fssubtype) fits FSRULES_OPTS_MAX, and would not have fitted 400 bytes */
 		char o[FSRULES_OPTS_MAX + 1], vol[256], bsd[] = "disk123456789012345678901234s567";
 		size_t i, worst = 0;
 
 		is(fsrules_root_opts(o, sizeof o, fsrules_name("ext4"), "NAME", "disk1", 0, 0), 0, "root's options for an ext4 disk fit");
-		iss(o, "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/disk1,noappledouble,blocksize=65536,fstypename=ext4,fssubtype=7",
-		    "root's options: allow_other, nosuid, nodev, the names, noappledouble, blocksize=65536, the type last");
+		iss(o, "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/disk1,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7",
+		    "root's options: allow_other, nosuid, nodev, the names, noappledouble, blocksize=4096, the type last");
 		is(fsrules_root_opts(o, sizeof o, fsrules_name("ntfs"), "W", "disk2s1", 1, 1), 0, "with owners and rdonly they fit");
-		iss(o, "allow_other,nosuid,nodev,default_permissions,local,volname=W,fsname=/dev/disk2s1,noappledouble,blocksize=65536,fstypename=ntfs,fssubtype=8,rdonly",
+		iss(o, "allow_other,nosuid,nodev,default_permissions,local,volname=W,fsname=/dev/disk2s1,noappledouble,blocksize=4096,fstypename=ntfs,fssubtype=8,rdonly",
 		    "owners adds default_permissions; rdonly comes last");
 		is(fsrules_valid_bsd(bsd) && strlen(bsd) == 32, 1, "the worst case's BSD name is valid and 32 characters");
 		memset(vol, 'a', 255);

@@ -1,0 +1,37 @@
+lklfuse: on Darwin every file's st_blksize is 64 KiB
+
+macFUSE cuts each read and write of a file to the st_blksize getattr gives it. ext4's is 4 KiB, so a 1 MiB file was 256
+requests; with 64 KiB it is 16. linuxfs had macFUSE's blocksize=65536 for that, but macFUSE drops an offset's remainder by
+its blocksize, so a read or write that began inside a 64 KiB block went to the block's start. This leaves the blocksize at
+4096, the page size, below which no request begins.
+
+One number for every filesystem: the filesystem's own can be a whole stripe on XFS, or a cluster on NTFS and exFAT. st_blocks
+(du) counts 512 bytes and statfs (df) has its own sizes, so neither changes.
+
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -1539,6 +1539,12 @@
+ }
+ #endif
+ 
++#ifdef __APPLE__
++/* macFUSE cuts a file's reads and writes to its st_blksize, and tells programs the same number as the size to read and
++ * write in. The filesystem's own (4 KiB as a rule; a cluster on NTFS and exFAT) would make 256 requests of 1 MiB. */
++#define LKLFUSE_BLKSIZE 65536
++#endif
++
+ static void lklfuse_xlat_stat(const struct lkl_stat *in, struct stat *st)
+ {
+ 	st->st_dev = in->st_dev;
+@@ -1549,7 +1555,11 @@
+ 	st->st_gid = in->st_gid;
+ 	st->st_rdev = in->st_rdev;
+ 	st->st_size = in->st_size;
++#ifdef LKLFUSE_BLKSIZE
++	st->st_blksize = LKLFUSE_BLKSIZE;
++#else
+ 	st->st_blksize = in->st_blksize;
++#endif
+ 	st->st_blocks = in->st_blocks;
+ 	st->st_atim.tv_sec = in->lkl_st_atime;
+ 	st->st_atim.tv_nsec = in->st_atime_nsec;

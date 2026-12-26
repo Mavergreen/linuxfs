@@ -1,0 +1,1 @@
+Fixed: since November 30, changing part of a file or reading its middle could save or return wrong data. Check files changed on or copied from linuxfs volumes since.

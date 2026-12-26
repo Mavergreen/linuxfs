@@ -931,6 +931,7 @@ static void volicon_tests(void)
 	is(S_ISREG(st.st_mode), 1, "volicon: a regular file");
 	is((int)(st.st_mode & 07777), 0644, "volicon: 0644: its owner may replace it (making a real one), never write its bytes");
 	is((int)st.st_size, (int)sizeof(icon), "volicon: its size is the icon file's");
+	is((int)st.st_blksize, 65536, "volicon: read 64 KiB at a time (patch 0026)");
 	is((int)st.st_nlink, 1, "volicon: one link");
 	is((int)st.st_uid, (int)root.st_uid, "volicon: its owner is the root's (mapped as every other file)");
 	is((int)st.st_gid, (int)root.st_gid, "volicon: its group is the root's");
@@ -2046,6 +2047,28 @@ int main(int argc, char **argv)
 	}
 #endif
 	is(lklfuse_getattr("/missing", &(struct stat){ 0 }, NULL), -ENOENT, "getattr on a missing file: ENOENT");
+	/* patch 0026: macFUSE cuts requests to st_blksize; du's st_blocks and df's statfs stay the filesystem's */
+	{
+		struct fuse_file_info bfi = { .flags = O_RDWR };
+		struct statvfs vfs;
+		struct lkl_stat own;
+		struct stat st;
+
+		is(lklfuse_create("/blksize", 0644, &bfi), 0, "blksize: a file");
+		is(lklfuse_write("/blksize", "x", 1, 0, &bfi), 1, "blksize: of one byte");
+		is(lklfuse_fsync("/blksize", 0, &bfi), 0, "blksize: on the disk");
+		is(lkl_sys_lstat("/blksize", &own) == 0 && own.st_blksize > 0 && own.st_blksize <= 4096 && own.st_blocks > 0, 1, "blksize: ext4's own is at most 4096");
+#ifdef __APPLE__
+		is(lklfuse_getattr("/blksize", &st, NULL) == 0 && st.st_blksize == 65536, 1, "blksize: st_blksize is 65536 by path");
+		is(lklfuse_getattr(NULL, &st, &bfi) == 0 && st.st_blksize == 65536, 1, "blksize: and by the open file");
+#else
+		is(lklfuse_getattr("/blksize", &st, NULL) == 0 && st.st_blksize == (blksize_t)own.st_blksize, 1, "blksize: st_blksize is the filesystem's own");
+#endif
+		is((int)st.st_blocks, (int)own.st_blocks, "blksize: st_blocks is the filesystem's own");
+		is(lklfuse_statfs("/", &vfs) == 0 && vfs.f_bsize <= 4096 && vfs.f_frsize <= 4096, 1, "blksize: and so are statfs's sizes");
+		is(lklfuse_release("/blksize", &bfi), 0, "blksize: closed");
+		is(lklfuse_unlink("/blksize"), 0, "blksize: removed");
+	}
 	is(lklfuse_getxattr("/", "user.none", NULL, 0), -HOST_ENOATTR, "getxattr of a missing xattr: ENOATTR");
 #ifdef __APPLE__
 	/* patch 0013: a Mac name is stored as user.N, so com.apple.* no longer fails (it was EPERM through macFUSE) */

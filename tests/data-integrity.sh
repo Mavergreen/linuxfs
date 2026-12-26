@@ -38,7 +38,7 @@ fi
 LINUXFS_PREFIX=${LINUXFS_PREFIX:-/usr/local/mavergreen/linuxfs}; export LINUXFS_PREFIX
 L=$LINUXFS_PREFIX/bin/linuxfs
 [ -x "$L" ] || { echo "no $L -- skipping"; exit 77; }
-# platform: `linuxfs mount` on a mount point under the symlink /tmp waits for a mount that shows as /private/tmp, and times out
+# platform: 10.9 -- the mount table, which this script looks its mounts up in, has physical paths (/tmp is a symlink)
 SCRATCH=$(cd "${INTEGRITY_SCRATCH:-/private/tmp}" && pwd -P) || exit 1
 W=$(mktemp -d "$SCRATCH/linuxfs-integrity.XXXXXX") || exit 1
 # spec: cli/linuxfs LINUXFS_DOMAIN -- nothing of this user's linuxfs is read or written: no preferences, records, locks or logs
@@ -89,7 +89,7 @@ down() {
     i=$((i + 1)); [ $i -le 20 ] || { cat "$W/down"; return 1; }
     sleep 1
   done
-  ! mounted "$mp"
+  if mounted "$mp"; then return 1; fi
 }
 again() { down && up; }
 detach() {

@@ -507,7 +507,7 @@ names_log() {
   if test -f "$STUB/names-scanning"; then m=scanning; else m=exact; fi
   printf '%s\n' "lklfuse: mounting" "lklfuse: names: $m (stub)" > "$STUB/rootlogs/r$1.log"
   f=$(fs_of "$1") mp=$(field "$1" mp)
-  { echo "Nov 25 10:00:00 stubhost linuxfs-mount[9]: mount_$f: $1 on $mp: mount_macfuse -o allow_other,nosuid,nodev,local,volname=$(field "$1" vol),fsname=/dev/$1,noappledouble,fstypename=$f (pid 99)"
+  { echo "Nov 25 10:00:00 stubhost linuxfs-mount[9]: mount_$f: $1 on $mp: mount_macfuse -o allow_other,nosuid,nodev,local,volname=$(field "$1" vol),fsname=/dev/$1,noappledouble,blocksize=4096,fstypename=$f (pid 99)"
     test ! -f "$STUB/da-macfuse-failed" || echo "Nov 25 10:00:00 stubhost mount_macfuse[99]: mount_macfuse: failed to mount $mp@/dev/macfuse0: Operation not permitted"
     test ! -f "$STUB/da-owner-pseudo" || echo "Nov 25 10:00:00 stubhost diskarbitrationd[8]: created disk, id = $mp?owner=0"
     echo "Nov 25 10:00:00 stubhost linuxfs-mount[9]: mount_$f: $1 mounted on $mp by root, served by _linuxfs"; } >> "$PARITY_SYSLOG"
@@ -2819,9 +2819,17 @@ rm -rf "${T:?}/rs"; rm -f "${T:?}/rl.ps" "${T:?}/rl.ax" "${T:?}/rl.log"
 # spec: tests/smoke-mavericks.sh da_root_mount -- da_root_mount: root's mount_macfuse line must name this disk's fsname
 r=$( (eval "$(smoke_fn da_root_mount)"; mounted_by_root() { :; }
   mount() { echo "/dev/disk5 on /Volumes/x (macfuse_ext4, local, nodev, nosuid, synchronous)"; }
-  syslog_since() { echo "Nov 25 x[9]: mount_ext4: disk5 on /Volumes/x: mount_macfuse -o allow_other,nosuid,nodev,fsname=/dev/disk9 (pid 9)"; echo "Nov 25 x[9]: mount_ext4: disk5 mounted on /Volumes/x by root, served by _linuxfs"; }
+  syslog_since() { echo "Nov 25 x[9]: mount_ext4: disk5 on /Volumes/x: mount_macfuse -o allow_other,nosuid,nodev,fsname=/dev/disk9,noappledouble,blocksize=4096 (pid 9)"; echo "Nov 25 x[9]: mount_ext4: disk5 mounted on /Volumes/x by root, served by _linuxfs"; }
   da_root_mount /Volumes/x /dev/disk5 ext4 '5|head'; echo "rc $?") 2>&1)
 expect smoke_da_root_mount_fsname has "$r" "^rc 1$"
+# spec: tools/fsrules.c fsrules_root_opts -- and its blocksize: a larger one than 4096 sends requests to the wrong offset
+drmb() { (eval "$(smoke_fn da_root_mount)"; mounted_by_root() { :; }
+  mount() { echo "/dev/disk5 on /Volumes/x (macfuse_ext4, local, nodev, nosuid, synchronous)"; }
+  syslog_since() { echo "Nov 25 x[9]: mount_ext4: disk5 on /Volumes/x: mount_macfuse -o allow_other,nosuid,nodev,fsname=/dev/disk5,noappledouble$drmb_o,fstypename=ext4 (pid 9)"; echo "Nov 25 x[9]: mount_ext4: disk5 mounted on /Volumes/x by root, served by _linuxfs"; }
+  da_root_mount /Volumes/x /dev/disk5 ext4 '5|head') > /dev/null 2>&1; }
+drmb_o=,blocksize=4096; expect smoke_da_root_mount_blocksize drmb
+drmb_o=,blocksize=65536; expect smoke_da_root_mount_big_blocksize not drmb
+drmb_o=; expect smoke_da_root_mount_no_blocksize not drmb
 # spec: tests/smoke-mavericks.sh no_owner_pseudo -- no_owner_pseudo MP POS: system.log since POS has no "id = MP?owner=" (DiskArbitration's entry for a mount it cannot tie to a disk)
 nop() { (eval "$(smoke_fn no_owner_pseudo)"; syslog_since() { printf '%s\n' "$nop_l"; }; no_owner_pseudo '/Volumes/my data' '5|head') > /dev/null 2>&1; }
 nop_l='Nov 25 diskarbitrationd[8]: created disk, id = /dev/disk5'; expect smoke_no_owner_pseudo nop

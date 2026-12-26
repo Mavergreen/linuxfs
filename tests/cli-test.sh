@@ -956,15 +956,15 @@ FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o fstypename=zzz,fssubtype=99,sync > /de
 case $(last) in *fstypename=ext4,fssubtype=7*) case $(last) in *zzz*|*=99*) r=1 ;; *,sync[,\ ]*) r=0 ;; *) r=1 ;; esac ;; *) r=1 ;; esac
 ok $r "a user's -o fstypename/fssubtype is dropped, ours kept, other -o options kept (rc $rc: $(last))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
-# spec: cli/linuxfs cmd_mount -- a mount the CLI makes itself (an image, a device, da-mount's fallback to the user's own) reads in
-#       64 KiB blocks: blocksize=65536 on lklfuse's -o, once, for every filesystem; with root's channel none (root gave it to
-#       mount_macfuse); a user's own -o blocksize= stands alone, as a user's allow_other does
+# spec: cli/linuxfs cmd_mount -- a mount the CLI makes itself (an image, a device, da-mount's fallback to the user's own) says
+#       blocksize=4096 on lklfuse's -o, once, for every filesystem; with root's channel none (root gave it to mount_macfuse). A user's own
+#       smaller one stands alone; a larger one corrupts files, so in every spelling libfuse and macFUSE take it is refused, exit 2, and nothing starts
 for ft in ext4 exfat; do
   : > "$T/calls"
   FAKE_PROBE=$ft sh "$L" mount "$T/img" > /dev/null 2>&1; rc=$?
   c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize=')
-  case $c in *,blocksize=65536[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
-  ok $r "blocksize_$ft: an $ft image mounts with blocksize=65536, once (rc $rc: $c)"
+  case $c in *,blocksize=4096[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
+  ok $r "blocksize_$ft: an $ft image mounts with blocksize=4096, once (rc $rc: $c)"
   sh "$L" unmount "$T/img" > /dev/null 2>&1
 done
 : > "$T/calls"
@@ -973,26 +973,44 @@ done
 case $(last) in *type=ext4*) case $(last) in *blocksize=*) r=1 ;; *) r=0 ;; esac ;; *) r=1 ;; esac
 ok $r "blocksize_root_channel: with root's channel there is no blocksize on lklfuse's -o (rc $rc: $(last))"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
+for bv in 4096 512; do
+  : > "$T/calls"
+  FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o sync,blocksize=$bv > /dev/null 2>&1; rc=$?
+  c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize')
+  case $c in *,sync,blocksize=$bv[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
+  ok $r "blocksize_user_$bv: the user's -o blocksize=$bv is taken, and stands alone (rc $rc: $c)"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1
+done
+big() { # WHAT ARGS...: refused, saying why, with no lklfuse, no probe and no mount point made
+  bw=$1; shift; : > "$T/calls"; : > "$T/probecalls"; out=$(FAKE_PROBE=ext4 sh "$L" mount "$T/img" "$@" 2>&1); rc=$?
+  [ $rc -eq 2 ] && echo "$out" | grep -q 'blocksize takes a number up to 4096.*corrupts files' && [ ! -s "$T/calls" ] && [ ! -s "$T/probecalls" ] && [ ! -e "$T/Volumes/my data" ]
+  ok $? "blocksize_refused: $bw (rc $rc: $out)"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1
+}
+for bv in 65536 8192 4097 04096 +65536 ' 65536' -1 0 0x10000 64k 4096.5 4294971392 99999999999999999999 ''; do big "blocksize='$bv'" -o "blocksize=$bv"; done
+big "a bare blocksize" -o blocksize
+big "in a list" -o sync,blocksize=65536,noatime
+big "after a good one" -o blocksize=4096,blocksize=65536
+big "in the second -o" -o sync -o blocksize=65536
+big "beside --ro" --ro -o blocksize=65536
+big "an escaped letter" -o 'b\locksize=65536'
+big "an octal letter" -o '\142locksize=65536'
+big "an escaped =" -o 'blocksize\=65536'
+big "an octal digit" -o 'blocksize=\066\065536'
+big "after a newline" -o "sync
+,blocksize=65536"
 : > "$T/calls"
-FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o blocksize=131072,sync > /dev/null 2>&1; rc=$?
-c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize=')
-case $c in *,blocksize=131072,sync[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
-ok $r "blocksize_user: the user's -o blocksize=131072 stands alone, no blocksize=65536 beside it (rc $rc: $c)"
-sh "$L" unmount "$T/img" > /dev/null 2>&1
-# spec: cli/linuxfs cmd_mount -- a bare -o blocksize (no value) is the user's too: it stands alone, and macFUSE says what it makes of it
-: > "$T/calls"
-FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o blocksize,sync > /dev/null 2>&1; rc=$?
-c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize')
-case $c in *,blocksize,sync[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
-ok $r "blocksize_user_bare: the user's bare -o blocksize stands alone, no blocksize=65536 beside it (rc $rc: $c)"
+FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o 'xblocksize=65536,opts=a\,b' > /dev/null 2>&1; rc=$?
+case $(last) in *,blocksize=4096,*,xblocksize=65536,'opts=a\,b '*) r=0 ;; *) r=1 ;; esac
+ok $r "blocksize_other: another option that only ends in blocksize is passed on, as is an escaped comma (rc $rc: $(last))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
 # spec: cli/linuxfs cmd_mount -- da-mount through the opener without root's channel (the user's own DiskArbitration mount) is the
-#       CLI's own mount: blocksize=65536 on lklfuse's -o, once
+#       CLI's own mount: blocksize=4096 on lklfuse's -o, once
 : > "$T/calls"
 DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1; rc=$?
 c=$(grep "^open " "$T/calls" | grep -v -- --probe | tail -n 1); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize')
-case $c in *" /dev/fd/3 $T/dam") case $c in *,blocksize=65536[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac ;; *) r=1 ;; esac
-ok $r "blocksize_da_mount: da-mount through the opener, no root's channel, passes blocksize=65536 once (rc $rc: $c)"
+case $c in *" /dev/fd/3 $T/dam") case $c in *,blocksize=4096[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac ;; *) r=1 ;; esac
+ok $r "blocksize_da_mount: da-mount through the opener, no root's channel, passes blocksize=4096 once (rc $rc: $c)"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
 # spec: cli/linuxfs share_opt, cmd_mount -- SHARE_OPT is passed on lklfuse's -o only when macFUSE lets this user share
 #       (tunables.allow_other is 1, or the process's own groups, linuxfs-probe --groups, hold tunables.admin_group; never id -G), and only on the CLI's own path: not with root's
