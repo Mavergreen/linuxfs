@@ -365,7 +365,7 @@ jobs:
               elif sh tests/lib/check-fs.sh "$fs" "$img"; then echo "ok - $img is clean ($fs)"
               else echo "not ok - $img is not clean ($fs)"; rc=1; fi
             done
-            for name in erase-gpt-ext4 erase-gpt-ntfs erase-gpt-f2fs erase-gpt-btrfs erase-gpt-apfs erase-mbr-ext4 erase-mbr-ntfs erase-mbr-f2fs erase-mbr-btrfs erase-apm-ext4 erase-apm-ntfs erase-apm-f2fs erase-apm-btrfs erase-whole-ext4 erase-whole-ntfs erase-whole-f2fs erase-whole-btrfs erase-reformat-hfs-ext4 erase-reformat-hfs-ntfs erase-reformat-hfs-f2fs erase-reformat-hfs-btrfs erase-reformat-hfs-apfs erase-reformat-fat32-ext4 erase-reformat-fat32-ntfs erase-reformat-fat32-f2fs erase-reformat-fat32-btrfs erase-reformat-fat32-apfs erase-reformat-btrfs-ext4 erase-reformat-btrfs-ntfs erase-reformat-btrfs-f2fs; do
+            for name in erase-gpt-ext4 erase-gpt-ntfs erase-gpt-f2fs erase-gpt-xfs erase-gpt-btrfs erase-gpt-apfs erase-mbr-ext4 erase-mbr-ntfs erase-mbr-f2fs erase-mbr-xfs erase-mbr-btrfs erase-apm-ext4 erase-apm-ntfs erase-apm-f2fs erase-apm-xfs erase-apm-btrfs erase-whole-ext4 erase-whole-ntfs erase-whole-f2fs erase-whole-xfs erase-whole-btrfs erase-reformat-hfs-ext4 erase-reformat-hfs-ntfs erase-reformat-hfs-f2fs erase-reformat-hfs-xfs erase-reformat-hfs-btrfs erase-reformat-hfs-apfs erase-reformat-fat32-ext4 erase-reformat-fat32-ntfs erase-reformat-fat32-f2fs erase-reformat-fat32-xfs erase-reformat-fat32-btrfs erase-reformat-fat32-apfs erase-reformat-btrfs-ext4 erase-reformat-btrfs-ntfs erase-reformat-btrfs-f2fs erase-reformat-btrfs-xfs; do
               fs=${name##*-} gz=$1/$name.img.gz img=$1/$name.img
               if [ ! -f "$gz" ]; then echo "not ok - $gz: the guest returned no such image"; rc=1; continue; fi
               if ! gzip -dc "$gz" > "$img"; then echo "not ok - $gz: decompression failed"; rm -f "$img"; rc=1; continue; fi
@@ -394,3 +394,20 @@ jobs:
             #       file already uses (user.N, the netatalk blob, the fruit streams), or the volume scheme for a new file
             sh tests/lib/check-xattrs.sh "$1" || rc=1
             exit $rc' _ "$d"
+      # spec: tests/lib/xfs-kernel-mount.sh -- the runner's own Linux kernel mounts the XFS volumes Erase made, reads the file the Mac wrote,
+      #       writes one, and xfs_repair -n is clean afterwards
+      - name: This Linux kernel mounts the XFS volumes the guest erased
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/after" rc=0
+          for c in gpt mbr apm whole; do
+            f="$d/erase-$c-xfs.img"
+            if [ ! -f "$f.gz" ]; then echo "not ok - $f.gz: the guest returned no such image"; rc=1; continue; fi
+            gzip -dc "$f.gz" > "$f"
+            if sudo sh tests/lib/xfs-kernel-mount.sh "$f" &&
+               LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/check-fs.sh xfs "$f"; then echo "ok - $f mounts read-write in Linux $(uname -r) and is clean after"
+            else echo "not ok - $f in Linux $(uname -r)"; sudo dmesg | tail -n 20; rc=1; fi
+            rm -f "$f"
+          done
+          exit $rc

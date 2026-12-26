@@ -229,6 +229,7 @@ fs_pers() {
     ext4) echo ext4 ;;
     ntfs) echo NTFS-linuxfs ;;
     f2fs) echo F2FS ;;
+    xfs) echo XFS ;;
     btrfs) echo btrfs ;;
     apfs) echo APFS ;;
     *) return 1 ;;
@@ -240,6 +241,7 @@ fs_cli_label() {
     ext4) echo ERASEEXT4 ;;
     ntfs) echo ERASENTFS ;;
     f2fs) echo ERASEF2FS ;;
+    xfs) echo ERASEXFS ;;
     btrfs) echo ERASEBTRFS ;;
     apfs) echo ERASEAPFS ;;
     *) return 1 ;;
@@ -249,6 +251,7 @@ fs_cli_label() {
 fs_gui_label() {
   case "$1" in
     ext4) echo 'my backup' ;;
+    xfs) echo 'My Backup' ;;   # spec: tools/fsrules.c -- 12 bytes at most
     ntfs|f2fs|btrfs|apfs) echo 'My Backup Drive' ;;
     *) return 1 ;;
   esac
@@ -257,6 +260,7 @@ fs_gui_label() {
 fs_whole_label() {
   case "$1" in
     ext4) echo 'my backup' ;;
+    xfs) echo 'My Backup' ;;   # spec: tools/fsrules.c -- 12 bytes at most
     ntfs|f2fs|btrfs) echo 'My Backup Drive' ;;
     *) return 1 ;;
   esac
@@ -267,6 +271,7 @@ fs_menu_name() {
     ext4) echo 'Linux ext4 (linuxfs)' ;;
     ntfs) echo 'Windows NTFS (linuxfs)' ;;
     f2fs) echo 'Linux F2FS (linuxfs)' ;;
+    xfs) echo 'Linux XFS (linuxfs)' ;;
     btrfs) echo 'Linux btrfs (linuxfs)' ;;
     apfs) echo 'APFS (linuxfs)' ;;
     *) return 1 ;;
@@ -275,7 +280,7 @@ fs_menu_name() {
 
 fs_supports_rw() {
   case "$1" in
-    ext4|ntfs|f2fs|btrfs|apfs) echo yes ;;   # spec: tools/fsrules.c fsrules_default_prefs -- APFSWrite is on by default
+    ext4|ntfs|f2fs|xfs|btrfs|apfs) echo yes ;;   # spec: tools/fsrules.c fsrules_default_prefs -- APFSWrite is on by default
     *) return 1 ;;
   esac
 }
@@ -1317,7 +1322,7 @@ OSA
 
   du_write_scripts || { notok "Disk Utility + MIP: cannot write the AppleScripts under $W"; return 0; }
   rg_image=${SCRATCH##*/}
-  for rg_fs in ext4 ntfs f2fs btrfs apfs; do
+  for rg_fs in ext4 ntfs f2fs xfs btrfs apfs; do
     rg_want=$(fs_gui_label "$rg_fs")
     rg_menu=$(fs_menu_name "$rg_fs")
     if [ -n "$du_abort" ]; then
@@ -1550,10 +1555,10 @@ mounted_refusal_pattern() {
 }
 
 run_safety_refusals() {
-  for sf_fs in ext4 ntfs f2fs btrfs apfs; do
+  for sf_fs in ext4 ntfs f2fs xfs btrfs apfs; do
     check "safety refusal ($sf_fs): formatting root volume / ($root_bsd) refused" expect_refusal_unwritten root_fingerprint "$sf_fs" "$root_bsd" "$(mounted_refusal_pattern 'overlaps startup volume' "$sf_fs")"
   done
-  for sf_fs in ext4 ntfs f2fs btrfs; do
+  for sf_fs in ext4 ntfs f2fs xfs btrfs; do
     check "safety refusal ($sf_fs): formatting whole boot disk ($root_whole) refused" expect_refusal_unwritten disk_fingerprint "$sf_fs" "$root_whole" "overlaps startup volume"
   done
   check "safety refusal (apfs): whole boot disk ($root_whole) rejected by wrapper" sh -c '
@@ -1574,7 +1579,7 @@ run_safety_refusals() {
   #           probes only HFS there, and linuxfs refuses Apple partition types), so the sibling is FAT32 (GPT Basic Data);
   #           a local 10.9.5 disk image showed diskutil mount re-probing a Basic Data slice rewritten in place
   # spec: build/fs-bundles.sh FSFormatMinimumSize -- MountedPart is over every minimum, so a refusal there is for being mounted
-  check "safety refusal: create 2-partition GPT scratch disk" bounded 1200 diskutil partitionDisk "/dev/$disk2" GPT JHFS+ MountedPart 300m "MS-DOS FAT32" DATAPART R
+  check "safety refusal: create 2-partition GPT scratch disk" bounded 1200 diskutil partitionDisk "/dev/$disk2" GPT JHFS+ MountedPart 330m "MS-DOS FAT32" DATAPART R
   sf_mnt_dev=$(part_by_name "$disk2" MountedPart)
   sf_data_dev=$(part_by_name "$disk2" DATAPART)
   if [ -z "$sf_mnt_dev" ] || [ -z "$sf_data_dev" ]; then
@@ -1596,7 +1601,7 @@ run_safety_refusals() {
     return 0
   fi
 
-  for sf_fs in ext4 ntfs f2fs btrfs apfs; do
+  for sf_fs in ext4 ntfs f2fs xfs btrfs apfs; do
     check "safety refusal ($sf_fs): formatting mounted partition ($sf_mnt_dev) refused" expect_refusal_unwritten slice_fingerprint "$sf_fs" "$sf_mnt_dev" "$(mounted_refusal_pattern mounted "$sf_fs")"
   done
   check "safety refusal: mounted sibling marker file remained intact" sh -c '[ "$(cat "$1")" = keep-mounted ]' _ "$sf_mnt_mp/keep.txt"
@@ -1870,6 +1875,27 @@ run_apfs_rename_reattach() {
     { echo "attached again, the volume is named '$ar_name' on '$ar_mp', not APFSAFTER"; return 1; }
 }
 
+# spec: docs/DETAILS.md "First Aid" -- an XFS bundle has no First Aid keys: what diskutil says is shown (a settle note), and is never that
+#       the volume was found OK; the volume is mounted afterwards
+run_xfs_no_first_aid() {
+  attach_nomount "$SCRATCH" || return 1
+  xn_rc=0
+  if ! bounded 1200 diskutil eraseDisk XFS XFSNOFSCK GPT "/dev/$disk" || ! xn_part=$(data_part_of "$disk") || ! da_wait_dev "$xn_part" 300; then
+    echo "cannot make a mounted XFS volume"; xn_rc=1
+  else
+    for xn_verb in verifyVolume repairVolume; do
+      xn_v=0
+      bounded 3000 diskutil "$xn_verb" "/dev/$xn_part" > "$W/xfs-fa.out" 2>&1 || xn_v=$?
+      echo "# diskutil $xn_verb on XFS: rc=$xn_v $(tr '\n' ' ' < "$W/xfs-fa.out")" >> "$(settle_notes_file)"
+      ! grep -qi 'appears to be OK' "$W/xfs-fa.out" || { cat "$W/xfs-fa.out"; xn_rc=1; }
+    done
+    da_wait_dev "$xn_part" 300 || xn_rc=1
+    unmount_clean "$xn_part" "$mp" || xn_rc=1
+  fi
+  cleanup_disk
+  return "$xn_rc"
+}
+
 rm -rf "$W"
 mkdir -p "$W" || exit 1
 CRASH0=$(crashes)
@@ -1896,7 +1922,7 @@ fi
 
 check "create ${SCRATCH_MB}m disposable raw scratch disk image" bounded 600 mkfile "${SCRATCH_MB}m" "$SCRATCH" || die "cannot create scratch image"
 
-for fs in ext4 ntfs f2fs btrfs apfs; do
+for fs in ext4 ntfs f2fs xfs btrfs apfs; do
   check "disk-image GPT ($fs): eraseDisk, auto-mount, rw/ro, export" run_scheme_case gpt image GPT "$fs" ""
 done
 if defaults write dev.mavergreen.linuxfs APFSWrite -bool false; then
@@ -1905,23 +1931,23 @@ if defaults write dev.mavergreen.linuxfs APFSWrite -bool false; then
 else
   notok "cannot set APFSWrite off"
 fi
-for fs in ext4 ntfs f2fs btrfs; do
+for fs in ext4 ntfs f2fs xfs btrfs; do
   check "disk-image MBR ($fs): eraseDisk, auto-mount, rw, export" run_scheme_case mbr image MBR "$fs" ""
 done
-for fs in ext4 ntfs f2fs btrfs; do
+for fs in ext4 ntfs f2fs xfs btrfs; do
   check "disk-image APM ($fs): eraseDisk, auto-mount, rw, export" run_scheme_case apm image APM "$fs" ""
 done
-for fs in ext4 ntfs f2fs btrfs; do
+for fs in ext4 ntfs f2fs xfs btrfs; do
   check "disk-image partitionless ($fs): format, auto-mount, rw, export" run_whole_case whole image "$fs" ""
 done
 check "disk-image partitionless (apfs): refused with exit 2" run_whole_apfs_refusal image ""
 
 for src in hfs fat32; do
-  for fs in ext4 ntfs f2fs btrfs apfs; do
+  for fs in ext4 ntfs f2fs xfs btrfs apfs; do
     check "disk-image reformat $src -> $fs: old files gone, auto-mount, rw/ro, export" run_reformat_case reformat image "$src" "$fs" ""
   done
 done
-for fs in ext4 ntfs f2fs; do
+for fs in ext4 ntfs f2fs xfs; do
   check "disk-image reformat btrfs -> $fs: old files gone, auto-mount, rw, export" run_reformat_case reformat image btrfs "$fs" ""
 done
 
@@ -1962,25 +1988,25 @@ if detect_usb_disk > "$W/usb-detect.log" 2>&1; then
     notok "virtual USB disk /dev/$usb_disk: size unreadable"
   else
     check "virtual-USB ioreg/diskutil reports USB protocol" sh -c '[ "$(diskutil info "/dev/$1" | sed -n "s/^ *Protocol: *//p" | sed "s/ *$//" | head -n 1)" = USB ]' _ "$usb_disk"
-    for fs in ext4 ntfs f2fs btrfs apfs; do
+    for fs in ext4 ntfs f2fs xfs btrfs apfs; do
       check "virtual-USB GPT ($fs): eraseDisk, auto-mount, rw/ro, export" usb_case run_scheme_case usb-gpt usb GPT "$fs" "$usb_disk"
     done
-    for fs in ext4 ntfs f2fs btrfs; do
+    for fs in ext4 ntfs f2fs xfs btrfs; do
       check "virtual-USB MBR ($fs): eraseDisk, auto-mount, rw, export" usb_case run_scheme_case usb-mbr usb MBR "$fs" "$usb_disk"
     done
-    for fs in ext4 ntfs f2fs btrfs; do
+    for fs in ext4 ntfs f2fs xfs btrfs; do
       check "virtual-USB APM ($fs): eraseDisk, auto-mount, rw, export" usb_case run_scheme_case usb-apm usb APM "$fs" "$usb_disk"
     done
-    for fs in ext4 ntfs f2fs btrfs; do
+    for fs in ext4 ntfs f2fs xfs btrfs; do
       check "virtual-USB partitionless ($fs): format, auto-mount, rw, export" usb_case run_whole_case usb-whole usb "$fs" "$usb_disk"
     done
     check "virtual-USB partitionless (apfs): refused with exit 2" usb_case run_whole_apfs_refusal usb "$usb_disk"
     for src in hfs fat32; do
-      for fs in ext4 ntfs f2fs btrfs apfs; do
+      for fs in ext4 ntfs f2fs xfs btrfs apfs; do
         check "virtual-USB reformat $src -> $fs: old files gone, auto-mount, rw/ro, export" usb_case run_reformat_case usb-reformat usb "$src" "$fs" "$usb_disk"
       done
     done
-    for fs in ext4 ntfs f2fs; do
+    for fs in ext4 ntfs f2fs xfs; do
       check "virtual-USB reformat btrfs -> $fs: old files gone, auto-mount, rw, export" usb_case run_reformat_case usb-reformat usb btrfs "$fs" "$usb_disk"
     done
   fi
@@ -2023,6 +2049,7 @@ if [ -n "${LINUXFS_FA_IMAGES:-}" ]; then
   run_first_aid_images "$LINUXFS_FA_IMAGES"
   run_first_aid_two_devices "$LINUXFS_FA_IMAGES"
 fi
+check "First Aid (xfs): XFS has no checker, and diskutil verifyVolume never says it is OK" run_xfs_no_first_aid
 check "APFS renamed and written to keeps its new name when attached again" run_apfs_rename_reattach
 
 run_safety_refusals
