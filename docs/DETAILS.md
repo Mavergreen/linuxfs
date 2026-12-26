@@ -427,9 +427,11 @@ Whatever `APFSWrite` and `NTFSTakeover` say, linuxfs mounts these read-only:
   Windows down with Fast Startup off, then connect the disk again. No `-o` option overrides any NTFS case.
 - NTFS that Windows has not let go of. `hiberfil.sys` is only on the disk Windows is installed on, so for any disk the probe also
   reads the two restart pages of the volume's journal, `$LogFile`, before anything is written, and takes the newer one, as
-  ntfs-3g does. Version 2.0 there means read-only: by ntfs-3g's source, Windows 8 and later write it while they have the
-  volume mounted, so a hibernated Windows or a plain unplug leaves it. Version 1.1 and an empty journal are fine. UNVERIFIED: that ejecting the
-  disk or a full shutdown puts 1.1 back, which is what the advice to connect it to Windows and eject it rests on.
+  ntfs-3g does. Version 2.0 there means read-only: Windows 8 and later (by ntfs-3g's source) write it while they have the
+  volume mounted, so a hibernated Windows or a plain unplug leaves it. Version 1.1 and an empty journal are fine: Windows puts 1.1 back when it
+  lets go. Measured on Windows Server 2022 and 2025 (GitHub run 51989011741), on disk images Windows itself formatted: both restart
+  pages were 2.0 while a volume was in use, with no dirty mark, and 1.1 after Explorer's Eject, `mountvol /p`, `Dismount-DiskImage` or
+  setting the disk offline. UNVERIFIED: a hibernated Windows, a full shutdown, and a real USB stick.
   A journal that cannot be read, or that has a damaged restart page or one of another version, means read-only too. That is stricter than
   ntfs-3g, which makes do with one good page. `mkntfs`, ntfs-3g and ntfs3 leave the journal empty (all `0xff`). So does
   an lklfuse killed while it writes, as measured by `tests/gate0b-linux.sh`; the volume is then read-only for its dirty mark. With
