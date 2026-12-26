@@ -2,6 +2,7 @@
  * IOF_FILE: the file watched. IOF_OP (read or write) of any byte of [IOF_OFF, IOF_OFF + IOF_LEN) in it fails with EIO, IOF_COUNT
  * times (0: every time), after IOF_SKIP of them went ahead; IOF_OP fsync fails its fsyncs,
  * and ioctl its DKIOCSYNCHRONIZECACHEs (on a regular file one that is let through is ENOTTY). IOF_ERRNO: the number to fail with, not EIO's.
+ * IOF_SWALLOW: its writes are logged but not made, and its reads are zeros, so a small file can claim any size.
  * IOF_OP close closes it and says it failed. IOF_BLOCK: the sector size the file claims, as a disk does (DKIOCGETBLOCKSIZE). IOF_LOG gets "failed read|write|fsync|ioctl|close OFF LEN", "write OFF LEN in" for a write there that went ahead, and
  * "open rw" for each read-write open of it. IOF_OPENS: opens of it after that many fail with EBUSY, logged "failed open". IOF_PROC makes libproc's scan fail part-way: list (the second proc_listallpids), fds
  * (a second PROC_PIDLISTFDS) or fd (a proc_pidfdinfo). */
@@ -68,10 +69,41 @@ static int fails(const char *op, int fd, long long off, long long len)
 	return 0;
 }
 
-static ssize_t my_pread(int fd, void *b, size_t n, off_t o) { return fails("read", fd, o, (long long)n) ? -1 : pread(fd, b, n, o); }
-static ssize_t my_pwrite(int fd, const void *b, size_t n, off_t o) { return fails("write", fd, o, (long long)n) ? -1 : pwrite(fd, b, n, o); }
-static ssize_t my_read(int fd, void *b, size_t n) { return fails("read", fd, lseek(fd, 0, SEEK_CUR), (long long)n) ? -1 : read(fd, b, n); }
-static ssize_t my_write(int fd, const void *b, size_t n) { return fails("write", fd, lseek(fd, 0, SEEK_CUR), (long long)n) ? -1 : write(fd, b, n); }
+static int swallows(int fd)
+{
+	return getenv("IOF_SWALLOW") && watched(fd);
+}
+
+static ssize_t my_pread(int fd, void *b, size_t n, off_t o)
+{
+	if (fails("read", fd, o, (long long)n))
+		return -1;
+	if (!swallows(fd))
+		return pread(fd, b, n, o);
+	memset(b, 0, n);
+	return (ssize_t)n;
+}
+
+static ssize_t my_pwrite(int fd, const void *b, size_t n, off_t o) { return fails("write", fd, o, (long long)n) ? -1 : swallows(fd) ? (ssize_t)n : pwrite(fd, b, n, o); }
+static ssize_t my_read(int fd, void *b, size_t n)
+{
+	if (fails("read", fd, lseek(fd, 0, SEEK_CUR), (long long)n))
+		return -1;
+	if (!swallows(fd))
+		return read(fd, b, n);
+	memset(b, 0, n);
+	return lseek(fd, (off_t)n, SEEK_CUR) < 0 ? -1 : (ssize_t)n;
+}
+
+static ssize_t my_write(int fd, const void *b, size_t n)
+{
+	if (fails("write", fd, lseek(fd, 0, SEEK_CUR), (long long)n))
+		return -1;
+	if (!swallows(fd))
+		return write(fd, b, n);
+	return lseek(fd, (off_t)n, SEEK_CUR) < 0 ? -1 : (ssize_t)n;
+}
+
 static int my_fsync(int fd)
 {
 	const char *o = getenv("IOF_OFF");

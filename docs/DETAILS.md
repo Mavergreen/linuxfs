@@ -135,7 +135,8 @@ and Btrfs formatters (below), so an old Btrfs volume cannot outlive the format
 and be mounted in place of the new one.
 
 `mkntfs` too writes through the raw disk node, for the reason measured under XFS below: on the block node, writes to a
-disk that had gone away succeeded. linuxfs patches it to write whole sectors, to end at once with "the disk has read or
+disk that had gone away succeeded. linuxfs patches it to write whole sectors, and its log and
+bitmap 1 MiB at a time instead of 4 KiB, to end at once with "the disk has read or
 write errors" when a read, write, flush or close fails, and to end with the same `DKIOCSYNCHRONIZECACHE` as XFS, with the
 same exceptions (`tests/ntfs-format-test.sh` fails each call in turn). Unpatched, it exits 0 when its backup boot sector
 cannot be written.

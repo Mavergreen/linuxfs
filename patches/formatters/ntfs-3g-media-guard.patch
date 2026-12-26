@@ -278,6 +278,19 @@
  		ntfs_log_error("%s is not a block device.\n", vol->dev->d_name);
  		if (!opts.force) {
  			ntfs_log_error("Refusing to make a filesystem here!\n");
+@@ -3913,7 +3917,12 @@
+ 	ntfs_log_debug("g_lcn_bitmap_byte_size = %lld, allocated = %llu\n",
+ 			(long long)g_lcn_bitmap_byte_size,
+ 			(unsigned long long)i);
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++	/* Only $LogFile and $Bitmap are written from it; on a raw node each write waits for the disk, so not a page at a time */
++	g_dynamic_buf_size = 1 << 20;
++#else
+ 	g_dynamic_buf_size = mkntfs_get_page_size();
++#endif
+ 	g_dynamic_buf = (u8*)ntfs_calloc(g_dynamic_buf_size);
+ 	if (!g_dynamic_buf)
+ 		return FALSE;
 --- a/ntfsprogs/ntfsfix.c
 +++ b/ntfsprogs/ntfsfix.c
 @@ -1646,7 +1646,11 @@

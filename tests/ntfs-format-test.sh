@@ -23,12 +23,12 @@ IMG=$D/ntfs.img
 said() { tail -n 2 "$D/out" | tr '\n' ' '; }
 
 # spec: packaging/newfs-linuxfs -- mkntfs -Q -L LABEL, and -F because this is a file
-fault() { # OP SKIP SECTOR: format a blank image of SECTOR-byte sectors with the OP after SKIP others failing with EIO; log in $D/iof.log
+fault() { # OP SKIP SECTOR [SECTORS]: format a blank image of SECTOR-byte sectors (claiming SECTORS of them) with the OP after SKIP others failing with EIO; log in $D/iof.log
   : > "$D/iof.log"
   rm -f "$IMG"; perl -e 'open(F, ">", $ARGV[0]) && truncate(F, 16777216) or die "$!\n"' "$IMG" || exit 1
-  ( DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_FILE=$IMG IOF_OP=$1 IOF_OFF=0 IOF_LEN=999999999999 IOF_COUNT=1 IOF_SKIP=$2 IOF_LOG=$D/iof.log IOF_BLOCK=$3
+  ( DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_FILE=$IMG IOF_OP=$1 IOF_OFF=0 IOF_LEN=9000000000000000000 IOF_COUNT=1 IOF_SKIP=$2 IOF_LOG=$D/iof.log IOF_BLOCK=$3
     export DYLD_INSERT_LIBRARIES IOF_FILE IOF_OP IOF_OFF IOF_LEN IOF_COUNT IOF_SKIP IOF_LOG IOF_BLOCK
-    "$MKNTFS" -F -s "$3" -Q -L 'Café' "$IMG" > "$D/out" 2>&1 )
+    "$MKNTFS" -F -s "$3" -Q -L 'Café' "$IMG" ${4:-} > "$D/out" 2>&1 )
 }
 
 # spec: patches/formatters/ntfs-3g-media-guard.patch linuxfs_format_write -- a raw node takes whole sectors only
@@ -41,6 +41,21 @@ for sector in 512 4096; do
   sh "$ROOT/build/linux-host.sh" sh -c 'ntfsfix -n "$1" > "$2" 2>&1; r=$?; ntfslabel "$1" > "$3" 2>&1; exit $r' _ "$IMG" "$D/fix" "$D/label"; rc=$?
   ok $rc "$sector-byte sectors: Linux's ntfsfix -n finds it sound (rc $rc: $(tail -n 1 "$D/fix"))"
   grep -q '^Café$' "$D/label"; ok $? "$sector-byte sectors: and Linux reads its label ($(tail -n 1 "$D/label"))"
+done
+
+# spec: ntfsprogs/mkntfs.c mkntfs_initialize_rl_logfile -- from 12 GiB up the log is 64 MiB, and $Bitmap is 32 MiB for each TiB, written twice. On the raw
+#       node every write waits for the disk, so both go out 1 MiB at a time. The file is 16 MiB: the library swallows what is written
+for size in 12884905984:12GiB:64:200 1099511631872:1TiB:128:240; do
+  IFS=: read -r bytes what mib most <<ROW
+$size
+ROW
+  IOF_SWALLOW=1; export IOF_SWALLOW
+  fault none 0 512 $((bytes / 512)); rc=$?
+  unset IOF_SWALLOW
+  sum=$(awk -v end="$bytes" '/^write/ { n++; b += $3; if ($2 + $3 > end) past++; if ($2 + $3 == end) last++ } END { printf "%d %d %d %d", n, b / 1048576, past, last }' "$D/iof.log")
+  set -- $sum
+  [ $rc = 0 ] && [ "$1" -gt 0 ] && [ "$1" -le "$most" ] && [ "$2" -ge "$mib" ]; ok $? "$what: at least $mib MiB goes out in at most $most writes (rc $rc: $2 MiB in $1 writes)"
+  [ "$3" = 0 ] && [ "$4" = 1 ]; ok $? "$what: the backup boot sector ends the volume and nothing is written past it ($3 past, $4 at the end)"
 done
 
 # spec: patches/formatters/ntfs-3g-media-guard.patch linuxfs_io -- each read, write, flush, cache flush and close, one failed at a time:
