@@ -53,7 +53,7 @@ jobs:
           #       from the Mac and the fsck job's check-xattrs.sh to read back (tests/lib/xattr-images.sh)
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/xattr-images.sh "$d"
           mkdir -p "$RUNNER_TEMP/up"
-          for fs in ext4 btrfs xfs f2fs ntfs exfat apfs apfs-dataless apfs-volro; do gzip -c "$d/$fs.img" > "$RUNNER_TEMP/up/$fs.img.gz"; done
+          for fs in ext4 btrfs xfs f2fs ntfs exfat apfs apfs-dataless apfs-volro ntfs-hiber ntfs-hiberzero ntfs-hiberempty; do gzip -c "$d/$fs.img" > "$RUNNER_TEMP/up/$fs.img.gz"; done
           gzip -c "$d/ext4-names.img" > "$RUNNER_TEMP/up/ext4-names.img.gz"
           for l in slash ctl; do [ ! -f "$d/ext4-$l.img" ] || gzip -c "$d/ext4-$l.img" > "$RUNNER_TEMP/up/ext4-$l.img.gz"; done
           for s in ours netatalk fruit mixed; do gzip -c "$d/ext4-xa-$s.img" > "$RUNNER_TEMP/up/ext4-xa-$s.img.gz"; done
@@ -203,9 +203,9 @@ jobs:
     #       is inside those: census-a's 47 a busy census are in census_busy's worst (40 with them, census_worst_min), which moves only when busy
     #       may begin (by 27), never the 67 its step ends by; census-b has none;
     #       smoke, 90: no census, so no deadline: the smoke's own sections have no total bound, only each wait's own. It typically takes
-    #       about 13 (boot and installs 7, its own checks about 5, non-admin and before login about 1), and its 49 settles (14 CLI unmounts, 33
-    #       DiskArbitration unmounts and ejects, two partitions' second among them, one writer's 1, the non-admin's 1) add 49 x 10 = 490 s,
-    #       8.2, at their worst (each waits for a
+    #       about 13 (boot and installs 7, its own checks about 5, non-admin and before login about 1), and its 64 settles (19 CLI unmounts, 43
+    #       DiskArbitration unmounts and ejects, two partitions' second among them, one writer's 1, the non-admin's 1) add 64 x 10 = 640 s,
+    #       10.7, at their worst (each waits for a
     #       quiet second, so about 1.2 typically); census-a's 90 keeps as much of the old
     #       job's tolerance for a slow smoke (stalled attaches) as the matrix allows, and costs no wall time, which census-a sets anyway
     strategy:
@@ -359,7 +359,7 @@ jobs:
           done
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh -c '
             rc=0
-            for c in ext4:ext4 btrfs:btrfs xfs:xfs ntfs:ntfs exfat:exfat f2fs:f2fs ext4:da-ext4 btrfs:da-btrfs xfs:da-xfs ntfs:da-ntfs f2fs:da-f2fs ext4:da-ext4-noauto ntfs:da-ntfs-noauto ext4:da-ext4-ro ext4:login-ext4 ext4:census-ext4 ext4:da-ext4-names ext4:ext4-xa-ours ext4:ext4-xa-netatalk ext4:ext4-xa-fruit ext4:ext4-xa-mixed; do
+            for c in ext4:ext4 btrfs:btrfs xfs:xfs ntfs:ntfs exfat:exfat f2fs:f2fs ext4:da-ext4 btrfs:da-btrfs xfs:da-xfs ntfs:da-ntfs ntfs:da-ntfs-hiberzero ntfs:da-ntfs-hiberempty f2fs:da-f2fs ext4:da-ext4-noauto ntfs:da-ntfs-noauto ext4:da-ext4-ro ext4:login-ext4 ext4:census-ext4 ext4:da-ext4-names ext4:ext4-xa-ours ext4:ext4-xa-netatalk ext4:ext4-xa-fruit ext4:ext4-xa-mixed; do
               fs=${c%%:*} img=$1/${c#*:}.img
               if [ ! -f "$img" ]; then echo "not ok - $img: the guest returned no such image"; rc=1
               elif sh tests/lib/check-fs.sh "$fs" "$img"; then echo "ok - $img is clean ($fs)"

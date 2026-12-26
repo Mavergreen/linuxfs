@@ -31,7 +31,8 @@ mdpid= tp= wd= lastcg=
 cleanup() {
   for p in $mdpid $tp $wd; do kill "$p" 2>/dev/null; done
   test -z "$lastcg" || ! kill -0 -- "-$lastcg" 2>/dev/null || kill -9 -- "-$lastcg" 2>/dev/null
-  for d in $devs; do hdiutil detach -quiet "$d" 2>/dev/null || hdiutil detach -quiet -force "$d" 2>/dev/null; done; }
+  for d in $devs; do hdiutil detach -quiet "$d" 2>/dev/null || hdiutil detach -quiet -force "$d" 2>/dev/null; done
+  test -z "${passed:-}" || rm -f "$D"/*.img; }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 e=$(att ext4.img); b=$(att btrfs.img); t=$(att ntfs.img); g=$(att gpt2.img); devs="$e $b $t $g"
@@ -413,10 +414,23 @@ for v in 5.5.0-mavericks.1 5.5.0-mavericks.2 5.5.0-mavericks.10 5.6.0-mavericks.
 ln -sf "$MF/5.5.0-mavericks.2.plist" "$MF/link.plist"
 cp "$MF/5.5.0-mavericks.2.plist" "$MF/writable.plist"; chmod 664 "$MF/writable.plist"
 HELPER=/Library/Filesystems/macfuse.fs/Contents/Resources/mount_macfuse
+# spec: tools/fs.c hibernated -- a stand-in for the lklfuse that looks for a Windows session on an NTFS volume: it logs its arguments, how fd 3 is
+#       open (0: read-only) and which descriptors it has, then exits with hiber.rc (or hangs)
+cat > "$D/hiber-lklfuse" <<EOF
+#!/bin/sh
+echo "argv \$*" >> "$D/hiber.log"
+echo "fd3 \$(/usr/bin/perl -MFcntl -e 'open(F, "<&=3") or die; print fcntl(F, F_GETFL, 0) & 3')" >> "$D/hiber.log"
+for i in 4 5 6 7 8 9; do if eval "true >&\$i" 2> /dev/null; then echo "open \$i" >> "$D/hiber.log"; fi; done
+r=\$(cat "$D/hiber.rc" 2> /dev/null || echo 0)
+echo "pid \$\$" >> "$D/hiber.log"
+[ "\$r" != hang ] || exec sleep 60
+exit "\$r"
+EOF
+chmod 755 "$D/hiber-lklfuse"
 fplan() { # MANIFEST ARGS...: the drop build's plan with that macFUSE manifest (COMMFD's number as N)
   mf=$1; shift
   env -i LINUXFS_FS_TEST_USER=daemon LINUXFS_FS_TEST_VOLUMES="$V" LINUXFS_FS_TEST_LOCKDIR="$LK" LINUXFS_FS_TEST_MACFUSE="$mf" LINUXFS_FS_TEST_TRUST_ROOT="$D" LINUXFS_PREFS_USER="$D/none.plist" \
-    LINUXFS_PREFS_MACHINE="${MACHP:-$D/none2.plist}" ${FP_ENV:-} "$DM" "$@" > "$M/fplan.out"; frc=$?
+    LINUXFS_FS_TEST_LKLFUSE="$D/hiber-lklfuse" LINUXFS_PREFS_MACHINE="${MACHP:-$D/none2.plist}" ${FP_ENV:-} "$DM" "$@" > "$M/fplan.out"; frc=$?
   sed 's/^helper-env _FUSE_COMMFD=[0-9][0-9]*$/helper-env _FUSE_COMMFD=N/' "$M/fplan.out"; return $frc; }
 fwant() { # RW HELPER-OPTIONS DEV MNT [ARGV-FLAGS]: the plan root's mount must print
   rw=$1 hopts=$2 dv=$3 mn=$4; shift 4
@@ -690,13 +704,35 @@ frw() { # DEV WHAT [MACHINE-PREFS]: root's mount of DEV is read-write
   [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root mount plan: $2: read-write (rc $rc: $(diff "$M/plan" "$M/want" | head -4 | tr '\n' ';'))"
 }
 fro "$TD" "a dirty NTFS volume"
+rm -f "$D/hiber.log"
 frw "$T" "a clean NTFS volume"
+# spec: tools/fs.c hibernated -- before root mounts NTFS read-write, lklfuse (as _linuxfs) says whether Windows is hibernated on it: 10 is yes, and
+#       anything but 0 is taken so
+[ "$(grep -v '^pid' "$D/hiber.log" 2>/dev/null | tr '\n' '|')" = "argv -o type=ntfs3,hibercheck /dev/fd/3|fd3 0|" ]
+ok $? "hibernated: lklfuse is asked once, with the disk read-only on fd 3 and nothing else of root's ($(tr '\n' '|' < "$D/hiber.log" 2>/dev/null))"
+echo 10 > "$D/hiber.rc"; fro "$T" "an NTFS volume Windows is hibernated on"
+echo 1 > "$D/hiber.rc"; fro "$T" "an NTFS volume of which that cannot be told"
+echo hang > "$D/hiber.rc"; : > "$D/hiber.log"; s0=$(date +%s)
+FP_ENV=LINUXFS_FS_TEST_WAIT=1; fro "$T" "an NTFS volume whose check does not end in time"; FP_ENV=
+hbp=$(sed -n 's/^pid //p' "$D/hiber.log"); [ -n "$hbp" ] && ! kill -0 "$hbp" 2>/dev/null && [ $(( $(date +%s) - s0 )) -lt 10 ]; ok $? "hibernated: and the lklfuse that did not answer is gone (pid $hbp)"
+: > "$D/hiber.log"
+env -i LINUXFS_FS_TEST_USER=daemon LINUXFS_FS_TEST_VOLUMES="$V" LINUXFS_FS_TEST_LOCKDIR="$LK" LINUXFS_FS_TEST_MACFUSE="$F2" LINUXFS_FS_TEST_TRUST_ROOT="$D" LINUXFS_FS_TEST_LKLFUSE="$D/hiber-lklfuse" \
+  LINUXFS_PREFS_USER="$D/none.plist" LINUXFS_PREFS_MACHINE="$D/none2.plist" "$DM" "/dev/$T" "$V/NAME" > "$M/plan" 2>&1 & tp=$!
+i=0; until grep -q '^pid' "$D/hiber.log" || [ $i -gt 100 ]; do sleep 0.1; i=$((i + 1)); done
+s0=$(date +%s); kill -TERM "$tp"; wait "$tp"; rc=$?; tp=; hbp=$(sed -n 's/^pid //p' "$D/hiber.log")
+[ $rc = 1 ] && [ $(( $(date +%s) - s0 )) -lt 5 ] && [ -n "$hbp" ] && ! kill -0 "$hbp" 2>/dev/null && grep -q 'stopped by SIGTERM' "$M/plan" && ! grep -q '^argv' "$M/plan"
+ok $? "hibernated: SIGTERM while it looks ends the mount program (exit 1) and the lklfuse, and nothing is mounted (rc $rc: $(tr '\n' ';' < "$M/plan"))"
+echo 0 > "$D/hiber.rc"; FP_ENV=LINUXFS_FS_TEST_LKLFUSE=$D/no-lklfuse; fro "$T" "an NTFS volume with no lklfuse to ask"; FP_ENV=
+: > "$D/hiber.log"
 frw "$A" "APFS with no prefs: APFSWrite is on by default"
 fro "$A" "APFS with APFSWrite off" "$D/apfsoff.plist"
 fro "$AD" "an APFS volume linux-apfs-rw will not write (dataless snapshots), with no prefs"
 frw "$A" "APFS with APFSWrite" "$D/apfswrite.plist"
 ! grep -q 'rdonly\|^argv --ro$' "$M/plan" || false; ok $? "and with APFSWrite set the plan has no rdonly for mount_macfuse and no --ro for the CLI: root is authoritative, the CLI takes ro from it alone"
 fro "$E" "the ReadOnly preference" "$D/readonly.plist"
+fro "$T" "NTFS with the ReadOnly preference" "$D/readonly.plist"
+fro "$TD" "the dirty NTFS volume again"
+[ ! -s "$D/hiber.log" ]; ok $? "hibernated: nothing is looked for on APFS, on ext4, with ReadOnly on, or on a volume already dirty ($(tr '\n' '|' < "$D/hiber.log"))"
 MACHP=$D/apfswrite.plist fplan "$F2" "/dev/$AE" "$V/NAME" > "$M/plan" 2> "$M/plan.err"; rc=$?
 [ $rc = 1 ] && ! grep -q '^helper' "$M/plan" && ! grep -q '^argv' "$M/plan" && grep -q '^linuxfs-mount: refused: .*encrypted' "$M/plan.err"
 ok $? "root: an encrypted volume before login is refused, nothing run (rc $rc: $(tr '\n' ';' < "$M/plan.err"))"
@@ -1350,4 +1386,5 @@ ok $? "ntfsfix -n never opens the volume read-write, not even after its first mo
 rm -f "$D"/fa-*.img
 ! strings "$D/linuxfs-fs" | grep -qE 'LINUXFS_FS_TEST|unmount-attempt' || false; ok $? "the shipped build carries no LINUXFS_FS_TEST_* code and no unmount-attempt line"
 ! grep -q 'LINUXFS_FS_TEST' "$ROOT"/build/*.sh || false; ok $? "no build script defines LINUXFS_FS_TEST_DROP"
+[ $bad != 0 ] || passed=1
 echo "1..$n"; exit $bad

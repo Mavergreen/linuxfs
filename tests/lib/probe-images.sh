@@ -50,6 +50,14 @@ for lcn in struct.unpack_from('<QQ', b, 0x30):
     f.seek(off + v); f.write(struct.pack('<H', struct.unpack_from('<H', r, v)[0] | 1))
 EOP
 ntfsinfo -f -m ntfs-dirty.img 2>/dev/null | grep -q 'Volume Flags: .* DIRTY' || { echo "probe-images.sh: ntfs-dirty.img is not dirty" >&2; exit 1; }
+# spec: patches/lkl/0025-lklfuse-ntfs-hibercheck.patch -- NTFS volumes with a hiberfil.sys in the root and no dirty flag, as a Windows disk
+#       pulled after hibernation or Fast Startup has: its first bytes the hibernation signature (hiber); all zeroes (hiberzero),
+#       which ntfs-3g's ntfs_volume_check_hiberfile takes as no session; empty (hiberempty)
+{ printf hibr; head -c 65532 /dev/zero | tr '\0' s; } > hiber.sys; head -c 65536 /dev/zero > hiberzero.sys; : > hiberempty.sys
+for i in hiber hiberzero hiberempty; do
+  cp ntfs.img ntfs-$i.img; ntfscp -q ntfs-$i.img $i.sys hiberfil.sys; rm $i.sys
+  ! ntfsinfo -m ntfs-$i.img 2>/dev/null | grep 'Volume Flags' | grep -q DIRTY || { echo "probe-images.sh: ntfs-$i.img is dirty" >&2; exit 1; }
+done
 head -c 600 /dev/zero > short.img
 head -c 1100 ext4.img > ext4-cut.img
 head -c 1048576 /dev/zero > zero.img

@@ -1006,13 +1006,28 @@ ro_volume() {  # IMAGE-NAME FS PERSONALITY WHAT SAYS
   if check "$2, $4: linuxfs mount of the image file" bounded 1200 "$L" mount "$rv" "$rv_mp"; then
     check "$2, $4: and says why it is read-only ($5)" grep -q "$5" "$CK_LOG"
     check "$2, $4: it lists, and a write is refused" sh -c 'ls "$1" > /dev/null && ! ( echo x > "$1/c" ) 2> /dev/null && mount | grep -F " on $1 (" | grep -q read-only' _ "$rv_mp"
-    check "$2, $4: linuxfs unmount" bounded 600 "$L" unmount "$rv_mp"
+    check "$2, $4: linuxfs unmount, and lklfuse exits" unmount_and_wait "$rv" "$rv_mp"
   fi
   check "$2, $4: the image file's mount changed no byte of it" cmp "$W/ro-was.img" "$rv"
   rm -f "$rv" "$W/ro-was.img"
 }
 ro_volume apfs-dataless apfs APFS "dataless snapshots" "can only read this APFS volume"
 ro_volume apfs-volro apfs APFS "an unknown read-only-compatible feature" "can only read this APFS volume"
+# spec: tools/fs.c hibernated, cli/linuxfs hibernated -- an NTFS volume Windows is hibernated on, its dirty flag clear: read-only by both paths
+#       and not a byte changed; one whose hiberfil.sys is zeroes or empty mounts read-write, and Linux checks the first (the fsck job)
+defaults write dev.mavergreen.linuxfs NTFSTakeover -bool true
+ro_volume ntfs-hiber ntfs NTFS-linuxfs "Windows hibernated" "Windows hibernated or was not shut down"
+for h in hiberzero hiberempty; do
+  if gunzip -c "$IN/ntfs-$h.img.gz" > "$W/img/da-ntfs-$h.img"; then
+    da_cycle ntfs "$W/img/da-ntfs-$h.img" NTFS-linuxfs rw "raw, $h"
+    mkdir -p "$W/mnt/$h"
+    if check "ntfs, $h: linuxfs mount of the image file" bounded 1200 "$L" mount "$W/img/da-ntfs-$h.img" "$W/mnt/$h"; then
+      check "ntfs, $h: and it is read-write" sh -c 'echo x > "$1/cli-wrote" && test "$(cat "$1/cli-wrote")" = x' _ "$W/mnt/$h"
+      check "ntfs, $h: linuxfs unmount, and lklfuse exits" unmount_and_wait "$W/img/da-ntfs-$h.img" "$W/mnt/$h"
+    fi
+  else notok "ntfs: cannot unpack $IN/ntfs-$h.img.gz"; fi
+done
+defaults delete dev.mavergreen.linuxfs NTFSTakeover
 
 # spec: tests/parity-test.sh smoke_two_mounted -- one disk's two partitions mount side by side (tests/lib/twopart-images.sh's gpt2-ext4.img: ext4 "part
 #       one" and "part two"): the attach mounts both within 30 s, each root's and served by its own _linuxfs lklfuse, each

@@ -1,0 +1,152 @@
+lklfuse: -o hibercheck says whether Windows is hibernated on an NTFS volume
+
+Windows hibernated, or shut down with Fast Startup, keeps a session in hiberfil.sys that expects the volume as it
+left it, and may leave the volume not marked dirty. ntfs-3g refuses to write such a volume
+(ntfs_volume_check_hiberfile); ntfs3 does not look (no "hiber" in fs/ntfs3 of the pinned source). So before linuxfs
+mounts an NTFS volume read-write it runs lklfuse with this option, which mounts the volume read-only inside LKL, on a
+disk that is read-only to the kernel too, reads the first page of hiberfil.sys and exits, with no FUSE mount. A file
+that is there and cannot be read counts as hibernated. An empty one does not, unlike ntfs-3g's: it holds no session.
+
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -48,6 +48,7 @@
+ 	int ro;
+ 	int mb;
+ 	int nocase;
++	int hibercheck;
+ } lklfuse = {
+ 	.mb = 0,	/* lklfuse_default_mb() unless mb= says */
+ 	.passfd = -1,
+@@ -70,6 +71,7 @@
+ 	LKLFUSE_OPT("owner=%s", owner, 0),
+ 	LKLFUSE_OPT("tier2file=%s", tier2file, 0),
+ 	LKLFUSE_OPT("passfd=%d", passfd, 0),
++	LKLFUSE_OPT("hibercheck", hibercheck, 1),
+ #ifdef __APPLE__
+ 	LKLFUSE_OPT("nocase", nocase, 1),
+ #endif
+@@ -103,6 +105,8 @@
+ "    -o ro                  open block-device read-only\n"
+ "    -o tier2file=PATH      second device of an APFS Fusion container (/dev/fd/N: that descriptor)\n"
+ "    -o passfd=N            read an encrypted volume's password from descriptor N\n"
++"    -o hibercheck          with type=ntfs3: mount nothing, write nothing; exit 0 when no Windows is hibernated on\n"
++"                           the volume, 10 when one is, else (it cannot be told) another status\n"
+ #ifdef __APPLE__
+ "    -o nocase              tell macFUSE the volume is case-insensitive (else: case-sensitive)\n"
+ #endif
+@@ -3105,6 +3109,105 @@
+ }
+ #endif
+ 
++#define LKLFUSE_HIBERNATED 10	/* hibercheck's exit status: Windows is hibernated on the volume */
++#define LKLFUSE_HIBER_HEADER 4096
++
++/*
++ * Whether hiberfil.sys in the root of the NTFS volume mounted at MPOINT holds a Windows session, as ntfs-3g's
++ * ntfs_volume_check_hiberfile judges: its first page begins "hibr" or "HIBR", or the file is shorter than that page
++ * (Windows is hibernated on another partition). 0 when there is no such file, it is empty or its page begins otherwise;
++ * else 1, for a file that is there and cannot be read too.
++ */
++static int lklfuse_hibernated(const char *mpoint)
++{
++	static char page[LKLFUSE_HIBER_HEADER];
++	char path[64];
++	long fd, n = 0;
++	size_t got = 0;
++
++	snprintf(path, sizeof(path), "%s/hiberfil.sys", mpoint);
++	fd = lkl_sys_open(path, LKL_O_RDONLY | LKL_O_NOFOLLOW, 0);
++	if (fd == -LKL_ENOENT)
++		return 0;
++	if (fd < 0) {
++		fprintf(stderr, "hiberfil.sys cannot be opened (%s): taken as hibernated\n", lkl_strerror(fd));
++		return 1;
++	}
++	while (got < sizeof(page) && (n = lkl_sys_read(fd, page + got, sizeof(page) - got)) > 0)
++		got += n;
++	lkl_sys_close(fd);
++	if (n < 0) {
++		fprintf(stderr, "hiberfil.sys cannot be read (%s): taken as hibernated\n", lkl_strerror(n));
++		return 1;
++	}
++	if (got == 0)
++		return 0;
++	if (got < sizeof(page)) {
++		fprintf(stderr, "hiberfil.sys is only %zu bytes: Windows is hibernated on another partition\n", got);
++		return 1;
++	}
++	if (memcmp(page, "hibr", 4) == 0 || memcmp(page, "HIBR", 4) == 0) {
++		fprintf(stderr, "Windows is hibernated (hiberfil.sys)\n");
++		return 1;
++	}
++	return 0;
++}
++
++/*
++ * -o hibercheck: ntfs3 has no such check, and mounting read-write may replay the log, so this mounts the volume
++ * read-only, on a disk that is read-only to the kernel too, looks and exits; no FUSE mount is made.
++ */
++static int lklfuse_hibercheck(void)
++{
++	char mpoint[32];
++	long ret;
++	int status = 1;
++
++	if (strcmp(lklfuse.type, "ntfs3") != 0) {
++		fprintf(stderr, "hibercheck is for type=ntfs3\n");
++		return 1;
++	}
++	lklfuse.disk.fd = lklfuse_open_path(lklfuse.file, 1);
++	if (lklfuse.disk.fd < 0) {
++		perror(lklfuse.file);
++		return 1;
++	}
++#ifdef __APPLE__
++	if (lklfuse_lock_image_said(lklfuse.disk.fd, lklfuse.file))
++		return 1;
++#endif
++	lklfuse.disk.ro = 1;
++	lklfuse.disk.ops = &lklfuse_blk_ops;
++	lklfuse_loop_thread = pthread_self();
++	ret = lkl_init(&lkl_host_ops);
++	if (ret < 0) {
++		fprintf(stderr, "lkl init failed: %s\n", lkl_strerror(ret));
++		return 1;
++	}
++	ret = lkl_disk_add(&lklfuse.disk);
++	if (ret < 0) {
++		fprintf(stderr, "can't add disk: %s\n", lkl_strerror(ret));
++		goto out_cleanup;
++	}
++	lklfuse.disk_id = ret;
++	ret = lkl_start_kernel("mem=%dM", lklfuse.mb > 0 ? lklfuse.mb : lklfuse_default_mb());
++	if (ret) {
++		fprintf(stderr, "can't start kernel: %s\n", lkl_strerror(ret));
++		goto out_cleanup;
++	}
++	ret = lkl_mount_dev(lklfuse.disk_id, lklfuse.part, lklfuse.type, LKL_MS_RDONLY, NULL, mpoint, sizeof(mpoint));
++	if (ret) {
++		fprintf(stderr, "can't mount disk: %s\n", lkl_strerror(ret));
++	} else {
++		status = lklfuse_hibernated(mpoint) ? LKLFUSE_HIBERNATED : 0;
++		lkl_umount_dev(lklfuse.disk_id, lklfuse.part, 0, 1000);
++	}
++	lkl_sys_halt();
++out_cleanup:
++	lkl_cleanup();
++	return status;
++}
++
+ int main(int argc, char **argv)
+ {
+ 	struct fuse_args args = FUSE_ARGS_INIT(argc, argv);
+@@ -3141,6 +3244,9 @@
+ #endif
+ 	}
+ 
++	if (lklfuse.hibercheck)
++		return lklfuse_hibercheck();
++
+ 	if (fuse_parse_cmdline(&args, &cli_opts))
+ 		return 1;
+ 

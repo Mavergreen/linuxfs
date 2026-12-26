@@ -28,6 +28,7 @@ cat "$T/mtab"
 EOF
 cat > "$T/bin/lklfuse" <<EOF
 #!/bin/sh
+case "\$*" in *hibercheck*) echo "\$*" >> "$T/hibercalls"; [ -z "\${FAKE_HIBER_LOG:-}" ] || echo "\$FAKE_HIBER_LOG"; [ "\${FAKE_HIBER:-}" != hang ] || exec sleep 30; exit "\${FAKE_HIBER:-0}" ;; esac
 echo "\$*" >> "$T/calls"
 mnt=\$(eval echo "\\\${\$#}")
 case "\$mnt" in /dev/fd/*) fdn=\${mnt#/dev/fd/}; if { true >&"\$fdn"; } 2>/dev/null; then echo "fd \$fdn open" >> "$T/fdcalls"; else echo "fd \$fdn closed" >> "$T/fdcalls"; fi; mnt=\$FAKE_FD_MNT ;; esac
@@ -237,6 +238,36 @@ out=$(FAKE_PROBE=ntfs3 FAKE_LABEL=Win FAKE_FLAGS=dirty FAKE_MODE=dirty sh "$L" m
 ok $? "a volume the probe calls dirty mounts read-only at once: one lklfuse, with ro, and it says why (rc $rc: $(tr '\n' '|' < "$T/calls"))"
 grep -qx -- "--access ntfs3  dirty" "$T/accesscalls"; ok $? "the CLI asks linuxfs-probe --access with the probe's type, Fusion role and flags ($(tr '\n' '|' < "$T/accesscalls"))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
+
+# spec: patches/lkl/0025-lklfuse-ntfs-hibercheck.patch -- before an NTFS volume is mounted read-write, lklfuse looks for a Windows session on
+#       it (exit 10), read-only and in a process of its own; one that cannot be told is taken as hibernated
+hib() { # WANT(rw|ro) WHAT PATTERN ENV...: one mount, after exactly one check
+  hw=$1 hwhat=$2 hp=$3; shift 3; : > "$T/calls"; : > "$T/hibercalls"
+  out=$(export FAKE_PROBE=ntfs3 FAKE_LABEL=Win "$@"; sh "$L" mount "$T/img" 2>&1); rc=$?
+  [ $rc -eq 0 ] && [ "$(grep -c . "$T/hibercalls")" = 1 ] && [ "$(grep -c . "$T/calls")" = 1 ] && sh "$L" status | grep -q "ntfs3	$hw\$" &&
+    case $hw,$(last) in ro,*,ro\ *) true ;; ro,*) false ;; rw,*,ro\ *) false ;; *) true ;; esac && { [ -n "$hp" ] || ! echo "$out" | grep -q read-only; } && echo "$out" | grep -q "$hp"
+  ok $? "$hwhat (rc $rc: $(echo "$out" | tr '\n' '|'))"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1
+}
+hib rw "NTFS with no Windows session on it mounts read-write, with nothing to say" "" FAKE_HIBER=0
+grep -qx -- "-o type=ntfs3,hibercheck $T/img" "$T/hibercalls"; ok $? "the check is lklfuse's, on the image, with no mount point ($(cat "$T/hibercalls"))"
+hib ro "a hibernated NTFS volume mounts read-only, and says so in the dirty volume's words" "is a dirty NTFS volume (Windows hibernated or was not shut down); mounting it read-only" FAKE_HIBER=10
+hib ro "when the check fails the volume mounts read-only, and says so" "cannot tell whether Windows is hibernated on .*; mounting it read-only" FAKE_HIBER=1
+hib ro "with lklfuse's own reason, not its kernel's last line" "can't mount disk: No such device" FAKE_HIBER=1 FAKE_HIBER_LOG="can't mount disk: No such device
+[    0.1] reboot: Restarting system"
+hib ro "and when it does not answer in time" "cannot tell whether Windows is hibernated on .*; mounting it read-only" FAKE_HIBER=hang LINUXFS_HIBER_WAIT=5
+: > "$T/hibercalls"
+FAKE_PROBE=ntfs3 sh "$L" mount --ro "$T/img" > /dev/null 2>&1; sh "$L" unmount "$T/img" > /dev/null 2>&1
+FAKE_PROBE=ntfs3 FAKE_FLAGS=dirty sh "$L" mount "$T/img" > /dev/null 2>&1; sh "$L" unmount "$T/img" > /dev/null 2>&1
+sh "$L" mount "$T/img" > /dev/null 2>&1; sh "$L" unmount "$T/img" > /dev/null 2>&1
+[ ! -s "$T/hibercalls" ]; ok $? "nothing is checked for a read-only mount, a dirty volume or another filesystem"
+FAKE_PROBE=ntfs3 FAKE_HIBER=10 sh "$L" mount -o opts=force,part=2 "$T/img" > /dev/null 2>&1
+grep -qx -- "-o type=ntfs3,hibercheck,part=2 $T/img" "$T/hibercalls" && case $(last) in *,ro,*|*,ro\ *) true ;; *) false ;; esac
+ok $? "a user's -o part= is the partition checked, and -o opts=force does not make a hibernated volume read-write, as it does not a dirty one ($(last))"
+sh "$L" unmount "$T/img" > /dev/null 2>&1
+: > "$T/calls"
+out=$(FAKE_PROBE=ntfs3 FAKE_HIBER=1 FAKE_HIBER_LOG="unable to exclusively lock $T/img: Resource temporarily unavailable" sh "$L" mount "$T/img" 2>&1); rc=$?
+[ $rc -eq 1 ] && echo "$out" | grep -q "already mounted by linuxfs" && [ ! -s "$T/calls" ]; ok $? "an image another lklfuse serves is refused as already mounted, not taken as hibernated (rc $rc: $out)"
 
 # spec: tools/fsrules.h fsrules_access, linux-apfs-rw super.c -- an APFS volume linux-apfs-rw will not write (sealed, dataless snapshots, unknown
 #       read-only-compatible features): read-only at once when the probe says rdonly, and by a retry when only the kernel says so
@@ -1004,10 +1035,17 @@ ok $? "lklfuse_exit3_kept: an lklfuse exiting 3 early fails the mount, and the l
 # spec: cli/linuxfs cmd_da_mount -- with root's channel root decided whether NTFS mounts (the console user's NTFSTakeover, read by root),
 #       as it decided ReadOnly: the CLI does not read the preference again
 sh "$L" prefs NTFSTakeover off
+: > "$T/hibercalls"
 chanrun FAKE_PROBE=ntfs3 -- /dev/disk903s1 "$T/dam"
+[ ! -s "$T/hibercalls" ]; ok $? "hibercheck_root_decides: with root's channel root has looked for a Windows session already (tools/fs.c mount_as_root), and the CLI does not"
 [ $rc -eq 0 ] && grep -q '^open --fuse-chan .*type=ntfs3' "$T/calls"; ok $? "da_chan_ntfs_root_decides: with root's channel NTFS mounts though this user's NTFSTakeover is off (rc $rc: $(head -n 2 "$T/out" | tr '\n' '|'))"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
 (FAKE_PROBE=ntfs3; export FAKE_PROBE; DA /dev/disk903s1 "$T/dam" > /dev/null 2>&1); [ $? -eq 3 ]; ok $? "da_chan_ntfs_root_decides: without the channel, NTFSTakeover off is still exit 3"
+sh "$L" prefs NTFSTakeover on; : > "$T/calls"
+(FAKE_PROBE=ntfs3 FAKE_HIBER=10; export FAKE_PROBE FAKE_HIBER; DA /dev/disk903s1 "$T/dam" > "$T/out" 2>&1); rc=$?
+[ $rc -eq 0 ] && grep -qx "open --ro /dev/rdisk903s1 $T/bin/lklfuse -o type=ntfs3,hibercheck /dev/fd/3" "$T/calls" && grep -q "^open --ro .*,ro /dev/fd/3 $T/dam\$" "$T/calls"
+ok $? "hibercheck_opener: a disk is checked through the opener, read-only, and a hibernated one is served read-only (rc $rc: $(grep '^open' "$T/calls" | tr '\n' '|'))"
+sh "$L" unmount "$T/dam" > /dev/null 2>&1; sh "$L" prefs NTFSTakeover off
 # spec: cli/linuxfs cmd_unmount -- a mount of linuxfs's from a disk that this user has no record of (root's,
 #       before login) is listed, shown by status, and unmounted by its device; --force uses umount -f only on the user's own mount
 #       (mounted by this user), and otherwise diskutil's force, which DiskArbitration lets do

@@ -46,6 +46,7 @@ WAIT=${LINUXFS_WAIT:-100}
 AGENT=${LINUXFS_AGENT:-$PREFIX/libexec/linuxfs-agent}
 DOMAIN=${LINUXFS_DOMAIN:-dev.mavergreen.linuxfs}
 MACHINE=${LINUXFS_MACHINE_DOMAIN:-/Library/Preferences/dev.mavergreen.linuxfs}
+HIBER_WAIT=${LINUXFS_HIBER_WAIT:-300}   # tenths of a second: ntfs3 reads the whole cluster bitmap to mount (128 MiB on 4 TB)
 FUSION_WAIT=${LINUXFS_FUSION_WAIT:-300}   # tenths of a second, as wall-clock time
 FSTAB=${LINUXFS_FSTAB:-/etc/fstab}   # read only: the root helper writes it
 FILESYSTEMS=${LINUXFS_FILESYSTEMS:-/System/Library/Filesystems}   # the bundles, for their volume icons
@@ -246,6 +247,26 @@ run_lklfuse() { # SOURCE MOUNTPOINT OPTIONS [OPENER-DEVICE [SECOND-OPENER-DEVICE
   return 0
 }
 
+# Whether Windows is hibernated on an NTFS volume (or shut down with Fast Startup): 0 no, 1 yes, 2 it cannot be told, 3 another
+# lklfuse serves the image. ntfs3 does not look, and mounting read-write may itself write the log, so lklfuse looks first, in a process
+# of its own that mounts it read-only on a disk its kernel cannot write.
+# spec: patches/lkl/0025-lklfuse-ntfs-hibercheck.patch -- exit 0 no, 10 yes, anything else: it could not tell
+hibernated() { # SOURCE OPENER-DEVICE PART
+  hopts=type=ntfs3,hibercheck${3:+,part=$3}
+  if [ -n "$2" ]; then "$OPENER" --ro "$2" "$LKLFUSE" -o "$hopts" /dev/fd/3 < /dev/null > "$log" 2>&1 &
+  else "$LKLFUSE" -o "$hopts" "$1" < /dev/null > "$log" 2>&1 &
+  fi
+  pid=$! i=0
+  while kill -0 "$pid" 2>/dev/null; do
+    i=$((i + 1)); [ $i -le "$HIBER_WAIT" ] || { kill -9 "$pid" 2>/dev/null; echo "no answer within $((HIBER_WAIT / 10)) s" >> "$log"; break; }
+    sleep 0.1
+  done
+  wait "$pid" 2>/dev/null; _rc=$?
+  case $_rc in 0) return 0 ;; 10) return 1 ;; esac
+  ! grep -q 'unable to exclusively lock' "$log" || return 3
+  return 2
+}
+
 # The fields of a probe's "TYPE<TAB>LABEL[<TAB>FUSION[<TAB>FLAGS]]": sets type, label, fusion (an APFS Fusion device's role
 # and container, or "") and flags (space-separated: encrypted, nocase, rdonly, dirty; or "").
 fields() { # PROBE-LINE
@@ -388,7 +409,7 @@ cmd_mount() {
   # the facts this CLI sees are only checked against it: where root said read-write and they say read-only (the time-of-check window
   # between root's probe and ours: a dirty flag set meanwhile, or a changed preference) the CLI refuses before "ready", so no mount
   # happens; it never serves read-only under a read-write mount.
-  apfs_rw= aw= rootrw=
+  apfs_rw= aw= rootrw= log=$LOGS/$(basename "$src").log
   if [ -n "$fusechan" ]; then
     [ -n "$ro" ] || rootrw=1
     [ "$type" != apfs ] || [ -n "$ro" ] || aw=apfs-write
@@ -403,6 +424,18 @@ cmd_mount() {
     rw) if [ "$type" = apfs ]; then
           apfs_rw=1
           echo "linuxfs: writing APFS is experimental (linux-apfs-rw); it may damage the volume, so keep a backup" >&2
+        fi
+        # (with root's channel root has looked already: tools/fs.c mount_as_root)
+        if [ "$type" = ntfs3 ] && [ -z "$fusechan" ]; then
+          mkdir -p "$LOGS"
+          hibernated "$src" "$open_dev" "$(printf '%s\n' "$extra" | tr ',' '\n' | sed -n 's/^part=//p' | tail -n 1)"
+          case $? in
+            0) ;;
+            1) ro=1; echo "linuxfs: $target is a dirty NTFS volume (Windows hibernated or was not shut down); mounting it read-only" >&2 ;;
+            3) die "$target is already mounted by linuxfs" ;;
+            *) ro=1; grep -v '^\[' "$log" | tail -n 1 >&2   # (lklfuse's own last word, not its kernel's log)
+               echo "linuxfs: cannot tell whether Windows is hibernated on $target; mounting it read-only" >&2 ;;
+          esac
         fi ;;
     "ro encrypted") ro=1; [ -z "$aw" ] || echo "linuxfs: $target is an encrypted APFS volume, which linuxfs mounts read-only" >&2 ;;
     "ro rdonly") ro=1; echo "linuxfs: linux-apfs-rw can only read this APFS volume (it is sealed, or has features linux-apfs-rw cannot write); mounting $target read-only" >&2 ;;
@@ -464,7 +497,6 @@ cmd_mount() {
   [ -z "$extra" ] || opts="$opts,$extra"
   [ -z "$fusechan" ] || [ -n "$open_dev" ] || die "LINUXFS_FUSE_CHAN needs the opener (the device inherited): root's device cannot reach lklfuse otherwise"
   mkdir -p "$STATE" "$LOGS" "$LOCKS" && chmod 700 "$LOCKS"
-  log=$LOGS/$(basename "$src").log
   mode=rw; [ -z "$ro" ] || mode=ro
   tries=0
   while ! run_lklfuse "$src" "$mnt" "$opts" "$open_dev" "$also"; do

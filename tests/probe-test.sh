@@ -173,4 +173,5 @@ eintr() { # MODE WANT WHAT
 eintr null "ext4 - injected 1 " "with no flag, an EINTR is read past: ext4"
 eintr zero "ext4 - injected 1 " "with a flag of 0, an EINTR is read past: ext4"
 eintr one "NULL EINTR injected 1 " "with the flag set, an EINTR gives up: NULL, EINTR"
+[ $bad != 0 ] || [ "$(uname -s)" = Linux ] || rm -f "$D"/*.img
 echo "1..$n"; exit $bad

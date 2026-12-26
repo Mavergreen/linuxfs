@@ -575,6 +575,7 @@ static int run_cli(const char *cli, const struct mountreq *req, const char *pw, 
 #define MACFUSE_FD_MOUNTPOINT_SINCE "5.5.0-mavericks.2"
 #define FUSE_FD 4		/* the macFUSE device, in lklfuse (placed there by linuxfs-open): beside the disk on 3, and not 5 (the password's) */
 #define CHAN_FD 6		/* the CLI's end of its channel to root: "ready" out, the macFUSE device in */
+#define HIBER_WAIT_S 30		/* for lklfuse to say whether Windows is hibernated on an NTFS volume (ntfs3 reads its whole cluster bitmap) */
 #define READY_WAIT_S 30		/* for the CLI to finish everything it can know before the mount, and say so */
 #define DEVICE_WAIT_S 30	/* for mount_macfuse to send the device */
 #define STATUS_WAIT_S 60	/* for its mount status: mount(2) ends when lklfuse answers the kernel's INIT */
@@ -621,6 +622,7 @@ static const char *run_user(void) { const char *u = getenv("LINUXFS_FS_TEST_USER
 /* no manifest unless the test names one, so a macFUSE installed here never changes the plan */
 static const char *macfuse_manifest(void) { const char *v = getenv("LINUXFS_FS_TEST_MACFUSE"); return v && *v ? v : "/nonexistent"; }
 static const char *mount_helper(void) { const char *v = getenv("LINUXFS_FS_TEST_MOUNT_HELPER"); return v && *v ? v : MOUNT_MACFUSE; }
+static const char *check_lklfuse(void) { const char *v = getenv("LINUXFS_FS_TEST_LKLFUSE"); return v && *v ? v : "/nonexistent"; }
 static int wait_s(int s) { const char *v = getenv("LINUXFS_FS_TEST_WAIT"); return v && atoi(v) > 0 ? atoi(v) : s; }
 /* LINUXFS_FS_TEST_NOKILL: SIGKILL becomes a no-op, for a stand-in that outlives it as a process in an uninterruptible wait would */
 static int kill_sig(void) { return getenv("LINUXFS_FS_TEST_NOKILL") ? 0 : SIGKILL; }
@@ -636,6 +638,7 @@ static const char *volumes_dir(void) { return "/Volumes"; }
 static const char *run_user(void) { return RUN_USER; }
 static const char *macfuse_manifest(void) { return MACFUSE_MANIFEST; }
 static const char *mount_helper(void) { return MOUNT_MACFUSE; }
+static const char *check_lklfuse(void) { return PRIV_DIR "/lklfuse"; }
 static int wait_s(int s) { return s; }
 static int kill_sig(void) { return SIGKILL; }
 static const char *trust_root(void) { return NULL; }
@@ -1563,6 +1566,50 @@ failed:
 	return cli_rc > 0 ? cli_rc : 1;
 }
 
+/* Whether Windows is hibernated (or was shut down with Fast Startup) on the NTFS volume at NODE: 0 no, 1 yes, -1 it cannot be told (lklfuse
+ * failed, or did not answer within HIBER_WAIT_S); the caller takes both of the latter as read-only. The probe reads only the volume's
+ * flags, which need not say so, and ntfs3 does not look; mounting read-write may itself write the log. So lklfuse looks first, as the
+ * run user, with a read-only descriptor of the disk on 3 and nothing else of root's.
+ * spec: patches/lkl/0025-lklfuse-ntfs-hibercheck.patch -- exit 0 no, 10 yes, anything else: it could not tell */
+static int hibernated(const char *fs, const char *bsd, const char *node, const char *name, uid_t uid, gid_t gid)
+{
+	int st = -1;
+	pid_t pid = fork();
+
+	if (pid == 0) {
+		char *argv[] = { "lklfuse", "-o", "type=ntfs3,hibercheck", "/dev/fd/3", NULL };
+		char *envp[] = { "HOME=/private/var/db/linuxfs", "PATH=/usr/bin:/bin:/usr/sbin:/sbin", NULL };
+		int fd = open(node, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY), nul = open("/dev/null", O_RDWR), i;
+		struct stat s;
+
+		signal(SIGTERM, SIG_DFL);
+		if (fd < 0 || nul < 0 || fstat(fd, &s) != 0 || !S_ISCHR(s.st_mode))
+			_exit(127);
+		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+		if (dup2(nul, 0) < 0 || dup2(nul, 1) < 0 || dup2(nul, 2) < 0 || dup2(fd, 3) < 0)
+			_exit(127);
+		for (i = 4; i < getdtablesize(); i++)
+			close(i);
+		fcntl(3, F_SETFD, 0);
+		if (become_run_user(fs, name, uid, gid) != 0)
+			_exit(127);
+		execve(check_lklfuse(), argv, envp);
+		_exit(127);
+	}
+	if (pid < 0)
+		return -1;
+	if (!reap(pid, wait_s(HIBER_WAIT_S), &st)) {
+		kill(pid, SIGKILL);	/* it holds the disk read-only and has written nothing */
+		reap_(pid, STOP_WAIT_S, &st, 0);
+		syslog(LOG_NOTICE, "mount_%s: %s: no answer whether Windows is hibernated on it", fs, bsd);
+		return -1;
+	}
+	if (WIFEXITED(st) && (WEXITSTATUS(st) == 0 || WEXITSTATUS(st) == 10))
+		return WEXITSTATUS(st) != 0;
+	syslog(LOG_NOTICE, "mount_%s: %s: cannot tell whether Windows is hibernated on it (lklfuse status 0x%x)", fs, bsd, (unsigned)st);
+	return -1;
+}
+
 /* Everything the mount program does as root, before login: _linuxfs's lookup, the device on fd 3, then root's mount
  * (mount_by_root) or, with an older macFUSE, MNT handed to _linuxfs, the drop and the bundled CLI. Returns only to refuse (1),
  * or with root's mount's outcome. Test builds print the plan and return 0 instead of the privileged calls. */
@@ -1672,6 +1719,13 @@ static int mount_as_root(const char *fs, const struct mountreq *req)
 			break;
 		default:
 			ro = 0;
+			if (strcmp(type, "ntfs3") == 0) {
+				m = hibernated(fs, bsd, node, name, uid, gid);
+				if (stopping)
+					return stopped_by_sigterm(fs);
+				if (m != 0)
+					ro = 1, why = m > 0 ? "Windows is hibernated on it" : "cannot tell whether Windows is hibernated on it";
+			}
 			break;
 		}
 #ifndef LINUXFS_FS_TEST_DROP

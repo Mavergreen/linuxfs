@@ -37,7 +37,7 @@ checker() { sh "$ROOT/tests/lib/check-fs.sh" "$@"; }
 #           mount; a failed LKL mount ends lklfuse
 mount_fs() {
   ! grep -q " $MNT " /proc/mounts || { echo "something is already mounted on $MNT"; return 1; }
-  "$LKLFUSE" -f -o "type=$(fstype "$1")" "$IMG/$1.img" "$MNT" > "$WORK/lklfuse-$1.log" 2>&1 &
+  "$LKLFUSE" -f -o "type=${2:-$(fstype "$1")}" "$IMG/$1.img" "$MNT" > "$WORK/lklfuse-$1.log" 2>&1 &
   pid=$!
   i=0
   until grep -q " $MNT " /proc/mounts; do
@@ -197,6 +197,27 @@ step "lklfuse mounts ext4 after the kill (replays the journal)" mount_fs ext4
 step "what was written before still reads back" read_back
 step "unmount ext4" unmount_fs
 step "ext4 is clean after the replay" checker ext4 "$IMG/ext4.img"
+# spec: patches/lkl/0025-lklfuse-ntfs-hibercheck.patch -- -o hibercheck: exit 0 or 10 (Windows is hibernated), no mount made, not a byte of the
+#       image changed; the cases of ntfs-3g's ntfs_volume_check_hiberfile, but that an empty file is not a session
+hiber_image() { cp "$IMG/ntfs-plain.img" "$IMG/ntfs-$1.img" && { [ -z "${2:-}" ] || ntfscp "$IMG/ntfs-$1.img" "$2" hiberfil.sys; }; }
+hiber_is() { cp "$IMG/ntfs-$1.img" "$IMG/before.img" && { timeout 60 "$LKLFUSE" -o type=ntfs3,hibercheck "$IMG/ntfs-$1.img" > "$WORK/hiber.log" 2>&1; rc=$?; tail -n 3 "$WORK/hiber.log"; echo "exit $rc"
+  [ $rc -eq "$2" ] && cmp "$IMG/before.img" "$IMG/ntfs-$1.img"; }; }
+truncate -s 64M "$IMG/ntfs-plain.img" && mkntfs -q -F -Q "$IMG/ntfs-plain.img" > /dev/null 2>&1
+{ printf hibr; head -c 65532 /dev/zero | tr '\0' s; } > "$WORK/h-lower"; { printf HIBR; head -c 65532 /dev/zero; } > "$WORK/h-upper"
+head -c 65536 /dev/zero > "$WORK/h-zero"; : > "$WORK/h-empty"; printf 'not a page' > "$WORK/h-short"
+for c in plain:0:"no hiberfil.sys" lower:10:"hibr" upper:10:"HIBR" zero:0:"zeroes" empty:0:"an empty hiberfil.sys" short:10:"one shorter than a page"; do
+  k=${c%%:*} r=${c#*:} want=${r%%:*}; w=${r#*:}
+  [ "$k" = plain ] || step "make an NTFS image: $w" hiber_image "$k" "$WORK/h-$k"
+  step "hibercheck: $w: exit $want, image unchanged" hiber_is "$k" "$want"
+done
+hiber_dir() { cp "$IMG/ntfs-plain.img" "$IMG/ntfs-dir.img" && mount_fs ntfs-dir ntfs3 && mkdir "$MNT/hiberfil.sys" && unmount_fs; }
+step "make one whose hiberfil.sys cannot be read (a directory)" hiber_dir
+step "hibercheck: a hiberfil.sys that cannot be read: exit 10, image unchanged" hiber_is dir 10
+step "hibercheck: a volume that is not NTFS cannot be told: neither 0 nor 10" sh -c '"$1" -o type=ntfs3,hibercheck "$2"; r=$?; [ $r -ne 0 ] && [ $r -ne 10 ]' _ "$LKLFUSE" "$IMG/apfs-small.img"
+step "a volume whose hiberfil.sys is zeroes mounts read-write" mount_fs ntfs-zero ntfs3
+step "and takes a write" sh -c 'echo x > "$1/new" && [ "$(cat "$1/new")" = x ]' _ "$MNT"
+step "unmount it" unmount_fs
+step "and is clean" checker ntfs "$IMG/ntfs-zero.img"
 step "kill -9 lklfuse mid-write on ntfs" killed ntfs
 step "lklfuse refuses the dirty NTFS volume, and says why" dirty_refused
 lock_symlink() {
