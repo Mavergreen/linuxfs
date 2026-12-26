@@ -1,6 +1,7 @@
-/* spec: tests/fs-test.sh First Aid -- inserted (DYLD_INSERT_LIBRARIES) into a checker or the drop build to make a system call fail.
+/* spec: tests/fs-test.sh First Aid, tests/xfs-format-test.sh -- inserted (DYLD_INSERT_LIBRARIES) into a checker, mkfs.xfs or the drop build to make a system call fail.
  * IOF_FILE: the file watched. IOF_OP (read or write) of any byte of [IOF_OFF, IOF_OFF + IOF_LEN) in it fails with EIO, IOF_COUNT
- * times (0: every time), after IOF_SKIP of them went ahead; IOF_OP fsync fails its fsyncs. IOF_LOG gets "failed read|write|fsync OFF LEN", "write OFF LEN in" for a write there that went ahead, and
+ * times (0: every time), after IOF_SKIP of them went ahead; IOF_OP fsync fails its fsyncs,
+ * and ioctl its DKIOCSYNCHRONIZECACHEs (on a regular file one that is let through is ENOTTY). IOF_LOG gets "failed read|write|fsync|ioctl OFF LEN", "write OFF LEN in" for a write there that went ahead, and
  * "open rw" for each read-write open of it. IOF_OPENS: opens of it after that many fail with EBUSY, logged "failed open". IOF_PROC makes libproc's scan fail part-way: list (the second proc_listallpids), fds
  * (a second PROC_PIDLISTFDS) or fd (a proc_pidfdinfo). */
 #include <errno.h>
@@ -10,6 +11,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/disk.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -53,7 +56,7 @@ static int fails(const char *op, int fd, long long off, long long len)
 	hit = off < from + atoll(l) && off + len > from;
 	if (hit && strcmp(want, op) == 0 && passed++ >= skip && (!count || done < count)) {
 		done++;
-		note(op[0] == 'r' ? "failed read" : op[0] == 'w' ? "failed write" : "failed fsync", off, len, "");
+		note(op[0] == 'r' ? "failed read" : op[0] == 'w' ? "failed write" : op[0] == 'i' ? "failed ioctl" : "failed fsync", off, len, "");
 		errno = EIO;
 		return 1;
 	}
@@ -72,6 +75,18 @@ static int my_fsync(int fd)
 	const char *o = getenv("IOF_OFF");
 
 	return o && fails("fsync", fd, atoll(o), 1) ? -1 : fsync(fd);
+}
+
+static int my_ioctl(int fd, unsigned long request, ...)
+{
+	const char *o = getenv("IOF_OFF");
+	va_list ap;
+	void *arg;
+
+	va_start(ap, request);
+	arg = va_arg(ap, void *);
+	va_end(ap);
+	return o && request == DKIOCSYNCHRONIZECACHE && fails("ioctl", fd, atoll(o), 1) ? -1 : ioctl(fd, request, arg);
 }
 
 static int my_open(const char *path, int flags, ...)
@@ -133,6 +148,7 @@ INTERPOSE(my_pwrite, pwrite);
 INTERPOSE(my_read, read);
 INTERPOSE(my_write, write);
 INTERPOSE(my_fsync, fsync);
+INTERPOSE(my_ioctl, ioctl);
 INTERPOSE(my_open, open);
 INTERPOSE(my_listallpids, proc_listallpids);
 INTERPOSE(my_pidinfo, proc_pidinfo);

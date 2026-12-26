@@ -65,16 +65,12 @@ int xfs_darwin_fsync(int fd)
 	return 0;
 }
 
+/* On a block node only DKIOCSYNCHRONIZECACHE reports a disk that went away. ENOTTY is a regular file's answer */
 int platform_flush_device(int fd)
 {
-	struct stat st;
-
 	xfs_darwin_fsync(fd);
-	if (fstat(fd, &st) != 0)
-		io_stop("flush", errno);
-	if (XFS_DARWIN_ISDISK(st.st_mode) && ioctl(fd, DKIOCSYNCHRONIZECACHE) != 0 && errno != ENOTTY &&
-	    errno != ENOTSUP && errno != EOPNOTSUPP)
-		io_stop("flush", errno);
+	if (ioctl(fd, DKIOCSYNCHRONIZECACHE) != 0 && errno != ENOTTY && errno != ENOTSUP && errno != EOPNOTSUPP)
+		io_stop("cache flush", errno);
 	return 0;
 }
 
