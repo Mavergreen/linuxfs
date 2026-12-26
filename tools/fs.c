@@ -2011,7 +2011,9 @@ static int fsck_ntfs(const char *bsd, const struct fscheck *verify, const struct
 
 /* fsck_macfuse_<fs> -q|-n|-y DEV. -q: 0 (a quick check has nothing to do). -n (verify) and -y (repair) run FS's checker
  * (fsrules_checker) from its bundle's Resources on /dev/rBSD, as root, with a bare environment (run_checker), and exit as
- * fsrules_checker_status says (NTFS: fsck_ntfs). Refused, with exit 8 and a line saying why, before the checker runs: no checker for that mode;
+ * fsrules_checker_status says (NTFS: fsck_ntfs). For a filesystem with no repair (Btrfs, APFS) -y runs
+ * what -n runs, which never writes: 0 when it finds nothing, else 8 and a line saying linuxfs cannot repair it, and why. Refused, with
+ * exit 8 and a line saying why, before the checker runs:
  * DEV not /dev/BSD or /dev/rBSD; BSD, its whole disk or a partition of it mounted; BSD or its whole disk open in another process
  * (device_held: lklfuse serving it, say); an encrypted APFS volume, which apfsck calls damaged; the checker not root's alone
  * (path_trusted). */
@@ -2020,7 +2022,7 @@ static int fsck(const char *fs, int argc, char **argv)
 	const struct fscheck *c;
 	struct statfs *m;
 	char bsd[40], who_name[64], why[160], label[256];
-	const char *type, *refused;
+	const char *type, *refused, *none = NULL;
 	int repair, i, n, rc;
 	pid_t who = 0;
 
@@ -2040,8 +2042,11 @@ static int fsck(const char *fs, int argc, char **argv)
 	c = fsrules_checker(fs, repair);
 	if (!c)
 		return check_refuse(fs, bsd, repair ? "linuxfs cannot repair this filesystem" : "linuxfs cannot verify this filesystem");
-	if (!c->prog)
-		return check_refuse(fs, bsd, c->none);
+	if (!c->prog) {	/* no repair: Verify's checker, which never writes, says whether one is needed */
+		none = c->none;
+		repair = 0;
+		c = fsrules_checker(fs, 0);
+	}
 	n = mnt_table(&m);
 	if (n < 0)
 		return check_refuse(fs, bsd, "cannot read the mount table");
@@ -2069,7 +2074,14 @@ static int fsck(const char *fs, int argc, char **argv)
 		return check_refuse(fs, bsd, refused);
 	if (c->note)
 		printf("fsck_macfuse_%s: %s\n", fs, c->note);
-	return fsrules_checker_status(fs, repair, rc);
+	rc = fsrules_checker_status(fs, repair, rc);
+	if (none && rc != 0) {
+		snprintf(why, sizeof why, "linuxfs cannot repair it: %s", none);
+		return check_refuse(fs, bsd, why);
+	}
+	if (none)
+		printf("fsck_macfuse_%s: no damage found, so there was nothing to repair\n", fs);
+	return rc;
 }
 
 /* What DiskArbitration passed: the arguments after the program name, joined by spaces and cut at 200 bytes. They hold the device,

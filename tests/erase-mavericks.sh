@@ -1719,19 +1719,8 @@ run_first_aid() {
   check "First Aid Verify on a fresh volume ($fa_fs): diskutil verifyVolume passes and mounts it again" fa_cli verifyVolume "$fa_part"
   check "First Aid Verify on a fresh volume ($fa_fs): the checker ran (no fsck_macfuse_$fa_fs refusal)" sh -c '
     printf "%s\n" "$1" | grep -q "Finished file system verification" && ! printf "%s\n" "$1" | grep -q "fsck_macfuse_[a-z0-9]*: disk"' _ "$FA_OUT"
-  case $fa_fs in
-    btrfs|apfs)
-      fa_rc=0
-      fa_cli repairVolume "$fa_part" || fa_rc=$?
-      check "First Aid Repair ($fa_fs): refused (diskutil exit $fa_rc), and the volume is mounted again" [ "$fa_rc" = 1 ]
-      case $fa_fs in btrfs) fa_why='btrfs check --repair is not safe' ;; apfs) fa_why='apfsprogs has no repair' ;; esac
-      check "First Aid Repair ($fa_fs): says why ($fa_why)" sh -c 'printf "%s\n" "$1" | grep -qF "$2"' _ "$FA_OUT" "$fa_why"
-      ;;
-    *)
-      check "First Aid Repair on a fresh volume ($fa_fs): diskutil repairVolume passes and mounts it again" fa_cli repairVolume "$fa_part"
-      check "First Aid Repair on a fresh volume ($fa_fs): and it is still writable" sh -c 'echo repaired > "$1/after-repair" && [ "$(cat "$1/after-repair")" = repaired ]' _ "$(info "$fa_part" 'Mount Point')"
-      ;;
-  esac
+  check "First Aid Repair on a fresh volume ($fa_fs): diskutil repairVolume passes and mounts it again" fa_cli repairVolume "$fa_part"
+  check "First Aid Repair on a fresh volume ($fa_fs): and it is still writable" sh -c 'echo repaired > "$1/after-repair" && [ "$(cat "$1/after-repair")" = repaired ]' _ "$(info "$fa_part" 'Mount Point')"
   if [ -z "${du_abort:-}" ] && [ -f /usr/share/mip/loader.dylib ]; then
     check "First Aid Verify on a fresh volume ($fa_fs): Disk Utility's Verify Disk passes and mounts it again" fa_gui "$fa_part" "$fa_label"
   fi
@@ -1789,6 +1778,13 @@ run_first_aid_images() {
       bounded 3000 sudo -n "$fi_ck" -n "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fi_rc=$?
       case $fi_kind in clean) fi_want=0 ;; bad) fi_want=8 ;; esac
       check "First Aid ($fi_fs): fsck_macfuse_$fi_fs -n on a $fi_kind volume exits $fi_want (rc $fi_rc: $(tail -n 2 "$W/fa.out" | tr '\n' ' '))" [ "$fi_rc" = "$fi_want" ]
+      if [ "$fi_kind" = clean ]; then
+        case $fi_fs in btrfs|apfs)
+          fi_rc=0
+          bounded 3000 sudo -n "$fi_ck" -y "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fi_rc=$?
+          check "First Aid ($fi_fs): fsck_macfuse_$fi_fs -y on a clean volume exits 0 (rc $fi_rc: $(tail -n 2 "$W/fa.out" | tr '\n' ' '))" [ "$fi_rc" = 0 ] ;;
+        esac
+      fi
       if [ "$fi_kind" = bad ]; then
         fi_rc=0
         bounded 3000 sudo -n "$fi_ck" -y "/dev/$disk" > "$W/fa.out" 2>&1 < /dev/null || fi_rc=$?
@@ -1802,8 +1798,8 @@ run_first_aid_images() {
             check "First Aid (ntfs): and -n then exits 8, for the dirty flag alone (rc $fi_rc: $(tail -n 1 "$W/fa.out"))" \
               sh -c '[ "$1" = 8 ] && grep -q "marked dirty" "$2" && grep -q "processed successfully" "$2"' _ "$fi_rc" "$W/fa.out" ;;
           btrfs|apfs)
-            check "First Aid ($fi_fs): fsck_macfuse_$fi_fs -y has no repair, exits 8 and says why (rc $fi_rc: $(tail -n 1 "$W/fa.out"))" \
-              sh -c '[ "$1" = 8 ] && grep -q "no repair\|not safe" "$2"' _ "$fi_rc" "$W/fa.out" ;;
+            check "First Aid ($fi_fs): fsck_macfuse_$fi_fs -y on a damaged volume exits 8 and says linuxfs cannot repair it (rc $fi_rc: $(tail -n 1 "$W/fa.out"))" \
+              sh -c '[ "$1" = 8 ] && grep -q "linuxfs cannot repair it: .*\(no repair\|not safe\)" "$2"' _ "$fi_rc" "$W/fa.out" ;;
           *)
             check "First Aid ($fi_fs): fsck_macfuse_$fi_fs -y repairs the damaged volume (rc $fi_rc: $(tail -n 2 "$W/fa.out" | tr '\n' ' '))" [ "$fi_rc" = 0 ]
             fi_rc=0
@@ -1812,6 +1808,10 @@ run_first_aid_images() {
         esac
       fi
       cleanup_disk
+      case $fi_fs in btrfs|apfs)
+        # spec: docs/DETAILS.md "First Aid" -- Verify and Repair of these never write
+        check "First Aid ($fi_fs): and the $fi_kind image is byte for byte what it was" sh -c 'gzip -dc "$1" | cmp - "$2"' _ "$fi_gz" "$fi_img" ;;
+      esac
       rm -f "$fi_img"
     done
   done

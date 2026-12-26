@@ -1211,12 +1211,24 @@ cp "$FA/ntfsfix.plain" "$FA/stub/ntfsfix"
 fa ntfs -n "/dev/r$E"; rc=$?
 [ $rc = 8 ]; ok $? "ntfs -n where the dirty flag cannot be read is exit 8, never clean (rc $rc, '$(cat "$FA/out")')"
 # spec: docs/DETAILS.md "First Aid" -- apfsck calls an encrypted volume's keybag damaged ("Keybag entry: is too big"): it is refused instead
-fa apfs -n "/dev/r$AE"; rc=$?
-[ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'encrypted' "$FA/out"; ok $? "apfs -n refuses an encrypted volume, saying so, and never runs apfsck (rc $rc, '$(cat "$FA/out")')"
-fa btrfs -y "/dev/r$B"; rc=$?
-[ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'btrfs check --repair is not safe; use a Linux machine' "$FA/out"; ok $? "btrfs -y runs nothing, exits 8 and says why (rc $rc, '$(cat "$FA/out")')"
-fa apfs -y "/dev/r$E"; rc=$?
-[ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'apfsprogs has no repair' "$FA/out"; ok $? "apfs -y runs nothing, exits 8 and says why (rc $rc, '$(cat "$FA/out")')"
+for m in -n -y; do
+  fa apfs $m "/dev/r$AE"; rc=$?
+  [ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'encrypted' "$FA/out"; ok $? "apfs $m refuses an encrypted volume, saying so, and never runs apfsck (rc $rc, '$(cat "$FA/out")')"
+done
+# spec: docs/DETAILS.md "First Aid" -- Btrfs and APFS have no repair: -y runs Verify's checker, which never writes. Clean is exit 0; else 8, and
+#       a line saying linuxfs cannot repair it, and why
+for c in "btrfs $B btrfs check --readonly" "apfs $E apfsck"; do
+  set -- $c; f=$1 dv=$2; shift 2
+  case $f in btrfs) fa_why='btrfs check --repair is not safe; use a Linux machine' ;; apfs) fa_why='apfsprogs has no repair' ;; esac
+  fa "$f" -y "/dev/r$dv"; rc=$?
+  [ $rc = 0 ] && [ "$(ran)" = "$* /dev/r$dv" ] && grep -q 'no damage found, so there was nothing to repair' "$FA/out" && ! grep -q 'cannot repair' "$FA/out"
+  ok $? "$f -y on a clean volume runs Verify's '$*' alone and exits 0 (rc $rc, ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
+  for r in 1 127; do
+    STUB_RC=$r fa "$f" -y "/dev/r$dv"; rc=$?
+    [ $rc = 8 ] && [ "$(ran)" = "$* /dev/r$dv" ] && grep -q "linuxfs cannot repair it: $fa_why" "$FA/out"
+    ok $? "$f -y when that ends with $r exits 8 and says linuxfs cannot repair it (rc $rc, ran '$(ran | tr '\n' '|')', '$(cat "$FA/out")')"
+  done
+done
 # spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-brief.md fsck_refuses_open_device -- never a checker on a device another process holds
 for node in "/dev/r$E" "/dev/$E"; do
   sh -c 'exec sleep 30 3< "$1"' _ "$node" & hp=$!; sleep 1

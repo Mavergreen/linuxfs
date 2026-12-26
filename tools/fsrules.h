@@ -112,7 +112,7 @@ int fsrules_root_opts(char *out, size_t outlen, const struct fsname *nm, const c
 
 /* First Aid (Disk Utility's Verify and Repair, through the bundles' FSVerification and FSRepair keys): the checker
  * fsck_macfuse_<fs> runs for -n (REPAIR 0) or -y (REPAIR 1), as prog and args (NULL-terminated; the device follows them). prog is
- * NULL when FS has no checker for that mode, and none says why in one line; note, when not NULL, is a line printed after the
+ * NULL when FS has no repair, and none says why in one line (fsck_macfuse_<fs> -y then runs the REPAIR 0 one, which never writes); note, when not NULL, is a line printed after the
  * checker runs. NULL for a filesystem with no First Aid (xfs, or one that is not of the six). */
 struct fscheck { const char *prog; const char *args[4]; const char *none, *note; };
 const struct fscheck *fsrules_checker(const char *fs, int repair);
