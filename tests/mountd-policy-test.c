@@ -164,15 +164,15 @@ static struct mountd_snap snap;
 
 int main(void)
 {
-	struct fsprefs p, take;
+	struct fsprefs p, off;
 	struct mountd_req r;
 	struct mountd_disk d;
 	char buf[256], big[1100];
 	size_t n;
 
 	fsrules_default_prefs(&p);
-	take = p;
-	take.ntfs_takeover = 1;
+	off = p;
+	off.ntfs_takeover = 0;
 
 	/* ---- the request (mountd_parse) ---- */
 	is(parse("mount\text4\tdisk3s1\t-\t/Volumes/my data\n"), 0, "parse_ok: a request is accepted");
@@ -309,7 +309,7 @@ int main(void)
 	r = request("ntfs", "-");
 	d = disk("ntfs");
 	d.ejectable = 0;
-	is(judge(&r, &d, 501, "ntfs3", 0, &take, 0, 0) == MD_REFUSE && rc == 1, 1, "judge_media: internal NTFS");
+	is(judge(&r, &d, 501, "ntfs3", 0, &p, 0, 0) == MD_REFUSE && rc == 1, 1, "judge_media: internal NTFS");
 	r = request("apfs", "-");
 	d = disk("apfs");
 	d.ejectable = d.removable = 0;
@@ -324,10 +324,11 @@ int main(void)
 
 	r = request("ntfs", "-");
 	d = disk("ntfs");
-	is(judge(&r, &d, 501, "ntfs3", 0, &p, 0, 0) == MD_REFUSE && rc == 3, 1, "judge_claims: removable NTFS without NTFSTakeover: rc 3");
-	is(judge(&r, &d, 501, "ntfs3", 0, &take, 0, 0), MD_MOUNT, "judge_claims: with NTFSTakeover it is mounted");
+	is(judge(&r, &d, 501, "ntfs3", 0, &off, 0, 0) == MD_REFUSE && rc == 3, 1, "judge_claims: removable NTFS with NTFSTakeover off: rc 3");
+	/* spec: tools/fsrules.c fsrules_default_prefs -- NTFSTakeover is on unless a preference turns it off */
+	is(judge(&r, &d, 501, "ntfs3", 0, &p, 0, 0), MD_MOUNT, "judge_claims: by default removable NTFS is mounted");
 	d.removable = 0;
-	is(judge(&r, &d, 501, "ntfs3", 0, &take, 0, 0) == MD_REFUSE && rc == 3, 1,
+	is(judge(&r, &d, 501, "ntfs3", 0, &p, 0, 0) == MD_REFUSE && rc == 3, 1,
 	   "judge_claims: ejectable but not removable: the util's answer for fixed, rc 3");
 
 	r = request("apfs", "-");
