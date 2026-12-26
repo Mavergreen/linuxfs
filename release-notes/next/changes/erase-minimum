@@ -1,0 +1,1 @@
+A partition too small for the format you choose is now refused with the size it needs, before the formatter erases anything.

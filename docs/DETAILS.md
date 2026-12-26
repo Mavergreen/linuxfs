@@ -43,7 +43,9 @@ clear data before linuxfs gets control. For ext4, NTFS and F2FS, once a target
 passes the safety checks, linuxfs zeroes the old volume's signature regions
 before the formatter's own size and geometry checks run; if the formatter then
 rejects the target, the old volume no longer mounts. btrfs checks the target
-before it writes anything. Erase provides no secure deletion guarantee.
+before it writes anything. A target smaller than its filesystem's minimum in the
+table below is refused with that minimum, before anything is written. Erase
+provides no secure deletion guarantee.
 
 | Disk Utility format | Supported schemes & partition type | Advertised partition size |
 | --- | --- | --- |

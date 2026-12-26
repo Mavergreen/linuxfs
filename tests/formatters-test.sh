@@ -3,7 +3,8 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/linuxfs-format.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+attached=
+trap '[ -z "$attached" ] || hdiutil detach -force "$attached" > /dev/null 2>&1 || :; rm -rf "$T"' EXIT
 umask 022
 mkdir "$T/built"
 for f in lklfuse linuxfs-fs; do touch "$T/built/$f"; done
@@ -130,60 +131,60 @@ bad_utf8_2=$(printf '\303(')
 bad_utf8_overlong=$(printf '\300\257')
 bad_utf8_surrogate=$(printf '\355\240\200')
 
-expect_ok "$ext" 29 'SPIKE LABEL' /dev/rdisk42s1 -t ext4 -L 'SPIKE LABEL' /dev/rdisk42s1
-expect_ok "$ext" 29 'my backup' /dev/rdisk2 -t ext4 -L 'my backup' /dev/rdisk2
-expect_ok "$ext" 29 "$cafe" /dev/rdisk2s1 -t ext4 -L "$cafe" /dev/rdisk2s1
-expect_ok "$ext" 29 '0123456789abcdef' /dev/rdisk0 -t ext4 -L '0123456789abcdef' /dev/rdisk0
-expect_ok "$ext" 29 'a"b' /dev/rdisk2s1 -t ext4 -L 'a"b' /dev/rdisk2s1
+expect_ok "$ext" 29 'SPIKE LABEL' /dev/rdisk942s1 -t ext4 -L 'SPIKE LABEL' /dev/rdisk942s1
+expect_ok "$ext" 29 'my backup' /dev/rdisk902 -t ext4 -L 'my backup' /dev/rdisk902
+expect_ok "$ext" 29 "$cafe" /dev/rdisk902s1 -t ext4 -L "$cafe" /dev/rdisk902s1
+expect_ok "$ext" 29 '0123456789abcdef' /dev/rdisk900 -t ext4 -L '0123456789abcdef' /dev/rdisk900
+expect_ok "$ext" 29 'a"b' /dev/rdisk902s1 -t ext4 -L 'a"b' /dev/rdisk902s1
 
-expect_ok "$ntfs" 30 SPIKETEST /dev/rdisk42s1 -Q -L SPIKETEST /dev/disk42s1
-expect_ok "$ntfs" 30 'My Backup Drive' /dev/rdisk2 -Q -L 'My Backup Drive' /dev/disk2
-expect_ok "$ntfs" 30 "$cafe" /dev/rdisk2s1 -Q -L "$cafe" /dev/disk2s1
-expect_ok "$ntfs" 30 '0123456789abcdef0123456789abcdef' /dev/rdisk2s1 -Q -L '0123456789abcdef0123456789abcdef' /dev/disk2s1
-expect_ok "$ntfs" 30 "0123456789abcdef0123456789abcde$eacute" /dev/rdisk2s1 -Q -L "0123456789abcdef0123456789abcde$eacute" /dev/disk2s1
+expect_ok "$ntfs" 30 SPIKETEST /dev/rdisk942s1 -Q -L SPIKETEST /dev/disk942s1
+expect_ok "$ntfs" 30 'My Backup Drive' /dev/rdisk902 -Q -L 'My Backup Drive' /dev/disk902
+expect_ok "$ntfs" 30 "$cafe" /dev/rdisk902s1 -Q -L "$cafe" /dev/disk902s1
+expect_ok "$ntfs" 30 '0123456789abcdef0123456789abcdef' /dev/rdisk902s1 -Q -L '0123456789abcdef0123456789abcdef' /dev/disk902s1
+expect_ok "$ntfs" 30 "0123456789abcdef0123456789abcde$eacute" /dev/rdisk902s1 -Q -L "0123456789abcdef0123456789abcde$eacute" /dev/disk902s1
 
-expect_ok "$f2fs" 31 SPIKETEST /dev/rdisk42s1 -t 0 -l SPIKETEST /dev/rdisk42s1
-expect_ok "$f2fs" 31 'My Backup Drive' /dev/rdisk2 -t 0 -l 'My Backup Drive' /dev/rdisk2
-expect_ok "$f2fs" 31 "$cafe" /dev/rdisk2s1 -t 0 -l "$cafe" /dev/rdisk2s1
+expect_ok "$f2fs" 31 SPIKETEST /dev/rdisk942s1 -t 0 -l SPIKETEST /dev/rdisk942s1
+expect_ok "$f2fs" 31 'My Backup Drive' /dev/rdisk902 -t 0 -l 'My Backup Drive' /dev/rdisk902
+expect_ok "$f2fs" 31 "$cafe" /dev/rdisk902s1 -t 0 -l "$cafe" /dev/rdisk902s1
 s199=$(printf '%0199d' 0 | tr 0 a)
 s201=$(printf '%0201d' 0 | tr 0 a)
-expect_ok "$f2fs" 31 "$s199$eacute" /dev/rdisk2s1 -t 0 -l "$s199$eacute" /dev/rdisk2s1
+expect_ok "$f2fs" 31 "$s199$eacute" /dev/rdisk902s1 -t 0 -l "$s199$eacute" /dev/rdisk902s1
 
-expect_ok "$btrfs" 32 'Hello World' /dev/rdisk42s1 -v 'Hello World' /dev/rdisk42s1
-expect_ok "$btrfs" 32 'My Backup Drive' /dev/rdisk2 -v 'My Backup Drive' /dev/rdisk2
-expect_ok "$btrfs" 32 "$cafe" /dev/rdisk2s1 -v "$cafe" /dev/rdisk2s1
-expect_ok "$btrfs" 32 "$s199$eacute" /dev/rdisk2s1 -v "$s199$eacute" /dev/rdisk2s1
+expect_ok "$btrfs" 32 'Hello World' /dev/rdisk942s1 -v 'Hello World' /dev/rdisk942s1
+expect_ok "$btrfs" 32 'My Backup Drive' /dev/rdisk902 -v 'My Backup Drive' /dev/rdisk902
+expect_ok "$btrfs" 32 "$cafe" /dev/rdisk902s1 -v "$cafe" /dev/rdisk902s1
+expect_ok "$btrfs" 32 "$s199$eacute" /dev/rdisk902s1 -v "$s199$eacute" /dev/rdisk902s1
 
-expect_ok "$apfs" 33 'Hello World' /dev/rdisk42s1 -v 'Hello World' /dev/rdisk42s1
-expect_ok "$apfs" 33 'My Backup Drive' /dev/rdisk2s1 -v 'My Backup Drive' /dev/rdisk2s1
-expect_ok "$apfs" 33 "$cafe" /dev/rdisk2s1 -v "$cafe" /dev/rdisk2s1
-expect_ok "$apfs" 33 "$s199$eacute" /dev/rdisk2s1 -v "$s199$eacute" /dev/rdisk2s1
+expect_ok "$apfs" 33 'Hello World' /dev/rdisk942s1 -v 'Hello World' /dev/rdisk942s1
+expect_ok "$apfs" 33 'My Backup Drive' /dev/rdisk902s1 -v 'My Backup Drive' /dev/rdisk902s1
+expect_ok "$apfs" 33 "$cafe" /dev/rdisk902s1 -v "$cafe" /dev/rdisk902s1
+expect_ok "$apfs" 33 "$s199$eacute" /dev/rdisk902s1 -v "$s199$eacute" /dev/rdisk902s1
 
 for wrapper in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs"; do
     for label in '' a/b "$(printf 'BAD\nLABEL')" "$(printf 'BAD\rLABEL')" "$(printf 'BAD\tLABEL')" \
         "$(printf 'BAD\001LABEL')" "$(printf 'BAD\177LABEL')" \
         "$bad_utf8_1" "$bad_utf8_2" "$bad_utf8_overlong" "$bad_utf8_surrogate"; do
-        expect_bad "$wrapper" "$label" /dev/rdisk42s1
+        expect_bad "$wrapper" "$label" /dev/rdisk942s1
     done
-    for device in /dev/rdisk42s1s2 /dev/rdisk42s0 /dev/rdisk42s01 /dev/rdisk042s1 /dev/rdisk042 /tmp/file.img /dev/rdisk42sx /dev/disk42 /dev/disk42s1 /dev/../dev/rdisk42 /dev/rdisk; do
+    for device in /dev/rdisk942s1s2 /dev/rdisk942s0 /dev/rdisk942s01 /dev/rdisk0942s1 /dev/rdisk0942 /tmp/file.img /dev/rdisk942sx /dev/disk942 /dev/disk942s1 /dev/../dev/rdisk942 /dev/rdisk; do
         expect_bad "$wrapper" SPIKETEST "$device"
     done
     rc=0
-    "$wrapper" -F SPIKETEST /dev/rdisk42s1 > "$T/actual" 2>/dev/null || rc=$?
+    "$wrapper" -F SPIKETEST /dev/rdisk942s1 > "$T/actual" 2>/dev/null || rc=$?
     [ "$rc" = 2 ] || { echo 'invalid -F flag did not exit 2' >&2; exit 1; }
     [ ! -s "$T/actual" ] || { echo 'invalid -F flag reached formatter' >&2; exit 1; }
 done
 
-expect_bad "$ext" '0123456789abcdefg' /dev/rdisk42s1
-expect_bad "$ext" "0123456789abcde$eacute" /dev/rdisk42s1
-expect_bad "$ntfs" '0123456789abcdef0123456789abcdef0' /dev/rdisk42s1
-expect_bad "$ntfs" "0123456789abcdef0123456789abcde$emoji" /dev/rdisk42s1
+expect_bad "$ext" '0123456789abcdefg' /dev/rdisk942s1
+expect_bad "$ext" "0123456789abcde$eacute" /dev/rdisk942s1
+expect_bad "$ntfs" '0123456789abcdef0123456789abcdef0' /dev/rdisk942s1
+expect_bad "$ntfs" "0123456789abcdef0123456789abcde$emoji" /dev/rdisk942s1
 for bad_ntfs in 'a"b' 'a*b' 'a:b' 'a<b' 'a>b' 'a?b' 'a\b' 'a|b'; do
-    expect_bad "$ntfs" "$bad_ntfs" /dev/rdisk42s1
+    expect_bad "$ntfs" "$bad_ntfs" /dev/rdisk942s1
 done
-for w in "$f2fs" "$btrfs" "$apfs"; do expect_bad "$w" "$s201" /dev/rdisk42s1; expect_bad "$w" "$s199$eacute$eacute" /dev/rdisk42s1; done
+for w in "$f2fs" "$btrfs" "$apfs"; do expect_bad "$w" "$s201" /dev/rdisk942s1; expect_bad "$w" "$s199$eacute$eacute" /dev/rdisk942s1; done
 # spec: tools/fsrules.h fsrules_label_ok -- the names mount would show differently, refused by every formatter
-for w in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs"; do for l in 'a:b' 'a,b' 'a=b' 'a\b' .hidden; do expect_bad "$w" "$l" /dev/rdisk42s1; done; done
+for w in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs"; do for l in 'a:b' 'a,b' 'a=b' 'a\b' .hidden; do expect_bad "$w" "$l" /dev/rdisk942s1; done; done
 # spec: tools/fsrules.h fsrules_label_ok -- the formatters' perl and the C rules give one verdict on every name, for every format
 FSRULES_TEST_DIR=$T/fsrules sh "$ROOT/tests/fsrules-test.sh" > /dev/null || { echo 'fsrules-test failed' >&2; exit 1; }
 for pair in ext4:"$ext" ntfs:"$ntfs" f2fs:"$f2fs" btrfs:"$btrfs" apfs:"$apfs"; do
@@ -192,12 +193,12 @@ for pair in ext4:"$ext" ntfs:"$ntfs" f2fs:"$f2fs" btrfs:"$btrfs" apfs:"$apfs"; d
         "$bad_utf8_surrogate" '' 'a"b' 'a*b' 'a<b' 'a>b' 'a?b' 'a|b' 0123456789abcdef 0123456789abcdefg "$s199$eacute" "$s201" \
         0123456789abcdef0123456789abcdef 0123456789abcdef0123456789abcdef0 "0123456789abcde$eacute"; do
         c=0; "$T/fsrules/fsrules-test" --label-ok "$fs" "$l" || c=1
-        p=0; APFSWrite=on "$w" -v "$l" /dev/rdisk42s1 > /dev/null 2>&1 || { r=$?; [ "$r" = 2 ] && p=1; }
+        p=0; APFSWrite=on "$w" -v "$l" /dev/rdisk942s1 > /dev/null 2>&1 || { r=$?; [ "$r" = 2 ] && p=1; }
         [ "$c" = "$p" ] || { echo "$fs: '$l': the C rules say $c, the formatter $p (1: refused)" >&2; exit 1; }
     done
 done
-expect_bad "$apfs" SPIKETEST /dev/rdisk2
-expect_bad "$apfs" SPIKETEST /dev/rdisk42
+expect_bad "$apfs" SPIKETEST /dev/rdisk902
+expect_bad "$apfs" SPIKETEST /dev/rdisk942
 for file in mkapfs apfsprogs-COPYING e2fsck ntfsfix fsck.f2fs btrfs apfsck LinuxFSDiskUtility.bundle LinuxFSDiskUtility.bundle/Contents/Info.plist LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility; do
     name=$(echo "$file" | tr / -)
     mv "$T/built/$file" "$T/$name"
@@ -211,5 +212,58 @@ rm "$T/built/f2fs-tools-COPYING"
 if sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/incomplete" --version 1 2>/dev/null; then
     echo 'partial formatter build staged silently' >&2
     exit 1
+fi
+# spec: build/fs-bundles.sh FSFormatMinimumSize -- a device under its bundle's minimum is refused with both sizes, and no
+#       formatter runs; the devices are attached image files, so only a Mac has them
+if command -v hdiutil > /dev/null 2>&1; then
+    mib=1048576
+    # spec: tests/formatters-test.sh attach -- attach LAYOUT BYTES sets $attached to the whole disk and $raw to what the formatter is given
+    attach() {
+        rm -f "$T/size.sparseimage"
+        # platform: guarded macOS-only call -- command -v hdiutil
+        hdiutil create -type SPARSE -layout "$1" -sectors "$(($2 / 512))" "$T/size" > /dev/null
+        # platform: guarded macOS-only call -- command -v hdiutil
+        attached=$(hdiutil attach -nomount "$T/size.sparseimage" | awk 'NR == 1 { print $1 }')
+        [ -n "$attached" ] || { echo "cannot attach a $2-byte image" >&2; exit 1; }
+        raw=/dev/r${attached#/dev/}
+        [ "$1" = NONE ] || raw=${raw}s1
+    }
+    # platform: guarded macOS-only call -- command -v hdiutil
+    detach() { hdiutil detach "$attached" > /dev/null; attached=; }
+    expect_small() {
+        wrapper=$1 message=$2
+        rc=0
+        APFSWrite=on "$wrapper" -v SMALL "$raw" > "$T/actual" 2> "$T/err" || rc=$?
+        [ "$rc" = 1 ] && grep -Eqx "linuxfs formatter: $message" "$T/err" ||
+            { echo "too small ($wrapper $raw): want 1 and '$message', got $rc: $(cat "$T/err")" >&2; exit 1; }
+        [ ! -s "$T/actual" ] || { echo "too small ($wrapper $raw) reached formatter" >&2; exit 1; }
+    }
+    expect_reached() {
+        rc=0
+        APFSWrite=on "$1" -v BIG "$raw" > "$T/actual" 2> "$T/err" || rc=$?
+        [ "$rc" = "$2" ] || { echo "large enough ($1 $raw): want the formatter's $2, got $rc: $(cat "$T/err")" >&2; exit 1; }
+    }
+    for row in "$ext:29:ext4:16777216:16:15" "$ntfs:30:NTFS:16777216:16:15" "$f2fs:31:F2FS:134217728:128:127" "$btrfs:32:Btrfs:268394496:256:254"; do
+        IFS=: read -r w want name min need have <<ROW
+$row
+ROW
+        attach NONE "$((min - mib))"
+        expect_small "$w" "$name needs at least $need MiB; this is $have MiB"
+        detach
+        attach NONE "$min"
+        expect_reached "$w" "$want"
+        detach
+    done
+    attach NONE "$((268394496 - 512))"
+    expect_small "$btrfs" 'Btrfs needs at least 256 MiB; this is 255 MiB'
+    detach
+    attach MBRSPUD "$((268394496 - mib))"
+    expect_small "$apfs" 'APFS needs at least 256 MiB; this is 25[0-4] MiB'
+    detach
+    attach MBRSPUD "$((268394496 + mib))"
+    expect_reached "$apfs" 33
+    detach
+else
+    echo 'formatters-test: no hdiutil, the too-small refusals are not tested here'
 fi
 printf '%s\n' 'formatter staging and argv contract passed'

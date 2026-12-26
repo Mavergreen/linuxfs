@@ -1573,7 +1573,8 @@ run_safety_refusals() {
   # platform: MEASURED on 10.9.5 (run 50494595041): an ext4 written into an Apple_HFS partition never mounts (DiskArbitration
   #           probes only HFS there, and linuxfs refuses Apple partition types), so the sibling is FAT32 (GPT Basic Data);
   #           a local 10.9.5 disk image showed diskutil mount re-probing a Basic Data slice rewritten in place
-  check "safety refusal: create 2-partition GPT scratch disk" bounded 1200 diskutil partitionDisk "/dev/$disk2" GPT JHFS+ MountedPart 64m "MS-DOS FAT32" DATAPART R
+  # spec: build/fs-bundles.sh FSFormatMinimumSize -- MountedPart is over every minimum, so a refusal there is for being mounted
+  check "safety refusal: create 2-partition GPT scratch disk" bounded 1200 diskutil partitionDisk "/dev/$disk2" GPT JHFS+ MountedPart 300m "MS-DOS FAT32" DATAPART R
   sf_mnt_dev=$(part_by_name "$disk2" MountedPart)
   sf_data_dev=$(part_by_name "$disk2" DATAPART)
   if [ -z "$sf_mnt_dev" ] || [ -z "$sf_data_dev" ]; then
