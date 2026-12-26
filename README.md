@@ -91,9 +91,12 @@ linuxfs prefs APFSWrite off
 ### NTFS write support
 
 linuxfs mounts NTFS on removable disks read-write by default; internal disks
-keep the Mac's read-only built-in NTFS. A volume Windows left hibernated (Fast
-Startup does this too) or did not shut down cleanly mounts read-only: shut Windows
-down with Fast Startup off first. To leave removable disks to it too:
+keep the Mac's read-only built-in NTFS. A volume Windows did not shut down cleanly
+mounts read-only, and so does the disk Windows itself is installed on while Windows
+is hibernated (Fast Startup does this too): shut Windows down with Fast Startup off
+first. linuxfs cannot tell that a data disk was unplugged from a hibernated Windows,
+so eject data disks in Windows before you unplug them. To leave removable disks to
+the Mac's built-in NTFS too:
 
 ```sh
 linuxfs prefs NTFSTakeover off

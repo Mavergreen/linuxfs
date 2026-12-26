@@ -392,10 +392,13 @@ Whatever `APFSWrite` and `NTFSTakeover` say, linuxfs mounts these read-only:
 - NTFS: a volume marked dirty, and one with Windows hibernated on it, or shut down with Fast Startup, which keeps a
   session that expects the volume as it was left and need not mark it dirty. Before every read-write NTFS mount,
   `lklfuse -o hibercheck` mounts the volume read-only, on a disk its kernel cannot write, and reads the first page of
-  `hiberfil.sys`, judging as ntfs-3g does: `hibr` or `HIBR`, or a file shorter than that page, is a session. Unlike
+  `hiberfil.sys`, judging that file as ntfs-3g does: `hibr` or `HIBR`, or a file shorter than that page, is a session. Unlike
   ntfs-3g, it takes an empty file as none. A file that is there and cannot be read, a check that fails, and one with no
   answer within 30 seconds all mean read-only too. How long the check takes on a very large volume is UNVERIFIED. Shut
   Windows down with Fast Startup off, then connect the disk again. No `-o` option overrides either case.
+  This covers only the disk Windows is installed on, where `hiberfil.sys` is. A data disk that was connected when Windows
+  hibernated has none, and mounts read-write unless it is marked dirty. ntfs-3g refuses such a disk by its `$LogFile`
+  version (2.0), which by its source a plain unplug leaves too; linuxfs does not look at it. Eject data disks in Windows first.
 
 `linuxfs mount` says why. For a volume that mounted by itself, the reason is in `/var/log/system.log`.
 

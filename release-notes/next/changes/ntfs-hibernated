@@ -1,1 +1,1 @@
-A Windows volume left hibernated, or shut down with Fast Startup, now mounts read-only, so writing to it cannot damage the saved Windows session.
+A disk with Windows installed that was left hibernated, or shut down with Fast Startup, now mounts read-only, so writing to it cannot damage the saved Windows session.
