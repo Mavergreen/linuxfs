@@ -29,6 +29,9 @@ static const char *fs_of_personality(NSString *personality) {
     if ([personality isEqualToString:@"APFS"]) {
         return "apfs";
     }
+    if ([personality isEqualToString:@"XFS"]) {
+        return "xfs";
+    }
     return NULL;
 }
 static const char *fs_of(id self) {

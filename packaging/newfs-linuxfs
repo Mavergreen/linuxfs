@@ -19,6 +19,8 @@ case "${0##*/}" in
         name=Btrfs; unit=u8; max=255; flags= ;;
     newfs_linuxfs_f2fs)
         name=F2FS; unit=u16; max=255; flags= ;;
+    newfs_linuxfs_xfs)
+        name=XFS; unit=u8; max=12; flags= ;;
     *) bad ;;
 esac
 
@@ -105,5 +107,13 @@ case "${0##*/}" in
     newfs_linuxfs_f2fs)
         # No discard or multi-device options; use the validated raw slice.
         exec /usr/bin/env -i LC_ALL=C "$here/mkfs.f2fs" -t 0 -l "$label" "$device" ;;
+    newfs_linuxfs_xfs)
+        # spec: xfsprogs 7.3.0 mkfs/lts_6.1.conf -- the features Linux 6.1 made by default, each named; -f: the guard decides what may
+        #       be erased; -K: no discard. No option names a log or realtime device.
+        # platform: MEASURED on 10.9.5, a disk gone after 5 of 60 writes: on the block node the other 55 and fsync succeeded, on the
+        #           raw node the 55 failed, so mkfs.xfs gets the raw node
+        exec /usr/bin/env -i LC_ALL=C "$here/mkfs.xfs" -f -K \
+            -m crc=1,finobt=1,rmapbt=0,reflink=1,inobtcount=1,bigtime=1,metadir=0,autofsck=0 \
+            -i sparse=1,nrext64=0,exchange=0 -n parent=0 -b size=4096 -L "$label" "$device" ;;
     *) bad ;;
 esac

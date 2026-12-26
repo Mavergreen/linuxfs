@@ -98,6 +98,8 @@ int main(int argc, const char *argv[]) {
     DMFilesystem *btrfs = makeFS(dmClass, @"btrfs", @"macfuse_btrfs");
     DMFilesystem *apfs = makeFS(dmClass, @"APFS", @"macfuse_apfs");
 
+    DMFilesystem *xfs = makeFS(dmClass, @"XFS", @"macfuse_xfs");
+
     DMFilesystem *jhfs = [dmClass filesystemForPersonality:@"Journaled HFS+"];
     DMFilesystem *msdos = [dmClass filesystemForPersonality:@"MS-DOS"];
     expect(jhfs != nil, @"Journaled HFS+ missing");
@@ -199,6 +201,16 @@ int main(int argc, const char *argv[]) {
               [repeatChar('a', 199) stringByAppendingString:@"\u00e9"], @"exact-200-characters");
     checkCase(f2fs, @"F2FS", [repeatChar('a', 200) stringByAppendingString:@"\U0001F600"], NO,
               repeatChar('a', 200), @"cut-at-200-characters");
+
+    /* XFS: 1..12 UTF-8 bytes; the common set */
+    checkCase(xfs, @"XFS", @"My Backup", YES, @"My Backup", @"mixed-space");
+    checkCase(xfs, @"XFS", @"Caf\u00e9", YES, @"Caf\u00e9", @"utf8-cafe");
+    checkCase(xfs, @"XFS", @"0123456789ab", YES, @"0123456789ab", @"exact-12-bytes");
+    checkCase(xfs, @"XFS", @"0123456789abc", NO, @"0123456789ab", @"truncate-13-to-12");
+    checkCase(xfs, @"XFS", @"0123456789a\u00e9", NO, @"0123456789a", @"utf8-no-split");
+    checkCase(xfs, @"XFS", @"a:b/c", NO, @"abc", @"colon-slash");
+    checkCase(xfs, @"XFS", @".hidden", NO, @"hidden", @"leading-dot");
+    checkCase(xfs, @"XFS", @"", NO, @"", @"empty");
 
     /* btrfs & APFS: 1..255 UTF-8 bytes, at most 200 characters; no NUL, C0/DEL, / : , = \\, leading dot */
     NSArray *colonFs = [NSArray arrayWithObjects:btrfs, apfs, nil];

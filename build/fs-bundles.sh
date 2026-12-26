@@ -6,9 +6,9 @@
 #          bundles replaced): CFBundleName macfuse_<fs>, probe by macfuse_<fs>.util, mount by mount_macfuse_<fs>,
 #          FSSubType 7.. in table order, personality and FSName as the table below (tools/fsrules.c's, which
 #          package-test.sh checks it against). A fstypename over 6 characters (the kernel's limit) exits 2.
-#          LINUXFS_TEST_EXTRA_FSTYPENAME=NAME adds one row for the test only. Emit ext4, NTFS, Btrfs, F2FS and APFS format metadata
+#          LINUXFS_TEST_EXTRA_FSTYPENAME=NAME adds one row for the test only. Emit format metadata
 #          only when staging their formatters, and with them First Aid's keys (Verify -n and Repair -y, both by fsck_macfuse_<fs>)
-#          for every one with a checker: ext4, NTFS, Btrfs, F2FS and APFS. Contents/Resources is populated by build/stage.sh.
+#          for every one with a checker: all but XFS. Contents/Resources is populated by build/stage.sh.
 set -eu
 usage() { echo "usage: fs-bundles.sh --version V --out DIR [--with-formatters]" >&2; exit 2; }
 V=; out=; formats=no
@@ -77,6 +77,7 @@ while IFS='|' read -r fs pers label types; do
         apfs) mask=$APFS_GUID; min_size=268394496 ;;
         btrfs) mask=Linux; min_size=268394496 ;;
         f2fs) mask=Linux; min_size=134217728 ;;
+        xfs) mask=Linux; min_size=314572800 ;;
       esac
     fi
     if [ -n "$mask" ]; then
@@ -85,6 +86,9 @@ while IFS='|' read -r fs pers label types; do
       printf '\t\t\t<key>FSFormatContentMask</key>\n\t\t\t<string>%s</string>\n' "$mask"
       printf '\t\t\t<key>FSFormatMinimumSize</key>\n\t\t\t<integer>%s</integer>\n' "$min_size"
       printf '\t\t\t<key>FSFormatMaximumSize</key>\n\t\t\t<integer>%s</integer>\n' "$max_size"
+    fi
+    # spec: docs/DETAILS.md "First Aid" -- XFS has a formatter and no checker
+    if [ -n "$mask" ] && [ "$fs" != xfs ]; then
       # spec: tools/fs.c fsck -- First Aid: DiskManagement runs FSVerificationExecutable with FSVerificationArguments and the
       #       device, FSRepairExecutable likewise (the keys Apple's hfs.fs and msdos.fs carry on 10.9)
       printf '\t\t\t<key>FSRepairArguments</key>\n\t\t\t<string>-y</string>\n'

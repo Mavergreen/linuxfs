@@ -24,8 +24,8 @@ V="$UP-mavericks.1"
 P=".$LINUXFS_PREFIX"
 
 mkdir -p "$T/built"
-for f in lklfuse linuxfs-probe linuxfs-open linuxfs-fs linuxfs-helper linuxfs-agent linuxfs-volicon linuxfs-mountd mke2fs mkntfs mkfs.f2fs mkfs.btrfs mkapfs e2fsck ntfsfix fsck.f2fs btrfs apfsck; do printf '#!/bin/sh\n' > "$T/built/$f"; chmod 775 "$T/built/$f"; done
-for f in mke2fs.conf e2fsprogs-COPYING ntfs-3g-COPYING ntfs-3g-COPYING.LIB f2fs-tools-COPYING btrfs-progs-COPYING apfsprogs-COPYING; do printf 'formatter fixture\n' > "$T/built/$f"; done
+for f in lklfuse linuxfs-probe linuxfs-open linuxfs-fs linuxfs-helper linuxfs-agent linuxfs-volicon linuxfs-mountd mke2fs mkntfs mkfs.f2fs mkfs.btrfs mkapfs mkfs.xfs e2fsck ntfsfix fsck.f2fs btrfs apfsck; do printf '#!/bin/sh\n' > "$T/built/$f"; chmod 775 "$T/built/$f"; done
+for f in mke2fs.conf e2fsprogs-COPYING ntfs-3g-COPYING ntfs-3g-COPYING.LIB f2fs-tools-COPYING btrfs-progs-COPYING apfsprogs-COPYING xfsprogs-COPYING xfsprogs-COPYING.LIB; do printf 'formatter fixture\n' > "$T/built/$f"; done
 mkdir -p "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS"
 cp "$REPO_ROOT/tools/mip-diskutility/Info.plist" "$T/built/LinuxFSDiskUtility.bundle/Contents/Info.plist"
 printf '#!/bin/sh\n' > "$T/built/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility"
@@ -171,7 +171,7 @@ while IFS='	' read -r fs ptype bundle ftn pers fsname sub; do
     grep -qxF "$b/Resources/$prog	100755	0/0" "$T/list" || fail "the payload lacks $b/Resources/$prog (0755)"
   done
 done < "$T/names"
-for format in ext4:mke2fs:e2fsck ntfs:mkntfs:ntfsfix f2fs:mkfs.f2fs:fsck.f2fs btrfs:mkfs.btrfs:btrfs apfs:mkapfs:apfsck; do
+for format in ext4:mke2fs:e2fsck ntfs:mkntfs:ntfsfix f2fs:mkfs.f2fs:fsck.f2fs btrfs:mkfs.btrfs:btrfs apfs:mkapfs:apfsck xfs:mkfs.xfs:; do
   fs=${format%%:*}; formatter=${format#*:}; checker=${formatter#*:}; formatter=${formatter%%:*}
   b=$S/macfuse_$fs.fs/Contents/Resources
   for prog in "newfs_linuxfs_$fs" "$formatter" $checker; do
@@ -181,6 +181,9 @@ done
 grep -qxF "$S/macfuse_apfs.fs/Contents/Resources/apfsprogs-COPYING	100644	0/0" "$T/list" || fail 'APFS license missing from the payload'
 grep -qxF "$S/macfuse_btrfs.fs/Contents/Resources/btrfs-progs-COPYING	100644	0/0" "$T/list" || fail 'Btrfs license missing from the payload'
 grep -qxF "$S/macfuse_f2fs.fs/Contents/Resources/f2fs-tools-COPYING	100644	0/0" "$T/list" || fail 'F2FS license missing from the payload'
+for n in xfsprogs-COPYING xfsprogs-COPYING.LIB; do
+  grep -qxF "$S/macfuse_xfs.fs/Contents/Resources/$n	100644	0/0" "$T/list" || fail "XFS license $n missing from the payload"
+done
 [ "$(grep -o "^$S/[^/]*\.fs/" "$T/list" | sort -u | tr '\n' ' ')" = "$(printf '%s\n' "$names" | cut -f3 | sort | sed "s|^|$S/|; s|\$|.fs/|" | tr '\n' ' ')" ] ||
   fail "the payload's bundles are not exactly the six macfuse_<fs>.fs"
 # spec: tools/mip-diskutility, build/stage.sh -- Disk Utility MIP bundle under /usr/share/mip/Bundles, root:wheel
@@ -250,8 +253,9 @@ need(fs == "xfs" or all(k in p for k in first_aid), "First Aid keys missing on "
 masks = {"ext4": "Linux", "ntfs": "Windows_NTFS",
          "apfs": "7C3457EF-0000-11AA-AA11-00306543ECAC",
          "btrfs": "Linux",
-         "f2fs": "Linux"}
-mins = {"ext4": 16777216, "ntfs": 16777216, "f2fs": 134217728, "btrfs": 268394496, "apfs": 268394496}
+         "f2fs": "Linux",
+         "xfs": "Linux"}
+mins = {"ext4": 16777216, "ntfs": 16777216, "f2fs": 134217728, "btrfs": 268394496, "apfs": 268394496, "xfs": 314572800}
 if fs in masks:
     need(p["FSFormatExecutable"] == "newfs_linuxfs_" + fs, "FSFormatExecutable")
     need(p["FSFormatArguments"] == "" and p["FSFormatContentMask"] == masks[fs], "format arguments or mask")

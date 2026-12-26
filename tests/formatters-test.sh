@@ -41,6 +41,14 @@ printf '%s\n' "$@"
 exit 33
 EOF
 printf 'fixture notice\n' > "$T/built/apfsprogs-COPYING"
+cat > "$T/built/mkfs.xfs" <<'EOF'
+#!/bin/sh
+[ "$LC_ALL" = C ] && [ -z "${TEST_DEV+x}" ] || exit 81
+printf '%s\n' "$@"
+exit 34
+EOF
+printf 'fixture notice\n' > "$T/built/xfsprogs-COPYING"
+printf 'fixture notice\n' > "$T/built/xfsprogs-COPYING.LIB"
 for c in e2fsck ntfsfix fsck.f2fs btrfs apfsck; do printf '#!/bin/sh\nexit 0\n' > "$T/built/$c"; chmod 755 "$T/built/$c"; done
 printf '[defaults]\n' > "$T/built/mke2fs.conf"
 printf 'fixture notice\n' > "$T/built/e2fsprogs-COPYING"
@@ -60,7 +68,8 @@ expected = {'ext4': ('ext4', 'Linux'),
             'ntfs': ('NTFS-linuxfs', 'Windows_NTFS'),
             'btrfs': ('btrfs', 'Linux'),
             'apfs': ('APFS', '7C3457EF-0000-11AA-AA11-00306543ECAC'),
-            'f2fs': ('F2FS', 'Linux')}
+            'f2fs': ('F2FS', 'Linux'),
+            'xfs': ('XFS', 'Linux')}
 expected_media = {
     'ntfs': ['EBD0A0A2-B9E5-4433-87C0-68B6B72699C7', 'Partitionless', 'Windows_NTFS'],
     'apfs': ['7C3457EF-0000-11AA-AA11-00306543ECAC', 'Partitionless'],
@@ -83,18 +92,20 @@ for fs in ('ext4', 'ntfs', 'btrfs', 'xfs', 'f2fs', 'apfs'):
         formatter = 'newfs_linuxfs_' + fs
         assert keys.get('FSFormatExecutable') == formatter, 'missing ' + formatter
         resources = os.path.join(sys.argv[1], bundle, 'Resources')
-        for name in (formatter, {'ext4': 'mke2fs', 'ntfs': 'mkntfs', 'f2fs': 'mkfs.f2fs', 'btrfs': 'mkfs.btrfs', 'apfs': 'mkapfs'}[fs]):
+        for name in (formatter, {'ext4': 'mke2fs', 'ntfs': 'mkntfs', 'f2fs': 'mkfs.f2fs', 'btrfs': 'mkfs.btrfs', 'apfs': 'mkapfs', 'xfs': 'mkfs.xfs'}[fs]):
             assert os.access(os.path.join(resources, name), os.X_OK), name
         checker = {'ext4': 'e2fsck', 'ntfs': 'ntfsfix', 'f2fs': 'fsck.f2fs', 'btrfs': 'btrfs', 'apfs': 'apfsck'}.get(fs)
         assert checker is None or os.access(os.path.join(resources, checker), os.X_OK), checker
-        assert keys.pop('FSVerificationExecutable') == 'fsck_macfuse_' + fs, 'First Aid verify: ' + fs
-        assert keys.pop('FSVerificationArguments') == '-n', 'First Aid verify arguments: ' + fs
-        assert keys.pop('FSRepairExecutable') == 'fsck_macfuse_' + fs, 'First Aid repair: ' + fs
-        assert keys.pop('FSRepairArguments') == '-y', 'First Aid repair arguments: ' + fs
+        # an XFS bundle has no checker, so no First Aid keys: the comparison with the mount-only bundle below finds any
+        if fs != 'xfs':
+            assert keys.pop('FSVerificationExecutable') == 'fsck_macfuse_' + fs, 'First Aid verify: ' + fs
+            assert keys.pop('FSVerificationArguments') == '-n', 'First Aid verify arguments: ' + fs
+            assert keys.pop('FSRepairExecutable') == 'fsck_macfuse_' + fs, 'First Aid repair: ' + fs
+            assert keys.pop('FSRepairArguments') == '-y', 'First Aid repair arguments: ' + fs
         assert keys.pop('FSFormatExecutable') == formatter
         assert keys.pop('FSFormatArguments') == ''
         assert keys.pop('FSFormatContentMask') == mask
-        assert keys.pop('FSFormatMinimumSize') == {'apfs':268394496, 'btrfs':268394496, 'f2fs':134217728}.get(fs,16777216)
+        assert keys.pop('FSFormatMinimumSize') == {'apfs':268394496, 'btrfs':268394496, 'f2fs':134217728, 'xfs':314572800}.get(fs,16777216)
         max_size = keys.pop('FSFormatMaximumSize')
         assert max_size > 68719476736 and max_size == 17592186044416, (fs, max_size)
     assert current == original, 'mount or unrelated metadata changed: ' + fs
@@ -104,12 +115,13 @@ ntfs="$base/macfuse_ntfs.fs/Contents/Resources/newfs_linuxfs_ntfs"
 f2fs="$base/macfuse_f2fs.fs/Contents/Resources/newfs_linuxfs_f2fs"
 btrfs="$base/macfuse_btrfs.fs/Contents/Resources/newfs_linuxfs_btrfs"
 apfs="$base/macfuse_apfs.fs/Contents/Resources/newfs_linuxfs_apfs"
+xfs="$base/macfuse_xfs.fs/Contents/Resources/newfs_linuxfs_xfs"
 
 expect_ok() {
     wrapper=$1 want_rc=$2 label=$3 device=$4
     shift 4
     rc=0
-    LC_ALL=en_US.UTF-8 APFSWrite=on "$wrapper" -v "$label" "$device" > "$T/actual" 2>"$T/err" || rc=$?
+    LC_ALL=en_US.UTF-8 APFSWrite=on TEST_DEV=x "$wrapper" -v "$label" "$device" > "$T/actual" 2>"$T/err" || rc=$?
     [ "$rc" = "$want_rc" ] || { echo "expected rc $want_rc for $wrapper '$label' '$device', got $rc: $(cat "$T/err")" >&2; exit 1; }
     printf '%s\n' "$@" > "$T/expected"
     cmp "$T/expected" "$T/actual" || { echo "argv mismatch for $wrapper '$label' '$device'" >&2; exit 1; }
@@ -160,7 +172,19 @@ expect_ok "$apfs" 33 'My Backup Drive' /dev/rdisk902s1 -v 'My Backup Drive' /dev
 expect_ok "$apfs" 33 "$cafe" /dev/rdisk902s1 -v "$cafe" /dev/rdisk902s1
 expect_ok "$apfs" 33 "$s199$eacute" /dev/rdisk902s1 -v "$s199$eacute" /dev/rdisk902s1
 
-for wrapper in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs"; do
+# spec: xfsprogs 7.3.0 mkfs/lts_6.1.conf -- the features Linux 6.1 made by default, each named, so a newer mkfs.xfs adds none
+expect_xfs() {
+    expect_ok "$xfs" 34 "$1" "$2" -f -K -m crc=1,finobt=1,rmapbt=0,reflink=1,inobtcount=1,bigtime=1,metadir=0,autofsck=0 \
+        -i sparse=1,nrext64=0,exchange=0 -n parent=0 -b size=4096 -L "$1" "$2"
+}
+expect_xfs SPIKETEST /dev/rdisk942s1
+expect_xfs 'My Backup' /dev/rdisk902
+expect_xfs "$cafe" /dev/rdisk902s1
+expect_xfs 0123456789ab /dev/rdisk902s1
+expect_xfs "0123456789$eacute" /dev/rdisk902s1
+expect_xfs -N /dev/rdisk902s1
+
+for wrapper in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs" "$xfs"; do
     for label in '' a/b "$(printf 'BAD\nLABEL')" "$(printf 'BAD\rLABEL')" "$(printf 'BAD\tLABEL')" \
         "$(printf 'BAD\001LABEL')" "$(printf 'BAD\177LABEL')" \
         "$bad_utf8_1" "$bad_utf8_2" "$bad_utf8_overlong" "$bad_utf8_surrogate"; do
@@ -177,6 +201,8 @@ done
 
 expect_bad "$ext" '0123456789abcdefg' /dev/rdisk942s1
 expect_bad "$ext" "0123456789abcde$eacute" /dev/rdisk942s1
+expect_bad "$xfs" 0123456789abc /dev/rdisk942s1
+expect_bad "$xfs" "0123456789a$eacute" /dev/rdisk942s1
 expect_bad "$ntfs" '0123456789abcdef0123456789abcdef0' /dev/rdisk942s1
 expect_bad "$ntfs" "0123456789abcdef0123456789abcde$emoji" /dev/rdisk942s1
 for bad_ntfs in 'a"b' 'a*b' 'a:b' 'a<b' 'a>b' 'a?b' 'a\b' 'a|b'; do
@@ -184,14 +210,14 @@ for bad_ntfs in 'a"b' 'a*b' 'a:b' 'a<b' 'a>b' 'a?b' 'a\b' 'a|b'; do
 done
 for w in "$f2fs" "$btrfs" "$apfs"; do expect_bad "$w" "$s201" /dev/rdisk942s1; expect_bad "$w" "$s199$eacute$eacute" /dev/rdisk942s1; done
 # spec: tools/fsrules.h fsrules_label_ok -- the names mount would show differently, refused by every formatter
-for w in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs"; do for l in 'a:b' 'a,b' 'a=b' 'a\b' .hidden; do expect_bad "$w" "$l" /dev/rdisk942s1; done; done
+for w in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs" "$xfs"; do for l in 'a:b' 'a,b' 'a=b' 'a\b' .hidden; do expect_bad "$w" "$l" /dev/rdisk942s1; done; done
 # spec: tools/fsrules.h fsrules_label_ok -- the formatters' perl and the C rules give one verdict on every name, for every format
 FSRULES_TEST_DIR=$T/fsrules sh "$ROOT/tests/fsrules-test.sh" > /dev/null || { echo 'fsrules-test failed' >&2; exit 1; }
-for pair in ext4:"$ext" ntfs:"$ntfs" f2fs:"$f2fs" btrfs:"$btrfs" apfs:"$apfs"; do
+for pair in ext4:"$ext" ntfs:"$ntfs" f2fs:"$f2fs" btrfs:"$btrfs" apfs:"$apfs" xfs:"$xfs"; do
     fs=${pair%%:*} w=${pair#*:}
     for l in 'my data' "$cafe" "$emoji" a SPIKETEST x.y 'a b' a/b a:b a,b a=b 'a\b' .x .. "$(printf 'a\tb')" "$bad_utf8_1" "$bad_utf8_2" \
         "$bad_utf8_surrogate" '' 'a"b' 'a*b' 'a<b' 'a>b' 'a?b' 'a|b' 0123456789abcdef 0123456789abcdefg "$s199$eacute" "$s201" \
-        0123456789abcdef0123456789abcdef 0123456789abcdef0123456789abcdef0 "0123456789abcde$eacute"; do
+        0123456789abcdef0123456789abcdef 0123456789abcdef0123456789abcdef0 "0123456789abcde$eacute" 0123456789ab 0123456789abc "0123456789a$eacute"; do
         c=0; "$T/fsrules/fsrules-test" --label-ok "$fs" "$l" || c=1
         p=0; APFSWrite=on "$w" -v "$l" /dev/rdisk942s1 > /dev/null 2>&1 || { r=$?; [ "$r" = 2 ] && p=1; }
         [ "$c" = "$p" ] || { echo "$fs: '$l': the C rules say $c, the formatter $p (1: refused)" >&2; exit 1; }
@@ -199,7 +225,7 @@ for pair in ext4:"$ext" ntfs:"$ntfs" f2fs:"$f2fs" btrfs:"$btrfs" apfs:"$apfs"; d
 done
 expect_bad "$apfs" SPIKETEST /dev/rdisk902
 expect_bad "$apfs" SPIKETEST /dev/rdisk942
-for file in mkapfs apfsprogs-COPYING e2fsck ntfsfix fsck.f2fs btrfs apfsck LinuxFSDiskUtility.bundle LinuxFSDiskUtility.bundle/Contents/Info.plist LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility; do
+for file in mkapfs apfsprogs-COPYING mkfs.xfs xfsprogs-COPYING xfsprogs-COPYING.LIB e2fsck ntfsfix fsck.f2fs btrfs apfsck LinuxFSDiskUtility.bundle LinuxFSDiskUtility.bundle/Contents/Info.plist LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility; do
     name=$(echo "$file" | tr / -)
     mv "$T/built/$file" "$T/$name"
     if sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/partial-$name" --version 1 2>/dev/null; then
@@ -243,7 +269,7 @@ if command -v hdiutil > /dev/null 2>&1; then
         APFSWrite=on "$1" -v BIG "$raw" > "$T/actual" 2> "$T/err" || rc=$?
         [ "$rc" = "$2" ] || { echo "large enough ($1 $raw): want the formatter's $2, got $rc: $(cat "$T/err")" >&2; exit 1; }
     }
-    for row in "$ext:29:ext4:16777216:16:15" "$ntfs:30:NTFS:16777216:16:15" "$f2fs:31:F2FS:134217728:128:127" "$btrfs:32:Btrfs:268394496:256:254"; do
+    for row in "$ext:29:ext4:16777216:16:15" "$ntfs:30:NTFS:16777216:16:15" "$f2fs:31:F2FS:134217728:128:127" "$btrfs:32:Btrfs:268394496:256:254" "$xfs:34:XFS:314572800:300:299"; do
         IFS=: read -r w want name min need have <<ROW
 $row
 ROW

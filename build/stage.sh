@@ -7,7 +7,7 @@
 #          LaunchDaemon, DIR/linuxfs-agent with its LaunchAgent, and packaging/pre-uninstall as libexec/mavergreen/pre-uninstall, all under
 #          LINUXFS_PREFIX (build/lib.sh), files 0644 and programs 0755. When DIR has linuxfs-fs it also lays out the six DiskArbitration
 #          bundles, version V, under System/Library/Filesystems (linuxfs-fs copied to each bundle's macfuse_<fs>.util, mount_macfuse_<fs>
-#          and fsck_macfuse_<fs>; with the formatters, each bundle's formatter and First Aid checker beside them), and Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d with copies of lklfuse, the CLI, the prober
+#          and fsck_macfuse_<fs>; with the formatters, each bundle's formatter and First Aid checker (XFS has none) beside them), and Library/PrivilegedHelperTools/dev.mavergreen.linuxfs.d with copies of lklfuse, the CLI, the prober
 #          and linuxfs-open for the before-login root path; --version V is then required (exit 2 without it). DIR's linuxfs-volicon goes
 #          in the .d directory too, with art/tux.png and its copyright notice (art/README, as tux.README): the postinstall, as root, makes each bundle's volume icon with them. Ownership (0/0)
 #          is the packager's.
@@ -29,7 +29,7 @@ done
 [ -n "$built" ] && [ -n "$out" ] || usage
 [ ! -f "$built/linuxfs-fs" ] || [ -n "$ver" ] || usage
 [ -f "$built/lklfuse" ] || { echo "stage.sh: no lklfuse in $built" >&2; exit 1; }
-formatter_inputs='mke2fs mkntfs mkfs.f2fs mke2fs.conf e2fsprogs-COPYING ntfs-3g-COPYING ntfs-3g-COPYING.LIB f2fs-tools-COPYING mkfs.btrfs btrfs-progs-COPYING mkapfs apfsprogs-COPYING e2fsck ntfsfix fsck.f2fs btrfs apfsck'
+formatter_inputs='mke2fs mkntfs mkfs.f2fs mke2fs.conf e2fsprogs-COPYING ntfs-3g-COPYING ntfs-3g-COPYING.LIB f2fs-tools-COPYING mkfs.btrfs btrfs-progs-COPYING mkapfs apfsprogs-COPYING mkfs.xfs xfsprogs-COPYING xfsprogs-COPYING.LIB e2fsck ntfsfix fsck.f2fs btrfs apfsck'
 formats=
 for p in $formatter_inputs; do [ ! -f "$built/$p" ] || formats=--with-formatters; done
 if [ -n "$formats" ]; then
@@ -102,6 +102,10 @@ if [ -f "$built/linuxfs-fs" ]; then
           put "$built/mkfs.f2fs" "$r/mkfs.f2fs" 755
           put "$built/fsck.f2fs" "$r/fsck.f2fs" 755
           put "$built/f2fs-tools-COPYING" "$r/f2fs-tools-COPYING" 644 ;;
+        xfs)
+          put "$REPO_ROOT/packaging/newfs-linuxfs" "$r/newfs_linuxfs_xfs" 755
+          put "$built/mkfs.xfs" "$r/mkfs.xfs" 755
+          for n in xfsprogs-COPYING xfsprogs-COPYING.LIB; do put "$built/$n" "$r/$n" 644; done ;;
       esac
     fi
   done
