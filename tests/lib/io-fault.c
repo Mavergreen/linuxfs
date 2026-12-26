@@ -1,7 +1,7 @@
 /* spec: tests/fs-test.sh First Aid, tests/xfs-format-test.sh -- inserted (DYLD_INSERT_LIBRARIES) into a checker, mkfs.xfs or the drop build to make a system call fail.
  * IOF_FILE: the file watched. IOF_OP (read or write) of any byte of [IOF_OFF, IOF_OFF + IOF_LEN) in it fails with EIO, IOF_COUNT
  * times (0: every time), after IOF_SKIP of them went ahead; IOF_OP fsync fails its fsyncs,
- * and ioctl its DKIOCSYNCHRONIZECACHEs (on a regular file one that is let through is ENOTTY). IOF_LOG gets "failed read|write|fsync|ioctl OFF LEN", "write OFF LEN in" for a write there that went ahead, and
+ * and ioctl its DKIOCSYNCHRONIZECACHEs (on a regular file one that is let through is ENOTTY). IOF_ERRNO: the number to fail with, not EIO's. IOF_LOG gets "failed read|write|fsync|ioctl OFF LEN", "write OFF LEN in" for a write there that went ahead, and
  * "open rw" for each read-write open of it. IOF_OPENS: opens of it after that many fail with EBUSY, logged "failed open". IOF_PROC makes libproc's scan fail part-way: list (the second proc_listallpids), fds
  * (a second PROC_PIDLISTFDS) or fd (a proc_pidfdinfo). */
 #include <errno.h>
@@ -57,7 +57,7 @@ static int fails(const char *op, int fd, long long off, long long len)
 	if (hit && strcmp(want, op) == 0 && passed++ >= skip && (!count || done < count)) {
 		done++;
 		note(op[0] == 'r' ? "failed read" : op[0] == 'w' ? "failed write" : op[0] == 'i' ? "failed ioctl" : "failed fsync", off, len, "");
-		errno = EIO;
+		errno = getenv("IOF_ERRNO") ? atoi(getenv("IOF_ERRNO")) : EIO;
 		return 1;
 	}
 	if (hit && op[0] == 'w')

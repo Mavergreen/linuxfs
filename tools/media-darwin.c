@@ -937,6 +937,23 @@ int media_darwin_formatter_file(const char *path, int flags, mode_t mode)
 	return -1;
 }
 
+/* platform: MEASURED on 10.9.5, a disk gone after 5 of 60 writes: on the block node the other 55 and fsync succeeded, and only
+ *           DKIOCSYNCHRONIZECACHE failed (ENXIO). A regular file answers it ENOTTY. Which errors a real disk without the command
+ *           gives is UNVERIFIED */
+int media_darwin_flush(int fd)
+{
+	struct stat st;
+	int err;
+
+	if (fsync(fd) != 0) return -1;
+	if (ioctl(fd, DKIOCSYNCHRONIZECACHE, NULL) == 0) return 0;
+	err = errno;
+	if (err == ENOTTY) return 0;
+	if ((err == ENOTSUP || err == EOPNOTSUPP) && fstat(fd, &st) == 0 && !S_ISREG(st.st_mode)) return 0;
+	errno = err;
+	return -1;
+}
+
 /* The first instance a checker opened: every later open in the process must be the same one */
 static struct media_node checker_expected;
 

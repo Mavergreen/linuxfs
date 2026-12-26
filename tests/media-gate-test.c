@@ -70,6 +70,9 @@ enum {
 #define FAKE_DKIOCGETBLOCKSIZE _IOR('d', 24, uint32_t)
 #define FAKE_DKIOCGETBLOCKCOUNT _IOR('d', 25, uint64_t)
 #define FAKE_DKIOCGETPHYSICALBLOCKSIZE _IOR('d', 77, uint32_t)
+#define FAKE_DKIOCSYNCHRONIZECACHE _IO('d', 22)
+#undef DKIOCSYNCHRONIZECACHE
+#define DKIOCSYNCHRONIZECACHE FAKE_DKIOCSYNCHRONIZECACHE
 #define DKIOCGETBLOCKSIZE FAKE_DKIOCGETBLOCKSIZE
 #define DKIOCGETBLOCKCOUNT FAKE_DKIOCGETBLOCKCOUNT
 #define DKIOCGETPHYSICALBLOCKSIZE FAKE_DKIOCGETPHYSICALBLOCKSIZE
@@ -137,6 +140,7 @@ static struct fake_cfval cf_pool[16];
 static int cf_idx;
 static int fail_exlock_count;
 static int fail_exlock_errno = EAGAIN;
+static int fd_is_file, fsync_errno, cache_errno, cache_calls;
 static int sleep_calls;
 static FILE *fake_stderr;
 static unsigned int match_id;
@@ -492,7 +496,7 @@ static int fake_fstat(int fd, struct stat *st)
 	if (fd < 3 || fd >= MAX_FDS || !fds[fd].used) { errno = EBADF; return -1; }
 	n = &nodes[fds[fd].node];
 	memset(st, 0, sizeof(*st));
-	st->st_mode = fds[fd].is_raw ? S_IFCHR : S_IFBLK;
+	st->st_mode = fd_is_file ? S_IFREG : fds[fd].is_raw ? S_IFCHR : S_IFBLK;
 	st->st_rdev = fake_makedev(n->maj, n->min);
 	return 0;
 }
@@ -530,6 +534,11 @@ static int fake_ioctl(int fd, unsigned long req, void *arg)
 		}
 		*(uint32_t *)arg = n->physical_block;
 		return 0;
+	}
+	if (req == DKIOCSYNCHRONIZECACHE) {
+		cache_calls++;
+		errno = cache_errno;
+		return cache_errno ? -1 : 0;
 	}
 	errno = ENOTTY;
 	return -1;
@@ -586,6 +595,7 @@ static int fake_fsync(int fd)
 {
 	assert(fd == pwrite_fd);
 	fsync_calls++;
+	if (fsync_errno) { errno = fsync_errno; return -1; }
 	return 0;
 }
 static int fake_gpt_usable = 1;
@@ -1329,6 +1339,40 @@ static void test_checker_file_checks_the_layout(void)
 	unsetenv("LINUXFS_CHECKER_DEVICE");
 }
 
+/* spec: tools/media-darwin.c media_darwin_flush -- a disk may lack the cache flush command, a regular file answers ENOTTY, any other error fails */
+static void test_flush_reports_every_error_but_a_missing_command(void)
+{
+	static const struct { int file, sync, cache, want; } c[] = {
+		{ 0, 0, 0, 0 }, { 0, 0, ENOTTY, 0 }, { 0, 0, ENOTSUP, 0 }, { 0, 0, EOPNOTSUPP, 0 },
+		{ 0, 0, EIO, EIO }, { 0, 0, ENXIO, ENXIO }, { 0, 0, EINVAL, EINVAL }, { 0, EIO, 0, EIO },
+		{ 1, 0, 0, 0 }, { 1, 0, ENOTTY, 0 }, { 1, 0, ENOTSUP, ENOTSUP }, { 1, 0, EOPNOTSUPP, EOPNOTSUPP },
+		{ 1, 0, EIO, EIO }, { 1, EIO, ENOTTY, EIO },
+	};
+	size_t i;
+	int fd, r;
+
+	reset_world();
+	setup_boot_disk();
+	add_disk_with_slice("IOSCSIPeripheralDeviceType00", "IOGUIDPartitionScheme", "disk1", "disk1s1", 2, 512, 512);
+	fd = fake_open("/dev/rdisk1s1", O_RDONLY);
+	assert(fd >= 3);
+	pwrite_fd = fd;
+	for (i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+		fd_is_file = c[i].file;
+		fsync_errno = c[i].sync;
+		cache_errno = c[i].cache;
+		cache_calls = 0;
+		errno = 0;
+		r = media_darwin_flush(fd);
+		if (r != (c[i].want ? -1 : 0) || (r && errno != c[i].want) || cache_calls != !c[i].sync) {
+			printf("flush case %zu: %d errno %d, %d cache flushes\n", i, r, errno, cache_calls);
+			assert(0);
+		}
+	}
+	fd_is_file = fsync_errno = cache_errno = 0;
+	fake_close(fd);
+}
+
 int main(void)
 {
 	test_admits_usb_and_dmg_transports();
@@ -1341,8 +1385,9 @@ int main(void)
 	test_checker_file_admits_without_writing();
 	test_checker_file_opens_only_its_device();
 	test_checker_file_checks_the_layout();
+	test_flush_reports_every_error_but_a_missing_command();
 	assert_no_iter_leaks();
 	fclose(fake_stderr);
-	puts("10 expanded media gate integration tests passed");
+	puts("11 expanded media gate integration tests passed");
 	return 0;
 }

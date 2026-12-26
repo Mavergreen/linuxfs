@@ -33,6 +33,10 @@ int media_darwin_recheck(int fd, const char *path, const struct media_binding *b
  * from device authorization; truncation is deferred until fstat. */
 int media_darwin_formatter_file(const char *path, int flags, mode_t mode);
 
+/* fsync, then the disk's own cache flush (DKIOCSYNCHRONIZECACHE): 0, or -1 with errno. ENOTTY, ENOTSUP and EOPNOTSUPP to the
+ * second are a disk that lacks the command, which is no failure; of a regular file only ENOTTY is. */
+int media_darwin_flush(int fd);
+
 /* Checker-only open seam (the checkers fsck_macfuse_<fs> runs). It opens one
  * path only, the one MEDIA_CHECKER_DEVICE names in the environment: never a
  * path a volume names. A disk opens read-only, or read-write under an exclusive

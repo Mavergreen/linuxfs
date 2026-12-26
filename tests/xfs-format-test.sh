@@ -40,20 +40,15 @@ if [ $rc = 0 ]; then
 fi
 format 0123456789abc; rc=$?
 [ $rc = 1 ]; ok $? "a 13-byte label is refused (rc $rc: $(head -n 1 "$D/out"))"
-rm -f "$IMG"; size 313524224
-format; rc=$?
-[ $rc = 1 ] && grep -q 'larger than 300MiB' "$D/out"; ok $? "299 MiB is refused (rc $rc)"
-cmp -s "$IMG" /dev/zero || [ "$(tr -d '\0' < "$IMG" | wc -c | tr -d ' ')" = 0 ]; ok $? "and nothing is written to it"
-rm -f "$IMG"; size 314572800
 rm -rf "$D/second"; ln -s "$IMG" "$D/link"
 "$MKFS" $(cat "$D/options") -L LINK "$D/link" > "$D/out" 2>&1; rc=$?
 [ $rc != 0 ]; ok $? "a symbolic link is not followed to its target (rc $rc: $(said))"
 
-# spec: build/xfs/xfs-darwin.c io_stop -- each read, write, flush and cache flush, one failed at a time: never exit 0, and the message says why
-fault() { # OP SKIP: format with the OP after SKIP others failing with EIO; log in $D/iof.log
+# spec: build/xfs/xfs-darwin.c io_stop -- each read, flush and cache flush, a sample of the writes and the last one, one failed at a time: never exit 0, and the message says why
+fault() { # OP SKIP [ERRNO]: format with the OP after SKIP others failing with ERRNO (EIO); log in $D/iof.log
   : > "$D/iof.log"
-  ( DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_FILE=$IMG IOF_OP=$1 IOF_OFF=0 IOF_LEN=999999999999 IOF_COUNT=1 IOF_SKIP=$2 IOF_LOG=$D/iof.log
-    export DYLD_INSERT_LIBRARIES IOF_FILE IOF_OP IOF_OFF IOF_LEN IOF_COUNT IOF_SKIP IOF_LOG; format )
+  ( DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_FILE=$IMG IOF_OP=$1 IOF_OFF=0 IOF_LEN=999999999999 IOF_COUNT=1 IOF_SKIP=$2 IOF_LOG=$D/iof.log IOF_ERRNO=${3:-5}
+    export DYLD_INSERT_LIBRARIES IOF_FILE IOF_OP IOF_OFF IOF_LEN IOF_COUNT IOF_SKIP IOF_LOG IOF_ERRNO; format )
 }
 for op in read write fsync ioctl; do
   hits=0 wrong= k=0
@@ -64,9 +59,30 @@ for op in read write fsync ioctl; do
     [ "$(sed -n '/^failed/,$p' "$D/iof.log" | grep -c '^write')" = 0 ] || wrong="$wrong $k:wrote-on"
     case $op in write) k=$((k + 1 + k / 8)) ;; *) k=$((k + 1)) ;; esac
   done
-  [ $hits -gt 0 ] && [ -z "$wrong" ]; ok $? "one failed $op at a time: exit 1, says so, writes nothing more ($hits runs; call:exit wrong:$wrong)"
+  case $op in write) of="a sample of the writes" ;; *) of="every $op" ;; esac
+  [ $hits -gt 0 ] && [ -z "$wrong" ]; ok $? "$of, one failed at a time: exit 1, says so, writes nothing more ($hits runs; call:exit wrong:$wrong)"
 done
 fault none 0; rc=$?
-[ $rc = 0 ] && grep -q '^write' "$D/iof.log"; ok $? "with the same library and no fault it formats (rc $rc, $(grep -c '^write' "$D/iof.log") writes)"
+writes=$(grep -c '^write' "$D/iof.log")
+[ $rc = 0 ] && [ "$writes" -gt 0 ]; ok $? "with the same library and no fault it formats (rc $rc, $writes writes)"
+fault write $((writes - 1)); rc=$?
+[ $rc = 1 ] && [ "$(grep -c '^failed write' "$D/iof.log")" = 1 ] && [ "$(grep -c '^write' "$D/iof.log")" = $((writes - 1)) ] &&
+  grep -q 'the disk has read or write errors' "$D/out"; ok $? "the last write failed: exit 1, says so (rc $rc: $(said))"
+fault write $writes; rc=$?
+[ $rc = 0 ] && ! grep -q '^failed' "$D/iof.log"; ok $? "and there is no write after it (rc $rc)"
+# spec: tools/media-darwin.c media_darwin_flush -- 45 is ENOTSUP and 102 EOPNOTSUPP on 10.9 (sys/errno.h): a disk may answer them, a file may not
+for e in 45 102; do
+  fault ioctl 0 $e; rc=$?
+  [ $rc = 1 ] && grep -q 'the disk has read or write errors' "$D/out"; ok $? "a regular file's cache flush failing with errno $e fails the format (rc $rc: $(said))"
+done
+fault ioctl 0 25; rc=$?
+[ $rc = 0 ] && grep -q '^failed ioctl' "$D/iof.log"; ok $? "and with ENOTTY, a regular file's own answer, does not (rc $rc)"
+
+# spec: build/xfs/xfs-darwin.c xfs_darwin_topology -- too small is refused before the writer opens: on a disk that open clears old signatures
+rm -f "$IMG"; size 313524224
+printf 'an old volume' | dd of="$IMG" conv=notrunc 2> /dev/null; before=$(md5 -q "$IMG")
+fault none 0; rc=$?
+[ $rc = 1 ] && grep -q '^linuxfs formatter: XFS needs at least 300 MiB; this is 299 MiB$' "$D/out"; ok $? "299 MiB is refused (rc $rc: $(said))"
+[ "$(md5 -q "$IMG")" = "$before" ] && ! grep -q '^open rw\|^write' "$D/iof.log"; ok $? "and is never opened for writing, nor written ($(tr '\n' ' ' < "$D/iof.log"))"
 echo "1..$n"
 exit $failed

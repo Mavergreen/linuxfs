@@ -6,6 +6,9 @@
 #include <limits.h>
 
 #define SECTOR 512
+/* spec: build/fs-bundles.sh min_size -- xfs's, which mkfs.xfs itself checks only after its writer is open */
+#define MINIMUM 314572800ULL
+#define MIB 1048576ULL
 
 extern char *progname;
 
@@ -65,12 +68,11 @@ int xfs_darwin_fsync(int fd)
 	return 0;
 }
 
-/* On a block node only DKIOCSYNCHRONIZECACHE reports a disk that went away. ENOTTY is a regular file's answer */
+/* spec: tools/media-darwin.h media_darwin_flush -- which errors are no failure */
 int platform_flush_device(int fd)
 {
-	xfs_darwin_fsync(fd);
-	if (ioctl(fd, DKIOCSYNCHRONIZECACHE) != 0 && errno != ENOTTY && errno != ENOTSUP && errno != EOPNOTSUPP)
-		io_stop("cache flush", errno);
+	if (media_darwin_flush(fd) != 0)
+		io_stop("flush", errno);
 	return 0;
 }
 
@@ -89,11 +91,12 @@ static void disk_blocks(int fd, const char *path, uint32_t *logical, uint32_t *p
 		*physical = *logical;
 }
 
-/* What libblkid would say of the disk. The open is the guard's, so the later writer must be the same disk */
+/* What libblkid would say of the disk. The open is the guard's, so the later writer must be the same disk. A disk too small is
+ * refused here because the writer's open clears old signatures (tools/media-darwin.c formatter_wipe) */
 void xfs_darwin_topology(const char *path, int *logical, int *physical)
 {
 	uint32_t l, p;
-	uint64_t n;
+	uint64_t n, bytes;
 	struct stat st;
 	int fd = media_darwin_formatter_file(path, O_RDONLY, 0);
 
@@ -102,11 +105,24 @@ void xfs_darwin_topology(const char *path, int *logical, int *physical)
 		exit(1);
 	}
 	l = p = SECTOR;
-	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+	if (fstat(fd, &st) != 0) {
+		fprintf(stderr, "linuxfs formatter: cannot stat %s: %s\n", path, strerror(errno));
+		exit(1);
+	}
+	if (S_ISREG(st.st_mode))
+		bytes = (uint64_t)st.st_size;
+	else {
 		disk_blocks(fd, path, &l, &p, &n);
+		bytes = n * l;
+	}
 	close(fd);
 	if (l < SECTOR || l > 4096 || (l & (l - 1)) || p < l || p > 4096 || (p & (p - 1))) {
 		fprintf(stderr, "linuxfs formatter: %s has unsupported sectors (%u, %u bytes)\n", path, l, p);
+		exit(1);
+	}
+	if (bytes < MINIMUM) {
+		fprintf(stderr, "linuxfs formatter: XFS needs at least %llu MiB; this is %llu MiB\n", MINIMUM / MIB,
+		    (unsigned long long)(bytes / MIB));
 		exit(1);
 	}
 	*logical = (int)l;

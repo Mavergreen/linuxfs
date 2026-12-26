@@ -142,10 +142,12 @@ names each one and makes what Linux 6.1 made by default (xfsprogs' own `mkfs/lts
 distributions mount it is UNVERIFIED. There is no external log or realtime device, and no discard.
 
 `mkfs.xfs` writes through the raw disk node, and a read, write or flush that fails ends it at once with "the disk has read
-or write errors" (`tests/xfs-format-test.sh` fails each in turn). Measured on 10.9.5 with a disk that went away after 5 of
+or write errors" (`tests/xfs-format-test.sh` fails every read and flush, a sample of the writes and the last write, one at a time). Measured on 10.9.5 with a disk that went away after 5 of
 60 writes: on the block node the other 55 and `fsync` reported success and only `DKIOCSYNCHRONIZECACHE` failed; on the raw
-node the 55 failed. So the format also ends with a `DKIOCSYNCHRONIZECACHE`, and its failure fails the format, unless the
-disk has none (`ENOTTY`, `ENOTSUP`). It writes the whole log (64 MiB on a small volume), so it takes longer than
+node the 55 failed. So the format also ends with a `DKIOCSYNCHRONIZECACHE`, and its failure fails the format, except
+`ENOTTY`, `ENOTSUP` and `EOPNOTSUPP` from a disk, which are taken to mean that the disk lacks the command. Which errors real
+disks give is UNVERIFIED: one that has a cache and answers so would lose a failed flush. A disk under 300 MiB is refused
+before anything on it is changed. It writes the whole log (64 MiB on a small volume), so it takes longer than
 the others. Volumes larger than CI's 640 MiB disks are UNVERIFIED.
 
 ### APFS Erase
