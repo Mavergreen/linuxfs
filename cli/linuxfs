@@ -53,10 +53,10 @@ FILESYSTEMS=${LINUXFS_FILESYSTEMS:-/System/Library/Filesystems}   # the bundles,
 ICON_OWNER=${LINUXFS_ICON_OWNER:-0}   # tests only (root's path has a bare environment): whose a volume icon must be
 
 # platform: MEASURED on 10.9 -- in a UTF-8 locale tr, sed, cut and paste stop at a byte that is not UTF-8, and grep -F finds nothing on its line.
-#   In C they read bytes, so names, paths and options are read alike whatever the caller's locale. ps and lsof are the other way
-#   round: in C they write é as "M-CM-)" and "\xc3\xa9", and a mount point so named would not match its record
+#   In C they read bytes, so names, paths and options are read alike whatever the caller's locale. lsof is the other way round: in C
+#   it writes é as "\xc3\xa9"
 for _u in awk cut grep head paste sed sort tail tr; do eval "$_u() { LC_ALL=C command $_u \"\$@\"; }"; done
-for _u in ps lsof; do eval "$_u() { LC_ALL=en_US.UTF-8 command $_u \"\$@\"; }"; done
+lsof() { LC_ALL=en_US.UTF-8 command lsof "$@"; }
 is_utf8() { printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 > /dev/null 2>&1; }
 
 die() { echo "linuxfs: $*" >&2; exit 1; }
@@ -141,8 +141,11 @@ records() {
     [ -f "$f" ] || continue
     pid=${f##*/} r=$(cat "$f")
     m=$(printf '%s\n' "$r" | cut -f 2)
+    # platform: MEASURED on 10.9 -- ps writes a byte from 0x80 to 0x9f as "M^A" and the like in a UTF-8 locale, and every byte over 0x7f so in C.
+    #   So the mount point is a pattern here: any run of such bytes matches anything, and the rest is itself
+    g=$(printf '%s\n' "$m" | sed 's/[][*?\\]/\\&/g; s/[^ -~]\{1,\}/*/g')
     case $(ps -o command= -p "$pid" 2>/dev/null) in
-      *lklfuse*" $m") printf '%s\t%s\n' "$pid" "$r" ;;
+      *lklfuse*" "$g) printf '%s\t%s\n' "$pid" "$r" ;;
       # gone (a pulled disk: lklfuse took its mount down and exited): the folder linuxfs made in VOLUMES goes too,
       # if nothing is mounted there and it is empty (rmdir); never a mount point the user named
       *) rm -f "$f"

@@ -1080,7 +1080,8 @@ for lc in $utf C; do
   sh "$L" unmount "$T/img" > /dev/null 2>&1
   : > "$T/calls"; out=$(FAKE_PROBE=ext4 LINUXFS_LOCKS="$T/$xff,ro" sh "$L" mount "$T/img" 2>&1); rc=$?
   [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && printf '%s\n' "$out" | LC_ALL=C grep -q comma; ok $? "$lc: a comma after a bad byte in the lock directory's path is still seen (rc $rc)"
-  for v in Café "V$xff"; do
+  # platform: 10.9 -- ps writes each byte from 0x80 to 0x9f as M^A and the like, in any locale: é has none, Finder's own é (e and U+0301) and 日本 do
+  for v in Café "V$xff" "$(printf 'Cafe\314\201')" 日本 "$(printf '\314\201[a]*?')"; do
     mkdir -p "$T/$v"; cp "$T/img" "$T/$v.img"
     out=$(FAKE_PROBE=ext4 LINUXFS_VOLUMES="$T/$v" LINUXFS_WAIT=20 sh "$L" mount "$T/$v.img" 2>&1); rc=$?
     [ $rc -eq 0 ] && [ "$out" = "$T/$v/my data" ]; ok $? "$lc: an image and a volumes directory named $v mount (rc $rc: $out)"
