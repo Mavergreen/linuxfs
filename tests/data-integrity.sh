@@ -77,7 +77,8 @@ up() {  # [IMAGE]: mounted at $mp, read-write
   else
     $sudo diskutil mount "$dev" > /dev/null || return 1
     mp=$(diskutil info "$dev" | sed -n 's/^ *Mount Point: *//p')
-    [ -n "$mp" ] && mount | grep -qF "$dev on $mp (macfuse_"
+    # spec: tools/fs.c mount_by_root -- root's mount, whose options are tools/fsrules.c's; "mounted by" is the fallback to the user's own, which has the CLI's
+    [ -n "$mp" ] && _m=$(mount | grep -F "$dev on $mp (macfuse_") && case $_m in *"mounted by "*) echo "# not root's mount: $_m"; false ;; esac
   fi
 }
 # platform: Finder, Spotlight and IconServicesAgent open a volume just mounted, and an unmount meanwhile is refused as busy: asked again

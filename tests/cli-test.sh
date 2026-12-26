@@ -978,37 +978,82 @@ done
 case $(last) in *type=ext4*) case $(last) in *blocksize=*) r=1 ;; *) r=0 ;; esac ;; *) r=1 ;; esac
 ok $r "blocksize_root_channel: with root's channel there is no blocksize on lklfuse's -o (rc $rc: $(last))"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
-for bv in 4096 512; do
+opts_of() { last | sed -n 's/^.*-f -o //p' | sed "s| $T/img .*||"; }   # lklfuse's own -o
+blocks() { opts_of | tr ',' '\n' | grep -ci blocksize; }   # split as mount_macfuse does: at every comma, escaped or not, in any case
+for bv in 4096 2048 1024 512; do
   : > "$T/calls"
-  FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o sync,blocksize=$bv > /dev/null 2>&1; rc=$?
-  c=$(last); nb=$(printf '%s\n' "$c" | tr ', ' '\n\n' | grep -c '^blocksize')
-  case $c in *,sync,blocksize=$bv[,\ ]*) test "$nb" = 1; r=$? ;; *) r=1 ;; esac
-  ok $r "blocksize_user_$bv: the user's -o blocksize=$bv is taken, and stands alone (rc $rc: $c)"
+  FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o sync,blocksize=$bv,noatime > /dev/null 2>&1; rc=$?
+  case ,$(opts_of), in *,blocksize=$bv,*,sync,noatime,) test "$(blocks)" = 1; r=$? ;; *) r=1 ;; esac
+  ok $r "blocksize_user_$bv: the user's -o blocksize=$bv is taken, once, and the options round it (rc $rc: $(opts_of))"
   sh "$L" unmount "$T/img" > /dev/null 2>&1
 done
-big() { # WHAT ARGS...: refused, saying why, with no lklfuse, no probe and no mount point made
-  bw=$1; shift; : > "$T/calls"; : > "$T/probecalls"; out=$(FAKE_PROBE=ext4 sh "$L" mount "$T/img" "$@" 2>&1); rc=$?
-  [ $rc -eq 2 ] && echo "$out" | grep -q 'blocksize takes a number up to 4096.*corrupts files' && [ ! -s "$T/calls" ] && [ ! -s "$T/probecalls" ] && [ ! -e "$T/Volumes/my data" ]
-  ok $? "blocksize_refused: $bw (rc $rc: $out)"
+no() { # MESSAGE WHAT ARGS...: refused, saying MESSAGE, with no lklfuse, no probe and no mount point made
+  nm=$1 bw=$2; shift 2; : > "$T/calls"; : > "$T/probecalls"; out=$(FAKE_PROBE=ext4 sh "$L" mount "$T/img" "$@" 2>&1); rc=$?
+  [ $rc -eq 2 ] && echo "$out" | grep -q -- "$nm" && [ ! -s "$T/calls" ] && [ ! -s "$T/probecalls" ] && [ ! -e "$T/Volumes/my data" ]
+  ok $? "refused: $bw (rc $rc: $out)"
   sh "$L" unmount "$T/img" > /dev/null 2>&1
 }
-for bv in 65536 8192 4097 04096 +65536 ' 65536' -1 0 0x10000 64k 4096.5 4294971392 99999999999999999999 ''; do big "blocksize='$bv'" -o "blocksize=$bv"; done
+big() { no 'blocksize can only be 512, 1024, 2048 or 4096.*corrupts files' "$@"; }
+for bv in 65536 8192 4097 04096 +65536 ' 65536' -1 0 1 511 0x10000 64k 4096.5 4294971392 99999999999999999999 ''; do big "blocksize='$bv'" -o "blocksize=$bv"; done
 big "a bare blocksize" -o blocksize
 big "in a list" -o sync,blocksize=65536,noatime
 big "after a good one" -o blocksize=4096,blocksize=65536
+big "two good ones" -o blocksize=4096,blocksize=512
 big "in the second -o" -o sync -o blocksize=65536
 big "beside --ro" --ro -o blocksize=65536
+big "in capitals" -o BLOCKSIZE=65536
 big "an escaped letter" -o 'b\locksize=65536'
-big "an octal letter" -o '\142locksize=65536'
 big "an escaped =" -o 'blocksize\=65536'
 big "an octal digit" -o 'blocksize=\066\065536'
-big "after a newline" -o "sync
-,blocksize=65536"
+# platform: mount_macfuse (5.5.0-mavericks.33, disassembled) splits at every comma, escaped or not, and ignores case; libfuse does neither. So the
+#       word is refused wherever it is, and so is every backslash that could make the two disagree
+for o in fstypename= fssubtype=7 volname=x fsname=x uid=501 xyz; do
+  big "a second option inside $o" -o "$o\\,blocksize=65536"
+  big "in capitals inside $o" -o "$o\\,BlockSize=65536"
+done
+big "inside opts=" -o 'opts=a\,blocksize=65536'
+big "in another option's name" -o xblocksize=65536
+big "in a volume name" -o volname=blocksize
+big "across two -o" -o 'opts=a\' -o blocksize=65536
+esc() { no 'a backslash is only for a comma inside opts=' "$@"; }
+esc "an octal letter" -o '\142locksize=65536'
+esc "an octal comma" -o 'volname=x\054\142locksize=65536'
+esc "an octal letter inside opts=" -o 'opts=a\,\142locksize=65536'
+for o in allow_other ro owner=caller fstypename=ntfs part=2 type=ntfs3 lock=/x; do esc "$o inside another option" -o "volname=x\\,$o"; done
+esc "part= with an escaped letter" -o 'p\art=2'
+esc "a backslash at the end" -o 'sync\'
+no 'one line' "a newline" -o "sync
+noatime"
+no 'one line' "a blocksize after a newline" -o "sync
+blocksize=65536"
+no 'one line' "a newline at the end" -o "sync,
+"
+# spec: cli/linuxfs user_opts -- opts= (Linux's own mount options, which lklfuse takes and macFUSE never sees) keeps its escaped commas, and
+#       what is in it is not taken for an option of ours
 : > "$T/calls"
-FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o 'xblocksize=65536,opts=a\,b' > /dev/null 2>&1; rc=$?
-case $(last) in *,blocksize=4096,*,xblocksize=65536,'opts=a\,b '*) r=0 ;; *) r=1 ;; esac
-ok $r "blocksize_other: another option that only ends in blocksize is passed on, as is an escaped comma (rc $rc: $(last))"
+FAKE_PROBE=ext4 FAKE_SYSCTL_RC=0 FAKE_ALLOW_OTHER=1 sh "$L" mount "$T/img" -o 'opts=noatime\,allow_other\,fstypename=z\,type=xfs,sync' > /dev/null 2>&1; rc=$?
+case ,$(opts_of), in *,type=ext4,blocksize=4096,*,fstypename=ext4,*,allow_root,*,sync,'opts=noatime\,allow_other\,fstypename=z\,type=xfs,') r=0 ;; *) r=1 ;; esac
+ok $r "opts_kept: opts=a\\,b reaches lklfuse whole, and is read as no option of ours (rc $rc: $(opts_of))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
+# spec: cli/linuxfs safe_name -- a volume's own name is not the user's option: any of these mounts, and is one option
+for lb in 'a,blocksize=65536' 'x\,BLOCKSIZE=65536' blocksize 'My, disk'; do
+  : > "$T/calls"; out=$(FAKE_PROBE=ext4 FAKE_LABEL=$lb sh "$L" mount "$T/img" 2>&1); rc=$?
+  w=$(printf '%s' "$lb" | tr ',=\\' '---')
+  [ $rc -eq 0 ] && [ "$out" = "$T/Volumes/$w" ] && case ,$(opts_of), in *,type=ext4,blocksize=4096,*,"volname=$w",*) true ;; *) false ;; esac && [ "$(opts_of | tr , '\n' | grep -ci '^blocksize')" = 1 ]
+  ok $? "label_mounts: a volume labelled '$lb' mounts, with blocksize 4096 alone (rc $rc: $out: $(opts_of))"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1
+done
+: > "$T/calls"; cp "$T/img" "$T/a,blocksize=65536.img"
+FAKE_PROBE=ext4 sh "$L" mount "$T/a,blocksize=65536.img" > /dev/null 2>&1; rc=$?
+[ $rc -eq 0 ] && last | sed "s| $T/a,.*||" | tr , '\n' | grep '^blocksize' | grep -qx 'blocksize=4096'; ok $? "an image so named mounts, with blocksize 4096 alone (rc $rc: $(last))"
+sh "$L" unmount "$T/a,blocksize=65536.img" > /dev/null 2>&1; rm -f "$T/a,blocksize=65536.img"
+# spec: cli/linuxfs cmd_mount -- the other paths that become options: refused, since they cannot be written as one
+: > "$T/calls"; cp "$T/hdd.img" "$T/h,blocksize=65536.img"
+out=$(FAKE_FUSION=1 sh "$L" mount "$T/ssd.img" --tier2 "$T/h,blocksize=65536.img" 2>&1); rc=$?
+[ $rc -eq 1 ] && [ ! -s "$T/calls" ] && echo "$out" | grep -q 'comma'; ok $? "a second device's file with a comma in its name is refused (rc $rc: $out)"
+rm -f "$T/h,blocksize=65536.img"
+out=$(FAKE_PROBE=ext4 LINUXFS_LOCKS="$T/x,blocksize=65536" sh "$L" mount "$T/img" 2>&1); rc=$?
+[ $rc -eq 1 ] && [ ! -s "$T/calls" ] && echo "$out" | grep -q 'comma'; ok $? "and so is a lock directory's (rc $rc: $out)"
 # platform: 10.9 -- /tmp is a symlink, and the mount table has the physical path: `linuxfs mount IMAGE /tmp/x` waited 10 s for a mount that was there
 mkdir -p "$T/real/mp"; ln -s "$T/real" "$T/link"
 : > "$T/calls"
@@ -1024,6 +1069,14 @@ out=$(sh "$L" unmount "$T/link/mp" 2>&1); rc=$?
 out=$(cd "$T/real" && FAKE_PROBE=ext4 sh "$L" mount "$T/img" mp 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$out" = "$rp" ]; ok $? "a relative mount point is too (rc $rc: $out)"
 sh "$L" unmount "$T/img" > /dev/null 2>&1; rm -f "$T/img9" "$T/link"
+ln -s real/mp "$T/direct"; ln -s direct "$T/again"
+out=$(FAKE_PROBE=ext4 sh "$L" mount "$T/img" "$T/again" 2>&1); rc=$?; out2=$(sh "$L" unmount "$T/again" 2>&1); rc2=$?
+[ $rc -eq 0 ] && [ "$out" = "$rp" ] && [ $rc2 -eq 0 ] && ! grep -qF " on $rp (" "$T/mtab"; ok $? "a mount point that is a symlink itself mounts and unmounts by that name (rc $rc: $out, rc $rc2: $out2)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1; rm -f "$T/direct" "$T/again"
+mkdir -p "$T/elsewhere/mp"
+out=$(cd "$T/real" && CDPATH=$T/elsewhere FAKE_PROBE=ext4 && export CDPATH FAKE_PROBE && sh "$L" mount "$T/img" mp 2>&1); rc=$?
+[ $rc -eq 0 ] && [ "$out" = "$rp" ]; ok $? "a CDPATH in the environment does not move the mount point (rc $rc: $out)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1
 if [ "$(id -u)" != 0 ]; then
   chmod 000 "$T/real/mp"; out=$(FAKE_PROBE=ext4 sh "$L" mount "$T/img" "$rp" 2>&1); rc=$?; chmod 755 "$T/real/mp"
   [ $rc -eq 0 ] && [ "$out" = "$rp" ]; ok $? "a mount point this user may not enter keeps its name (rc $rc: $out)"

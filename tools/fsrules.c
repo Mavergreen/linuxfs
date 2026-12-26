@@ -410,7 +410,7 @@ int fsrules_root_opts(char *out, size_t outlen, const struct fsname *nm, const c
 {
 	int n;
 
-	if (!nm || !vol || !bsd || !out || outlen == 0)
+	if (!nm || !vol || !bsd || !out || outlen == 0 || strpbrk(vol, ",\\") || strpbrk(bsd, ",\\"))
 		return -1;
 	n = snprintf(out, outlen, "allow_other,nosuid,nodev%s,local,volname=%s,fsname=/dev/%s,noappledouble,blocksize=4096,fstypename=%s,fssubtype=%d%s",
 		     owners ? ",default_permissions" : "", vol, bsd, nm->fstypename, nm->subtype, ro ? ",rdonly" : "");

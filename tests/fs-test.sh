@@ -647,6 +647,9 @@ fplan "$MF/5.5.0-mavericks.2.plist" -o owners,noowners "/dev/$E" "$V/NAME" > "$M
 ! grep -q 'default_permissions\|^argv --owners$' "$M/plan" || false; ok $? "root mount plan: a later noowners leaves neither default_permissions nor --owners"
 fplan "$MF/5.5.0-mavericks.2.plist" -o update "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
 [ $rc = 1 ] && ! grep -q '^fd3\|^helper' "$M/plan"; ok $? "root mount plan: an update is refused before the device is opened (rc $rc: $(tail -1 "$M/plan"))"
+mkdir -p "$V/a,blocksize=65536"
+fplan "$MF/5.5.0-mavericks.2.plist" "/dev/$E" "$V/a,blocksize=65536" > "$M/plan" 2>&1
+grep -qx "helper-argv allow_other,nosuid,nodev,local,volname=a-blocksize-65536,fsname=/dev/$E,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7" "$M/plan"; ok $? "root mount plan: a volume named a,blocksize=65536 mounts with blocksize 4096 alone ($(grep '^helper-argv a' "$M/plan"))"
 mkdir -p "$V/a,b=c"
 fplan "$MF/5.5.0-mavericks.2.plist" "/dev/$E" "$V/a,b=c" > "$M/plan" 2>&1
 grep -qx "helper-argv allow_other,nosuid,nodev,local,volname=a-b-c,fsname=/dev/$E,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7" "$M/plan"; ok $? "root mount plan: the volume name is the mount point's, made safe for an option list ($(grep '^helper-argv a' "$M/plan"))"

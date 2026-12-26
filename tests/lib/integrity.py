@@ -469,6 +469,16 @@ def c_nocache(f):
     fcntl.fcntl(f.fd, F_NOCACHE, 1)
     for off, n in ((B, B), (B + 5 * P, P), (3 * B + 2 * P, B), (100, 5000)):
         f.w(off, n)
+    # 512-byte offsets, from and into page-aligned memory (a mapping): the I/O a kernel is likeliest to pass on without its cache
+    for off, n in ((2 * B + 512, 512), (2 * B + 5 * 512, P), (3 * B - 512, B + 1024)):
+        out, back = mmap.mmap(-1, n), mmap.mmap(-1, n)
+        out[:] = f.next(off, n)
+        os.lseek(f.fd, off, os.SEEK_SET)
+        if os.write(f.fd, out) != n:
+            raise OSError('a short write at %d' % off)
+        got = ctypes.CDLL(None).pread(f.fd, ctypes.byref(ctypes.c_char.from_buffer(back)), ctypes.c_size_t(n), ctypes.c_longlong(off))
+        if got != n or back[:] != f.m.get(off, n):
+            f.st.diff(f.name, ['an aligned uncached read of %d at %d gave %d: ' % (n, off, got) + l for l in diffs(f.m.get(off, n), back[:], off)] or ['read %d of %d' % (got, n)])
 
 
 def c_fullsync(f):

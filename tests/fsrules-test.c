@@ -452,6 +452,25 @@ int main(int argc, char **argv)
 		is(fsrules_root_opts(o, sizeof o, fsrules_name("ntfs"), "W", "disk2s1", 1, 1), 0, "with owners and rdonly they fit");
 		iss(o, "allow_other,nosuid,nodev,default_permissions,local,volname=W,fsname=/dev/disk2s1,noappledouble,blocksize=4096,fstypename=ntfs,fssubtype=8,rdonly",
 		    "owners adds default_permissions; rdonly comes last");
+		{	/* a volume's own name, as tools/fs.c mount_by_root passes it on, is one option whatever is in it */
+			static const char *const lab[][2] = {
+				{ "a,blocksize=65536", "a-blocksize-65536" }, { "x\\,BLOCKSIZE=65536", "x--BLOCKSIZE-65536" },
+				{ "blocksize", "blocksize" }, { "My, disk", "My- disk" }, { "a\\054blocksize=65536", "a-054blocksize-65536" },
+			};
+			char v[256], wantopts[FSRULES_OPTS_MAX];
+			size_t k;
+
+			for (k = 0; k < sizeof lab / sizeof *lab; k++) {
+				fsrules_volname(lab[k][0], v, sizeof v);
+				snprintf(wantopts, sizeof wantopts, "allow_other,nosuid,nodev,local,volname=%s,fsname=/dev/disk1,noappledouble,blocksize=4096,"
+					 "fstypename=ext4,fssubtype=7", lab[k][1]);
+				is(fsrules_root_opts(o, sizeof o, fsrules_name("ext4"), v, "disk1", 0, 0), 0, "a volume name with a comma or blocksize in it mounts");
+				iss(o, wantopts, "and stays one option, with blocksize=4096 alone");
+			}
+			is(fsrules_root_opts(o, sizeof o, fsrules_name("ext4"), "a,blocksize=65536", "disk1", 0, 0), -1, "a name with a comma left in is refused");
+			is(fsrules_root_opts(o, sizeof o, fsrules_name("ext4"), "a\\", "disk1", 0, 0), -1, "or a backslash");
+			is(fsrules_root_opts(o, sizeof o, fsrules_name("ext4"), "a", "disk1,x", 0, 0), -1, "or a disk's");
+		}
 		is(fsrules_valid_bsd(bsd) && strlen(bsd) == 32, 1, "the worst case's BSD name is valid and 32 characters");
 		memset(vol, 'a', 255);
 		vol[255] = '\0';

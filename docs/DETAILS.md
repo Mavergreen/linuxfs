@@ -36,7 +36,8 @@ Every linuxfs volume, however it is mounted, has macFUSE's `blocksize` at 4096, 
 64 KiB at a time (`stat -f %k` says 65536 for every file), so a large file moves in few requests. A volume's capacity and
 free space (`df`, Finder) and a file's size on disk (`du`) are the filesystem's own.
 
-`linuxfs mount IMAGE -o blocksize=N` refuses an N over 4096, however it is written, because it corrupts files. macFUSE's
+`linuxfs mount IMAGE -o blocksize=N` takes only 512, 1024, 2048 or 4096, because a larger one corrupts files. Any other use of the
+word in `-o` is refused, and so is a backslash, except before a comma inside `opts=` (`opts=noatime\,nodiratime`). macFUSE's
 kernel extension divides each request's offset by its blocksize and drops the remainder. A read or write that begins inside a
 larger block goes to the block's start, and nothing reports an error.
 
