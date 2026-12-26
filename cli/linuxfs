@@ -52,6 +52,13 @@ FSTAB=${LINUXFS_FSTAB:-/etc/fstab}   # read only: the root helper writes it
 FILESYSTEMS=${LINUXFS_FILESYSTEMS:-/System/Library/Filesystems}   # the bundles, for their volume icons
 ICON_OWNER=${LINUXFS_ICON_OWNER:-0}   # tests only (root's path has a bare environment): whose a volume icon must be
 
+# platform: MEASURED on 10.9 -- in a UTF-8 locale tr, sed, cut and paste stop at a byte that is not UTF-8, and grep -F finds nothing on its line.
+#   In C they read bytes, so names, paths and options are read alike whatever the caller's locale. ps and lsof are the other way
+#   round: in C they write é as "M-CM-)" and "\xc3\xa9", and a mount point so named would not match its record
+for _u in awk cut grep head paste sed sort tail tr; do eval "$_u() { LC_ALL=C command $_u \"\$@\"; }"; done
+for _u in ps lsof; do eval "$_u() { LC_ALL=en_US.UTF-8 command $_u \"\$@\"; }"; done
+is_utf8() { printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 > /dev/null 2>&1; }
+
 die() { echo "linuxfs: $*" >&2; exit 1; }
 usage() { sed -n 's/^#   usage: /usage: /p; s/^#          linuxfs /       linuxfs /p' "$0" >&2; exit 2; }
 tab=$(printf '\t')
@@ -179,8 +186,8 @@ device_nodes() {
 # Empty unless it is UTF-8 (the Mac names folders in it); at most 200 characters, cut at a character
 # whatever the caller's locale.
 safe_name() {
-  printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 > /dev/null 2>&1 || return 0
-  printf '%s' "$1" | LC_ALL=C tr '/:,=\\' '-----' | LC_ALL=C tr '\001-\037\177' '[-*]' | LC_ALL=C sed 's/^\.*//' | LC_ALL=en_US.UTF-8 cut -c 1-200
+  is_utf8 "$1" || return 0
+  printf '%s' "$1" | tr '/:,=\\' '-----' | tr '\001-\037\177' '[-*]' | sed 's/^\.*//' | LC_ALL=en_US.UTF-8 command cut -c 1-200
 }
 free_mountpoint() {
   base=$VOLUMES/$1; p=$base; i=1
@@ -331,11 +338,13 @@ mount_device() { # BLOCKNODE PASSWORD-STDIN RO
 # A user's -o LIST, taken apart: extra is its options for lklfuse and macFUSE, kopts its opts= ones (Linux's own mount options, which
 # macFUSE never sees), blk_opt its blocksize or 4096. LIST is refused, exit 2, unless every reader of it must see the same options:
 # platform: MEASURED with macFUSE 5.5.0-mavericks.33: libfuse undoes \C and \OOO in an option and minds case; mount_macfuse (disassembled)
-#   splits at every comma, escaped or not, and ignores case. So a backslash is taken only as \, inside opts=, and a control character never.
+#   splits at every comma, escaped or not, and ignores case. So a backslash is taken only as \, inside opts=, and a control character or a
+#   byte that is not UTF-8 never.
 # The word blocksize, in any case and anywhere, is refused unless it is one plain blocksize=N option. macFUSE drops an offset's remainder by its
 # blocksize, so with more than a page (4096) a read or write that begins inside a block goes to the block's start.
 user_opts() { # LIST
-  _o=$(printf '%s' "$1." | LC_ALL=C awk '
+  is_utf8 "$1" || { echo "linuxfs: -o is not UTF-8" >&2; exit 2; }
+  _o=$(printf '%s' "$1." | awk '
     { s = s (NR > 1 ? "\n" : "") $0 }
     function opt() { if (o ~ /^opts=/) k = k "," o; else if (o ~ /^blocksize=/) { b = substr(o, 11); nb++ } else if (o != "") x = x "," o; o = "" }
     END {
@@ -356,7 +365,7 @@ user_opts() { # LIST
     control) echo "linuxfs: -o takes one line, with no control characters" >&2; exit 2 ;;
     *) die "cannot read -o $1" ;;
   esac
-  extra=$(printf '%s\n' "$_o" | LC_ALL=C sed -n 2p) kopts=$(printf '%s\n' "$_o" | LC_ALL=C sed -n 3p) blk_opt=$(printf '%s\n' "$_o" | LC_ALL=C sed -n 4p)
+  extra=$(printf '%s\n' "$_o" | sed -n 2p) kopts=$(printf '%s\n' "$_o" | sed -n 3p) blk_opt=$(printf '%s\n' "$_o" | sed -n 4p)
 }
 # PATH, as the value of an lklfuse option: a comma or a backslash would end it, or start another option.
 opt_path() { case $1 in *,*|*\\*) die "$1: linuxfs cannot use a path with a comma or a backslash here" ;; esac; }
@@ -412,6 +421,10 @@ cmd_mount() {
     att=$(attached_as "$src")
     [ -z "$att" ] || die "$target is already attached as $att (hdiutil): its volume mounts from there; eject it first (diskutil eject $att), or mount the disk (linuxfs mount $att)"
   fi
+  lockfile=$LOCKS/linuxfs-$lockname.lock
+  # with root's channel, linuxfs-open holds the lock (--lock $lockfile) and lklfuse takes it from its descriptor 7
+  lockopt=$lockfile; [ -z "$fusechan" ] || lockopt=/dev/fd/7
+  opt_path "$lockopt"
   if [ -n "$open_dev" ]; then probed=$("$OPENER" --probe "$open_dev" < /dev/null); rc=$?
   else probed=$("$PROBE" "$src" < /dev/null); rc=$?; fi
   case $rc in
@@ -513,16 +526,13 @@ cmd_mount() {
     made=1
   else
     made=; [ -d "$mnt" ] || die "$mnt: no such directory"
-    case $mnt in *"$nl"*) die "a mount point's name cannot have a newline" ;; esac
     # platform: 10.9 -- the mount table has the physical path (/tmp is a symlink to /private/tmp), and the CLI looks its mount up there.
     #   (one this user may not enter keeps its name)
-    is_mounted "$mnt" || { d=$(cd "$mnt" 2>/dev/null && /bin/pwd -P) && mnt=$d; }
+    #   (the "." keeps a newline that ends the name)
+    is_mounted "$mnt" || { d=$(cd "$mnt" 2>/dev/null && /bin/pwd -P && echo .) && mnt=${d%"$nl".}; }
+    case $mnt in *"$nl"*) die "a mount point's name cannot have a newline" ;; esac
     ! is_mounted "$mnt" || die "$mnt already has a volume mounted"
   fi
-  lockfile=$LOCKS/linuxfs-$lockname.lock
-  # with root's channel, linuxfs-open holds the lock (--lock $lockfile) and lklfuse takes it from its descriptor 7
-  lockopt=$lockfile; [ -z "$fusechan" ] || lockopt=/dev/fd/7
-  opt_path "$lockopt"
   # the mount's own options (the kernel's): root gave them to mount_macfuse when it made the mount lklfuse serves
   # spec: tools/fsrules.c fsrules_root_opts -- why 4096. platform: of two blocksizes macFUSE took the first (measured), so ours is before the rest,
   #   and user_opts has taken any other out
@@ -612,15 +622,18 @@ cmd_mount() {
   echo "$mnt"
 }
 
+# PATH without the slashes that end it: with one, a symlink's own name means the directory it leads to.
+no_slash() { _p=$1; while case $_p in ?*/) ;; *) false ;; esac; do _p=${_p%/}; done; printf '%s\n' "$_p"; }
+
 cmd_unmount() {
   force=
   [ "${1:-}" != --force ] || { force=force; shift; }
   [ $# -eq 1 ] || usage
-  t=$1
+  t=$(no_slash "$1")
   if device_nodes "$t"; then t=$raw
   elif [ -f "$t" ]; then t=$(cd "$(dirname "$t")" && pwd)/$(basename "$t")
   elif ! is_mounted "$t"; then   # (as cmd_mount recorded it)
-    i=0; while [ -L "$t" ] && [ $i -lt 32 ]; do d=$(readlink "$t"); case $d in /*) t=$d ;; *) t=$(dirname "$t")/$d ;; esac; i=$((i + 1)); done
+    i=0; while [ -L "$t" ] && [ $i -lt 32 ]; do d=$(readlink "$t"); case $d in /*) ;; *) d=$(dirname "$t")/$d ;; esac; t=$(no_slash "$d"); i=$((i + 1)); done
     d=$(cd "$(dirname "$t")" 2>/dev/null && /bin/pwd -P) && t=${d%/}/$(basename "$t")
   fi
   rec=$(records | awk -F"$tab" -v t="$t" '$2 == t || $3 == t { print; exit }')

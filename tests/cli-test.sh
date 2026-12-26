@@ -28,6 +28,7 @@ cat "$T/mtab"
 EOF
 cat > "$T/bin/lklfuse" <<EOF
 #!/bin/sh
+LC_ALL=C; export LC_ALL   # (its own tr and grep take any byte, as lklfuse does)
 case "\$*" in *hibercheck*) echo "\$*" >> "$T/hibercalls"; [ -z "\${FAKE_HIBER_LOG:-}" ] || echo "\$FAKE_HIBER_LOG"; [ "\${FAKE_HIBER:-}" != hang ] || exec sleep 30; exit "\${FAKE_HIBER:-0}" ;; esac
 echo "\$*" >> "$T/calls"
 mnt=\$(eval echo "\\\${\$#}")
@@ -83,6 +84,7 @@ esac
 EOF
 cat > "$T/bin/diskutil" <<EOF
 #!/bin/sh
+LC_ALL=C; export LC_ALL
 case "\$1" in
   unmount) echo "\$*" >> "$T/ucalls"
            if [ "\$2" = force ]; then echo "diskutil unmount force \$3" >> "$T/calls"; shift; else [ -z "\${FAKE_BUSY:-}" ] || exit 1; fi
@@ -98,6 +100,7 @@ esac
 EOF
 cat > "$T/bin/umount" <<EOF
 #!/bin/sh
+LC_ALL=C; export LC_ALL
 echo "umount \$*" >> "$T/calls"
 if [ "\$1" = -f ]; then shift; else [ -z "\${FAKE_BUSY:-}" ] || exit 1; fi
 grep -vF " on \$1 (" "$T/mtab" > "$T/mtab.new"; mv "$T/mtab.new" "$T/mtab"
@@ -112,7 +115,8 @@ EOF
 chmod 755 "$T/bin/hdiutil"
 cat > "$T/bin/lsof" <<EOF
 #!/bin/sh
-echo "Finder 187 me cwd DIR 1,5 0 1 \$(tail -n 1 "$T/mtab" | sed 's/^.* on \(.*\) (.*/\1/')/d"
+echo "Finder 187 me cwd DIR 1,5 0 1 \$(LC_ALL=C sed -n '\$s/^.* on \(.*\) (.*/\1/p' "$T/mtab")/d" |
+  if [ "\${LC_ALL:-}" = C ]; then sed 's/é/\\\\xc3\\\\xa9/g'; else cat; fi   # platform: 10.9 -- as lsof writes é in the C locale (measured)
 EOF
 cat > "$T/bin/agent" <<EOF
 #!/bin/sh
@@ -151,7 +155,13 @@ EOF2
 case $#:$1:$2 in 2:-c:1-*) N=${2#1-} LC_ALL=C exec perl -CS -ne 'chomp; print substr($_, 0, $ENV{N}), "\n"' ;; esac
 exec /usr/bin/cut "$@"
 EOF2
-  chmod +x "$T/bin/stat" "$T/bin/cut"
+  # platform: Linux -- GNU ps writes ? for a byte its locale cannot show, and the container has no en_US.UTF-8; 10.9's ps shows it there
+  cat > "$T/bin/ps" <<'EOF2'
+#!/bin/sh
+[ "$1 $2 $3" = "-o command= -p" ] || exec /usr/bin/ps "$@"
+[ -r "/proc/$4/cmdline" ] && tr '\0' ' ' < "/proc/$4/cmdline" | LC_ALL=C sed 's/ $//'
+EOF2
+  chmod +x "$T/bin/stat" "$T/bin/cut" "$T/bin/ps"
 fi
 export PATH="$T/bin:$PATH" LINUXFS_LKLFUSE="$T/bin/lklfuse" LINUXFS_PROBE="$T/bin/probe" LINUXFS_OPEN="$T/none"
 export LINUXFS_MACHINE_DOMAIN=test.machine LINUXFS_AGENT="$T/bin/agent"
@@ -1049,6 +1059,41 @@ done
 FAKE_PROBE=ext4 sh "$L" mount "$T/a,blocksize=65536.img" > /dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && last | sed "s| $T/a,.*||" | tr , '\n' | grep '^blocksize' | grep -qx 'blocksize=4096'; ok $? "an image so named mounts, with blocksize 4096 alone (rc $rc: $(last))"
 sh "$L" unmount "$T/a,blocksize=65536.img" > /dev/null 2>&1; rm -f "$T/a,blocksize=65536.img"
+# spec: cli/linuxfs user_opts, tr and the rest -- the CLI reads its own options and paths alike in every locale. platform: 10.9 -- in a UTF-8 one tr
+#       stopped at a byte that is not UTF-8, so `volname=\377x,type=ntfs3,part=2` was mounted read-write as a type the CLI never saw
+utf=en_US.UTF-8; [ "$(uname -s)" = Darwin ] || utf=C.UTF-8
+xff=$(printf '\377') cut_=$(printf '\303') lc_was=${LC_ALL-unset}
+for lc in $utf C; do
+  export LC_ALL=$lc
+  no 'not UTF-8' "$lc: a bad byte before type= and part=" -o "volname=${xff}x,type=ntfs3,part=2"
+  no 'not UTF-8' "$lc: a bad byte at the end" -o "part=2,volname=$xff"
+  no 'not UTF-8' "$lc: half a character" -o "volname=$cut_,sync"
+  no 'not UTF-8' "$lc: a bad byte inside opts=" -o "opts=$xff,ro"
+  no 'not UTF-8' "$lc: a bad byte in the first of two -o" -o "volname=$xff" -o type=ntfs3
+  : > "$T/calls"; : > "$T/hibercalls"
+  out=$(FAKE_PROBE=exfat sh "$L" mount "$T/img" -o 'volname=é,type=ntfs3,part=2' 2>&1); rc=$?
+  [ $rc -eq 0 ] && grep -q 'type=ntfs3,hibercheck,part=2' "$T/hibercalls" && case ,$(opts_of), in *,ro,volname=é,type=ntfs3,part=2,) true ;; *) false ;; esac
+  ok $? "$lc: past an é, type= and part= are the CLI's to read: checked, and mounted read-only (rc $rc: $out: $(opts_of))"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1; : > "$T/calls"
+  out=$(FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o 'volname=é,sync,part=2,noatime' 2>&1); rc=$?
+  [ $rc -eq 0 ] && case ,$(opts_of), in *,volname=é,sync,part=2,noatime,) true ;; *) false ;; esac; ok $? "$lc: and none after it is dropped (rc $rc: $out: $(opts_of))"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1
+  : > "$T/calls"; out=$(FAKE_PROBE=ext4 LINUXFS_LOCKS="$T/$xff,ro" sh "$L" mount "$T/img" 2>&1); rc=$?
+  [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && printf '%s\n' "$out" | LC_ALL=C grep -q comma; ok $? "$lc: a comma after a bad byte in the lock directory's path is still seen (rc $rc)"
+  for v in Café "V$xff"; do
+    mkdir -p "$T/$v"; cp "$T/img" "$T/$v.img"
+    out=$(FAKE_PROBE=ext4 LINUXFS_VOLUMES="$T/$v" LINUXFS_WAIT=20 sh "$L" mount "$T/$v.img" 2>&1); rc=$?
+    [ $rc -eq 0 ] && [ "$out" = "$T/$v/my data" ]; ok $? "$lc: an image and a volumes directory named $v mount (rc $rc: $out)"
+    st=$(sh "$L" status 2>&1); case $st in *"$T/$v.img$(printf '\t')$T/$v/my data$(printf '\t')ext4"*) r=0 ;; *) r=1 ;; esac
+    ok $r "$lc: status lists it, and keeps its record ($st)"
+    out=$(FAKE_BUSY=1 sh "$L" unmount "$T/$v.img" 2>&1); rc=$?
+    [ $rc -eq 1 ] && printf '%s\n' "$out" | LC_ALL=C grep -q 'Finder (pid 187)'; ok $? "$lc: busy, it names the program that has it open (rc $rc: $out)"
+    out=$(LINUXFS_VOLUMES="$T/$v" sh "$L" unmount "$T/$v.img" 2>&1); rc=$?
+    [ $rc -eq 0 ] && [ ! -e "$T/$v/my data" ]; ok $? "$lc: it unmounts by the image, and its folder goes (rc $rc: $out)"
+    pkill -f "$T/bin/lklfuse" 2>/dev/null; : > "$T/mtab"; rm -rf "$T/$v" "$T/$v.img" "$T/state"/* "$T/locks"/*.held
+  done
+done
+if [ "$lc_was" = unset ]; then unset LC_ALL; else export LC_ALL="$lc_was"; fi
 # spec: cli/linuxfs cmd_mount -- the other paths that become options: refused, since they cannot be written as one
 : > "$T/calls"; cp "$T/hdd.img" "$T/h,blocksize=65536.img"
 out=$(FAKE_FUSION=1 sh "$L" mount "$T/ssd.img" --tier2 "$T/h,blocksize=65536.img" 2>&1); rc=$?
@@ -1056,6 +1101,8 @@ out=$(FAKE_FUSION=1 sh "$L" mount "$T/ssd.img" --tier2 "$T/h,blocksize=65536.img
 rm -f "$T/h,blocksize=65536.img"
 out=$(FAKE_PROBE=ext4 LINUXFS_LOCKS="$T/x,blocksize=65536" sh "$L" mount "$T/img" 2>&1); rc=$?
 [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && echo "$out" | grep -q 'comma'; ok $? "and so is a lock directory's (rc $rc: $out)"
+[ ! -e "$T/Volumes/my data" ]; ok $? "which leaves no mount point behind"
+rmdir "$T/Volumes/my data" 2>/dev/null
 # platform: 10.9 -- /tmp is a symlink, and the mount table has the physical path: `linuxfs mount IMAGE /tmp/x` waited 10 s for a mount that was there
 mkdir -p "$T/real/mp"; ln -s "$T/real" "$T/link"
 : > "$T/calls"
@@ -1074,7 +1121,19 @@ sh "$L" unmount "$T/img" > /dev/null 2>&1; rm -f "$T/img9" "$T/link"
 ln -s real/mp "$T/direct"; ln -s direct "$T/again"
 out=$(FAKE_PROBE=ext4 sh "$L" mount "$T/img" "$T/again" 2>&1); rc=$?; out2=$(sh "$L" unmount "$T/again" 2>&1); rc2=$?
 [ $rc -eq 0 ] && [ "$out" = "$rp" ] && [ $rc2 -eq 0 ] && ! grep -qF " on $rp (" "$T/mtab"; ok $? "a mount point that is a symlink itself mounts and unmounts by that name (rc $rc: $out, rc $rc2: $out2)"
-sh "$L" unmount "$T/img" > /dev/null 2>&1; rm -f "$T/direct" "$T/again"
+sh "$L" unmount "$T/img" > /dev/null 2>&1
+ln -s real/mp/ "$T/slash"
+for lk in direct/ again/ again// slash slash/ real/mp/; do
+  out=$(FAKE_PROBE=ext4 sh "$L" mount "$T/img" "$T/$lk" 2>&1); rc=$?; out2=$(sh "$L" unmount "$T/$lk" 2>&1); rc2=$?
+  [ $rc -eq 0 ] && [ "$out" = "$rp" ] && [ $rc2 -eq 0 ] && ! grep -qF " on $rp (" "$T/mtab"; ok $? "and with slashes, as tab completion writes it: $lk (rc $rc: $out, rc $rc2: $out2)"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1
+done
+mkdir "$T/real/n
+l"; ln -s "real/n
+l" "$T/nl"; : > "$T/calls"
+out=$(FAKE_PROBE=ext4 LINUXFS_WAIT=5 sh "$L" mount "$T/img" "$T/nl" 2>&1); rc=$?
+[ $rc -eq 1 ] && [ ! -s "$T/calls" ] && echo "$out" | grep -q newline; ok $? "a symlink to a mount point with a newline in its name is refused (rc $rc: $out)"
+rm -f "$T/direct" "$T/again" "$T/slash" "$T/nl"
 mkdir -p "$T/elsewhere/mp"
 out=$(cd "$T/real" && CDPATH=$T/elsewhere FAKE_PROBE=ext4 && export CDPATH FAKE_PROBE && sh "$L" mount "$T/img" mp 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$out" = "$rp" ]; ok $? "a CDPATH in the environment does not move the mount point (rc $rc: $out)"
