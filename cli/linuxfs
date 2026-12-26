@@ -448,6 +448,7 @@ cmd_mount() {
     case $access in rw) ;; *) die "$target: root mounted macFUSE read-write, but this volume would be read-only ($access); not mounting, so nothing is left half-served. Mount it again read-only (linuxfs mount --ro $target)" ;; esac
   fi
   part=$(printf '%s\n' "$extra" | tr ',' '\n' | sed -n 's/^part=//p' | tail -n 1)
+  [ "$part" != 0 ] || part=   # lklfuse's part=0 is the whole image, which the probe read
   case $access in
     rw) if [ "$type" = apfs ]; then
           apfs_rw=1
@@ -491,7 +492,13 @@ cmd_mount() {
       mnt=$(free_mountpoint "$name"); mkdir "$mnt" || die "cannot make $mnt"
     fi
     made=1
-  else made=; [ -d "$mnt" ] || die "$mnt: no such directory"; ! is_mounted "$mnt" || die "$mnt already has a volume mounted"; fi
+  else
+    made=; [ -d "$mnt" ] || die "$mnt: no such directory"
+    # platform: 10.9 -- the mount table has the physical path (/tmp is a symlink to /private/tmp), and the CLI looks its mount up there.
+    #   (one this user may not enter keeps its name)
+    is_mounted "$mnt" || { d=$(cd "$mnt" 2>/dev/null && /bin/pwd -P) && mnt=$d; }
+    ! is_mounted "$mnt" || die "$mnt already has a volume mounted"
+  fi
   lockfile=$LOCKS/linuxfs-$lockname.lock
   # with root's channel, linuxfs-open holds the lock (--lock $lockfile) and lklfuse takes it from its descriptor 7
   lockopt=$lockfile; [ -z "$fusechan" ] || lockopt=/dev/fd/7
@@ -589,7 +596,10 @@ cmd_unmount() {
   [ $# -eq 1 ] || usage
   t=$1
   if device_nodes "$t"; then t=$raw
-  elif [ -f "$t" ]; then t=$(cd "$(dirname "$t")" && pwd)/$(basename "$t"); fi
+  elif [ -f "$t" ]; then t=$(cd "$(dirname "$t")" && pwd)/$(basename "$t")
+  elif ! is_mounted "$t"; then   # (as cmd_mount recorded it; only its directory is looked at, since a dead mount hangs)
+    d=$(cd "$(dirname "$t")" 2>/dev/null && /bin/pwd -P) && t=${d%/}/$(basename "$t")
+  fi
   rec=$(records | awk -F"$tab" -v t="$t" '$2 == t || $3 == t { print; exit }')
   case $rec,$t in
     ,/dev/rdisk*)   # a whole disk (being ejected): the volumes linuxfs mounted from its partitions, this user's (records) and any other's

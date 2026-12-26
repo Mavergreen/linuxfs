@@ -5,7 +5,7 @@
 #          it picks, the dirty-NTFS fallback, refusals, unmount through diskutil, list and status.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-T=$(mktemp -d "${TMPDIR:-/tmp}/cli-test.XXXXXX"); T=$(cd "$T" && pwd); trap 'pkill -f "$T/bin/lklfuse" 2>/dev/null; rm -rf "$T"' EXIT
+T=$(mktemp -d "${TMPDIR:-/tmp}/cli-test.XXXXXX"); T=$(cd "$T" && pwd -P); trap 'pkill -f "$T/bin/lklfuse" 2>/dev/null; rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/Volumes"; : > "$T/mtab"
 # platform: macOS -- hdiutil attach gives the attaching user /dev/diskN and /dev/rdiskN (lowest numbers first), and the CLI asks
 #   the real /dev whether a raw node is readable and writable before it uses its prober or the opener. So every disk here is
@@ -272,6 +272,11 @@ sh "$L" unmount "$T/img" > /dev/null 2>&1
 out=$(FAKE_PROBE=ntfs3 FAKE_HIBER=0 sh "$L" mount -o part=2 "$T/img" 2>&1); rc=$?
 [ $rc -eq 0 ] && echo "$out" | grep -q "cannot tell whether Windows let go of" && case $(last) in *,ro,*|*,ro\ *) true ;; *) false ;; esac
 ok $? "the probe read no partition's journal, so -o part= mounts NTFS read-only (rc $rc: $out)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1
+: > "$T/calls"; : > "$T/hibercalls"
+out=$(FAKE_PROBE=ntfs3 FAKE_HIBER=0 sh "$L" mount -o part=0 "$T/img" 2>&1); rc=$?
+[ $rc -eq 0 ] && ! echo "$out" | grep -q read-only && case $(last) in *,ro,*|*,ro\ *) false ;; *,part=0*) true ;; *) false ;; esac && grep -qx -- "-o type=ntfs3,hibercheck $T/img" "$T/hibercalls"
+ok $? "part=0 is the whole image, which the probe did read: -o part=0 mounts NTFS read-write (rc $rc: $out: $(last))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
 # spec: cli/linuxfs hibernated -- a CLI that is stopped while it looks takes its lklfuse with it
 for sig in INT TERM HUP; do
@@ -1004,6 +1009,26 @@ FAKE_PROBE=ext4 sh "$L" mount "$T/img" -o 'xblocksize=65536,opts=a\,b' > /dev/nu
 case $(last) in *,blocksize=4096,*,xblocksize=65536,'opts=a\,b '*) r=0 ;; *) r=1 ;; esac
 ok $r "blocksize_other: another option that only ends in blocksize is passed on, as is an escaped comma (rc $rc: $(last))"
 sh "$L" unmount "$T/img" > /dev/null 2>&1
+# platform: 10.9 -- /tmp is a symlink, and the mount table has the physical path: `linuxfs mount IMAGE /tmp/x` waited 10 s for a mount that was there
+mkdir -p "$T/real/mp"; ln -s "$T/real" "$T/link"
+: > "$T/calls"
+out=$(FAKE_PROBE=ext4 sh "$L" mount "$T/img" "$T/link/mp" 2>&1); rc=$?
+rp=$(cd "$T/real/mp" && /bin/pwd -P)
+[ $rc -eq 0 ] && [ "$out" = "$rp" ] && case $(last) in *" $rp") true ;; *) false ;; esac
+ok $? "a mount point under a symlink is mounted by its physical path (rc $rc: $out)"
+: > "$T/img9"
+out=$(FAKE_PROBE=ext4 sh "$L" mount "$T/img9" "$T/link/mp" 2>&1); rc=$?
+[ $rc -eq 1 ] && echo "$out" | grep -q "already has a volume mounted"; ok $? "a second volume there is refused, by the symlink's path too (rc $rc: $out)"
+out=$(sh "$L" unmount "$T/link/mp" 2>&1); rc=$?
+[ $rc -eq 0 ] && ! grep -qF " on $rp (" "$T/mtab"; ok $? "and unmounted by the symlink's path (rc $rc: $out)"
+out=$(cd "$T/real" && FAKE_PROBE=ext4 sh "$L" mount "$T/img" mp 2>&1); rc=$?
+[ $rc -eq 0 ] && [ "$out" = "$rp" ]; ok $? "a relative mount point is too (rc $rc: $out)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1; rm -f "$T/img9" "$T/link"
+if [ "$(id -u)" != 0 ]; then
+  chmod 000 "$T/real/mp"; out=$(FAKE_PROBE=ext4 sh "$L" mount "$T/img" "$rp" 2>&1); rc=$?; chmod 755 "$T/real/mp"
+  [ $rc -eq 0 ] && [ "$out" = "$rp" ]; ok $? "a mount point this user may not enter keeps its name (rc $rc: $out)"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1
+fi
 # spec: cli/linuxfs cmd_mount -- da-mount through the opener without root's channel (the user's own DiskArbitration mount) is the
 #       CLI's own mount: blocksize=4096 on lklfuse's -o, once
 : > "$T/calls"
