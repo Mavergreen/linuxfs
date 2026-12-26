@@ -1461,8 +1461,7 @@ expect_refusal() {
 }
 
 # platform: MEASURED on 10.9.5 (run 50494595041): on a mounted slice, each formatter's own check refuses before the
-#           linuxfs gate runs. mke2fs says the device is mounted; mkntfs opens the block device, which the kernel
-#           refuses (EBUSY) while it is mounted; mkfs.f2fs exits 255 with nothing on stderr. MEASURED on 10.9.5 (run
+#           linuxfs gate runs. mke2fs says the device is mounted; mkfs.f2fs exits 255 with nothing on stderr. MEASURED on 10.9.5 (run
 #           50533372007, the "# refusal" notes): on the root slice and on a mounted slice its stdout says "Info: Mounted
 #           device!" then "Error: Not available on mounted device!" (rc=255); on the whole boot disk "Error: Failed to open
 #           the device!", with the linuxfs gate's "overlaps startup volume" on stderr. The pattern takes the Error line.
@@ -1548,7 +1547,6 @@ mounted_refusal_pattern() {
   mr_gate=$1
   case "$2" in
     ext4) echo "$mr_gate|is mounted; will not make a filesystem here" ;;
-    ntfs) echo "$mr_gate|cannot open /dev/disk[0-9]+s[0-9]+: Resource busy" ;;
     f2fs) echo "$mr_gate|Error: Not available on mounted device" ;;
     *) echo "$mr_gate" ;;
   esac

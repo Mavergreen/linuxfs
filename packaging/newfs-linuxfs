@@ -99,7 +99,7 @@ case "${0##*/}" in
         exec /usr/bin/env -i LC_ALL=C MKE2FS_CONFIG="$here/mke2fs.conf" \
             "$here/mke2fs" -t ext4 -L "$label" "$device" ;;
     newfs_linuxfs_ntfs)
-        exec /usr/bin/env -i LC_ALL=C "$here/mkntfs" -Q -L "$label" "/dev/${device#/dev/r}" ;;
+        exec /usr/bin/env -i LC_ALL=C "$here/mkntfs" -Q -L "$label" "$device" ;;
     newfs_linuxfs_apfs)
         exec /usr/bin/env -i LC_ALL=C "$here/mkapfs" -v "$label" "$device" ;;
     newfs_linuxfs_btrfs)

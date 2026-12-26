@@ -1,0 +1,60 @@
+#!/bin/sh
+# platform: macOS-only -- runs the 10.9 mkntfs on a regular file (its device admission needs root; tests/erase-mavericks.sh has the
+#           disks) and makes its system calls fail with tests/lib/io-fault.c, inside its own process. Nothing is attached or detached
+#   usage: ntfs-format-test.sh
+#          LINUXFS_NTFS_TEST_MKNTFS names a built mkntfs; without it build/build-formatters.sh builds one, with everything else it builds.
+#          Needs docker (build/linux-host.sh), for the build and for Linux's ntfsfix
+set -u
+[ "$(uname -s)" = Darwin ] || { echo 'ntfs-format-test: macOS only' >&2; exit 77; }
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# platform: build/linux-host.sh -- a Mac's docker sees only /Users, so the image is there
+mkdir -p "$HOME/Library/Caches/mm-build"
+D=$(mktemp -d "$HOME/Library/Caches/mm-build/ntfs-format-test.XXXXXX") || exit 1
+trap 'rm -rf "$D"' EXIT
+n=0 failed=0
+ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; failed=1; fi; }
+MKNTFS=${LINUXFS_NTFS_TEST_MKNTFS:-}
+if [ -z "$MKNTFS" ]; then
+  sh "$ROOT/build/linux-host.sh" sh "$ROOT/build/build-formatters.sh" "$D/built" > "$D/build.log" 2>&1 || { tail -n 20 "$D/build.log"; exit 1; }
+  MKNTFS=$D/built/mkntfs
+fi
+cc -arch x86_64 -mmacosx-version-min=10.9 -Wall -Werror -dynamiclib -o "$D/io-fault.dylib" "$ROOT/tests/lib/io-fault.c" || exit 1
+IMG=$D/ntfs.img
+said() { tail -n 2 "$D/out" | tr '\n' ' '; }
+
+# spec: packaging/newfs-linuxfs -- mkntfs -Q -L LABEL, and -F because this is a file
+fault() { # OP SKIP SECTOR: format a blank image of SECTOR-byte sectors with the OP after SKIP others failing with EIO; log in $D/iof.log
+  : > "$D/iof.log"
+  rm -f "$IMG"; perl -e 'open(F, ">", $ARGV[0]) && truncate(F, 16777216) or die "$!\n"' "$IMG" || exit 1
+  ( DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_FILE=$IMG IOF_OP=$1 IOF_OFF=0 IOF_LEN=999999999999 IOF_COUNT=1 IOF_SKIP=$2 IOF_LOG=$D/iof.log IOF_BLOCK=$3
+    export DYLD_INSERT_LIBRARIES IOF_FILE IOF_OP IOF_OFF IOF_LEN IOF_COUNT IOF_SKIP IOF_LOG IOF_BLOCK
+    "$MKNTFS" -F -s "$3" -Q -L 'Café' "$IMG" > "$D/out" 2>&1 )
+}
+
+# spec: patches/formatters/ntfs-3g-media-guard.patch linuxfs_format_write -- a raw node takes whole sectors only
+for sector in 512 4096; do
+  fault none 0 $sector; rc=$?
+  ok $rc "$sector-byte sectors: 16 MiB formats (rc $rc: $(said))"
+  odd=$(awk -v s=$sector '/^write/ && ($2 % s || $3 % s)' "$D/iof.log" | wc -l | tr -d ' ')
+  writes=$(grep -c '^write' "$D/iof.log")
+  [ "$writes" -gt 0 ] && [ "$odd" = 0 ]; ok $? "$sector-byte sectors: every write is of whole sectors ($odd of $writes are not)"
+  sh "$ROOT/build/linux-host.sh" sh -c 'ntfsfix -n "$1" > "$2" 2>&1; r=$?; ntfslabel "$1" > "$3" 2>&1; exit $r' _ "$IMG" "$D/fix" "$D/label"; rc=$?
+  ok $rc "$sector-byte sectors: Linux's ntfsfix -n finds it sound (rc $rc: $(tail -n 1 "$D/fix"))"
+  grep -q '^Café$' "$D/label"; ok $? "$sector-byte sectors: and Linux reads its label ($(tail -n 1 "$D/label"))"
+done
+
+# spec: patches/formatters/ntfs-3g-media-guard.patch linuxfs_io -- each read, write, flush, cache flush and close, one failed at a time:
+#       never exit 0, and the message says why
+for op in read write fsync ioctl close; do
+  hits=0 wrong= k=0
+  while [ $k -lt 10000 ]; do
+    fault $op $k 512; rc=$?
+    grep -q '^failed' "$D/iof.log" || break
+    hits=$((hits + 1)); [ $rc = 1 ] && grep -q '^linuxfs formatter: the disk has read or write errors' "$D/out" || wrong="$wrong $k:$rc"
+    [ "$(sed -n '/^failed/,$p' "$D/iof.log" | grep -c '^write')" = 0 ] || wrong="$wrong $k:wrote-on"
+    k=$((k + 1))
+  done
+  [ $hits -gt 0 ] && [ -z "$wrong" ]; ok $? "every $op, one failed at a time: exit 1, says so, writes nothing more ($hits runs; call:exit wrong:$(echo "$wrong" | cut -c1-200))"
+done
+echo "1..$n"
+exit $failed

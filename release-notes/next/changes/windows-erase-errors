@@ -1,0 +1,1 @@
+Erasing a disk as a Windows volume now fails, and says so, if the disk stops taking writes part-way; before, it could report success.

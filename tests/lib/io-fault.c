@@ -1,7 +1,8 @@
-/* spec: tests/fs-test.sh First Aid, tests/xfs-format-test.sh -- inserted (DYLD_INSERT_LIBRARIES) into a checker, mkfs.xfs or the drop build to make a system call fail.
+/* spec: tests/fs-test.sh First Aid, tests/xfs-format-test.sh, tests/ntfs-format-test.sh -- inserted (DYLD_INSERT_LIBRARIES) into a checker, mkfs.xfs, mkntfs or the drop build to make a system call fail.
  * IOF_FILE: the file watched. IOF_OP (read or write) of any byte of [IOF_OFF, IOF_OFF + IOF_LEN) in it fails with EIO, IOF_COUNT
  * times (0: every time), after IOF_SKIP of them went ahead; IOF_OP fsync fails its fsyncs,
- * and ioctl its DKIOCSYNCHRONIZECACHEs (on a regular file one that is let through is ENOTTY). IOF_ERRNO: the number to fail with, not EIO's. IOF_LOG gets "failed read|write|fsync|ioctl OFF LEN", "write OFF LEN in" for a write there that went ahead, and
+ * and ioctl its DKIOCSYNCHRONIZECACHEs (on a regular file one that is let through is ENOTTY). IOF_ERRNO: the number to fail with, not EIO's.
+ * IOF_OP close closes it and says it failed. IOF_BLOCK: the sector size the file claims, as a disk does (DKIOCGETBLOCKSIZE). IOF_LOG gets "failed read|write|fsync|ioctl|close OFF LEN", "write OFF LEN in" for a write there that went ahead, and
  * "open rw" for each read-write open of it. IOF_OPENS: opens of it after that many fail with EBUSY, logged "failed open". IOF_PROC makes libproc's scan fail part-way: list (the second proc_listallpids), fds
  * (a second PROC_PIDLISTFDS) or fd (a proc_pidfdinfo). */
 #include <errno.h>
@@ -14,6 +15,7 @@
 #include <sys/disk.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #define INTERPOSE(mine, real) \
@@ -56,7 +58,7 @@ static int fails(const char *op, int fd, long long off, long long len)
 	hit = off < from + atoll(l) && off + len > from;
 	if (hit && strcmp(want, op) == 0 && passed++ >= skip && (!count || done < count)) {
 		done++;
-		note(op[0] == 'r' ? "failed read" : op[0] == 'w' ? "failed write" : op[0] == 'i' ? "failed ioctl" : "failed fsync", off, len, "");
+		note(op[0] == 'r' ? "failed read" : op[0] == 'w' ? "failed write" : op[0] == 'i' ? "failed ioctl" : op[0] == 'c' ? "failed close" : "failed fsync", off, len, "");
 		errno = getenv("IOF_ERRNO") ? atoi(getenv("IOF_ERRNO")) : EIO;
 		return 1;
 	}
@@ -86,7 +88,32 @@ static int my_ioctl(int fd, unsigned long request, ...)
 	va_start(ap, request);
 	arg = va_arg(ap, void *);
 	va_end(ap);
+	if (request == DKIOCGETBLOCKSIZE && getenv("IOF_BLOCK") && watched(fd)) {
+		*(uint32_t *)arg = (uint32_t)atoi(getenv("IOF_BLOCK"));
+		return 0;
+	}
 	return o && request == DKIOCSYNCHRONIZECACHE && fails("ioctl", fd, atoll(o), 1) ? -1 : ioctl(fd, request, arg);
+}
+
+/* platform: MEASURED with otool -tV on a mkntfs clang22 linked: its close is syscall(SYS_close), not libSystem's close */
+static int my_syscall(int number, ...)
+{
+	const char *o = getenv("IOF_OFF");
+	long a[7];
+	va_list ap;
+	size_t i;
+	int failed, err, r;
+
+	va_start(ap, number);
+	for (i = 0; i < 7; i++)
+		a[i] = va_arg(ap, long);
+	va_end(ap);
+	failed = o && number == SYS_close && fails("close", (int)a[0], atoll(o), 1);
+	err = errno;
+	r = syscall(number, a[0], a[1], a[2], a[3], a[4], a[5], a[6]);
+	if (failed)
+		errno = err;
+	return failed ? -1 : r;
 }
 
 static int my_open(const char *path, int flags, ...)
@@ -150,6 +177,7 @@ INTERPOSE(my_write, write);
 INTERPOSE(my_fsync, fsync);
 INTERPOSE(my_ioctl, ioctl);
 INTERPOSE(my_open, open);
+INTERPOSE(my_syscall, syscall);
 INTERPOSE(my_listallpids, proc_listallpids);
 INTERPOSE(my_pidinfo, proc_pidinfo);
 INTERPOSE(my_pidfdinfo, proc_pidfdinfo);

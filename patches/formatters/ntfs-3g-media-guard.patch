@@ -1,6 +1,6 @@
 --- a/libntfs-3g/unix_io.c
 +++ b/libntfs-3g/unix_io.c
-@@ -63,9 +63,64 @@
+@@ -63,9 +63,128 @@
  #include "device.h"
  #include "logging.h"
  #include "misc.h"
@@ -36,8 +36,72 @@
 +	errno = err;
 +	return r;
 +}
++#define linuxfs_refused(r) linuxfs_io(r)
 +#else
-+#define linuxfs_io(r) (r)
++#define linuxfs_refused(r) (r)
++#endif
++
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++#include <sys/disk.h>
++#include <sys/ioctl.h>
++
++/* The device failed a call: nothing after it is written and mkntfs exits 1, which it would not for its backup boot sector or
++ * its close */
++static s64 linuxfs_io(s64 r)
++{
++	int err = errno;
++
++	if (r >= 0)
++		return r;
++	fflush(NULL);
++	fprintf(stderr, "linuxfs formatter: the disk has read or write errors (%s)\n", strerror(err));
++	_exit(1);
++}
++
++static void linuxfs_whole(s64 done, s64 want)
++{
++	if (linuxfs_io(done) != want) {
++		errno = EIO;
++		linuxfs_io(-1);
++	}
++}
++
++/* A raw node takes whole sectors only: what mkntfs writes of a part of one is written with the rest of it, as it is on the disk */
++static s64 linuxfs_format_write(int fd, const void *buf, s64 count, s64 offset)
++{
++	static u32 sector;
++	struct stat st;
++	s64 from, len;
++	char *whole;
++
++	if (count <= 0)
++		return count;
++	if (!sector && ioctl(fd, DKIOCGETBLOCKSIZE, &sector) != 0) {
++		linuxfs_io(fstat(fd, &st));
++		if (!S_ISREG(st.st_mode)) {
++			errno = EIO;
++			linuxfs_io(-1);
++		}
++		sector = 512;
++	}
++	from = offset - offset % sector;
++	len = (offset + count + sector - 1) / sector * sector - from;
++	if (len == count) {
++		linuxfs_whole(pwrite(fd, buf, count, offset), count);
++		return count;
++	}
++	if (posix_memalign((void **)&whole, 4096, len) != 0) {
++		errno = ENOMEM;
++		return -1;
++	}
++	linuxfs_whole(pread(fd, whole, sector, from), sector);
++	if (len > sector)
++		linuxfs_whole(pread(fd, whole + len - sector, sector, from + len - sector), sector);
++	memcpy(whole + (offset - from), buf, count);
++	linuxfs_whole(pwrite(fd, whole, len, from), len);
++	free(whole);
++	return count;
++}
 +#endif
 +
 +static int ntfs_unix_record_lock(struct ntfs_device *dev, struct flock *flk)
@@ -65,16 +129,27 @@
  /* Define to nothing if not present on this system. */
  #ifndef O_EXCL
  #	define O_EXCL 0
-@@ -126,7 +181,7 @@
+@@ -82,7 +201,9 @@
+ static int ntfs_fsync(int fildes)
+ {
+ 	int ret = -1;
+-#if defined(__APPLE__) || defined(__DARWIN__)
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++	ret = media_darwin_flush(fildes);
++#elif defined(__APPLE__) || defined(__DARWIN__)
+ # ifndef F_FULLFSYNC
+ #  error "Mac OS X: F_FULLFSYNC is not defined. Either you didn't include fcntl.h or you're using an older, unsupported version of Mac OS X (pre-10.3)."
+ # endif
+@@ -126,7 +247,7 @@
  	}
  	if (stat(dev->d_name, &sbuf)) {
  		ntfs_log_perror("Failed to access '%s'", dev->d_name);
 -		return -1;
-+		return linuxfs_io(-1);
++		return linuxfs_refused(-1);
  	}
  	if (S_ISBLK(sbuf.st_mode))
  		NDevSetBlock(dev);
-@@ -140,7 +195,13 @@
+@@ -140,7 +261,13 @@
  	 */ 
  	if (!NDevBlock(dev) && (flags & O_RDWR) == O_RDWR)
  		flags |= O_EXCL;
@@ -88,7 +163,7 @@
  	if (*(int*)dev->d_private == -1) {
  		err = errno;
  			/* if permission error and rw, retry read-only */
-@@ -174,7 +235,7 @@
+@@ -174,7 +301,7 @@
  		flk.l_type = F_WRLCK;
  	flk.l_whence = SEEK_SET;
  	flk.l_start = flk.l_len = 0LL;
@@ -97,16 +172,16 @@
  		err = errno;
  		ntfs_log_perror("Failed to %s lock '%s'", NDevReadOnly(dev) ? 
  				"read" : "write", dev->d_name);
-@@ -189,7 +250,7 @@
+@@ -189,7 +316,7 @@
  	free(dev->d_private);
  	dev->d_private = NULL;
  	errno = err;
 -	return -1;
-+	return linuxfs_io(-1);
++	return linuxfs_refused(-1);
  }
  
  /**
-@@ -210,7 +271,7 @@
+@@ -210,7 +337,7 @@
  		return -1;
  	}
  	if (NDevDirty(dev))
@@ -115,7 +190,7 @@
  			ntfs_log_perror("Failed to fsync device %s", dev->d_name);
  			return -1;
  		}
-@@ -219,7 +280,7 @@
+@@ -219,9 +346,12 @@
  	flk.l_type = F_UNLCK;
  	flk.l_whence = SEEK_SET;
  	flk.l_start = flk.l_len = 0LL;
@@ -123,8 +198,13 @@
 +	if (ntfs_unix_record_lock(dev, &flk))
  		ntfs_log_perror("Could not unlock %s", dev->d_name);
  	if (close(DEV_FD(dev))) {
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++		linuxfs_io(-1);
++#endif
  		ntfs_log_perror("Failed to close device %s", dev->d_name);
-@@ -260,7 +321,7 @@
+ 		return -1;
+ 	}
+@@ -260,7 +390,7 @@
  static s64 ntfs_device_unix_io_read(struct ntfs_device *dev, void *buf,
  		s64 count)
  {
@@ -133,16 +213,27 @@
  }
  
  /**
-@@ -281,7 +342,7 @@
+@@ -281,7 +411,18 @@
  		return -1;
  	}
  	NDevSetDirty(dev);
 -	return write(DEV_FD(dev), buf, count);
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++	{
++		s64 at = linuxfs_io(lseek(DEV_FD(dev), 0, SEEK_CUR));
++
++		count = linuxfs_format_write(DEV_FD(dev), buf, count, at);
++		if (count > 0)
++			linuxfs_io(lseek(DEV_FD(dev), at + count, SEEK_SET));
++		return count;
++	}
++#else
 +	return linuxfs_io(write(DEV_FD(dev), buf, count));
++#endif
  }
  
  /**
-@@ -298,7 +359,7 @@
+@@ -298,7 +439,7 @@
  static s64 ntfs_device_unix_io_pread(struct ntfs_device *dev, void *buf,
  		s64 count, s64 offset)
  {
@@ -151,16 +242,20 @@
  }
  
  /**
-@@ -320,7 +381,7 @@
+@@ -320,7 +461,11 @@
  		return -1;
  	}
  	NDevSetDirty(dev);
 -	return pwrite(DEV_FD(dev), buf, count, offset);
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++	return linuxfs_format_write(DEV_FD(dev), buf, count, offset);
++#else
 +	return linuxfs_io(pwrite(DEV_FD(dev), buf, count, offset));
++#endif
  }
  
  /**
-@@ -336,7 +397,7 @@
+@@ -336,7 +481,7 @@
  	int res = 0;
  	
  	if (!NDevReadOnly(dev)) {
@@ -169,6 +264,20 @@
  		if (res)
  			ntfs_log_perror("Failed to sync device %s", dev->d_name);
  		else
+--- a/ntfsprogs/mkntfs.c
++++ b/ntfsprogs/mkntfs.c
+@@ -3528,7 +3528,11 @@
+ 		goto done;
+ 	}
+ 
++#ifdef LINUXFS_FORMATTER_MEDIA_GUARD
++	if (!S_ISBLK(sbuf.st_mode) && !S_ISCHR(sbuf.st_mode)) {
++#else
+ 	if (!S_ISBLK(sbuf.st_mode)) {
++#endif
+ 		ntfs_log_error("%s is not a block device.\n", vol->dev->d_name);
+ 		if (!opts.force) {
+ 			ntfs_log_error("Refusing to make a filesystem here!\n");
 --- a/ntfsprogs/ntfsfix.c
 +++ b/ntfsprogs/ntfsfix.c
 @@ -1646,7 +1646,11 @@

@@ -127,12 +127,18 @@ changed the partition map.
 
 To replace a volume, select its partition under the disk and verify the name in
 the confirmation dialog. For the command line, the format identifiers are
-`ext4`, `NTFS-linuxfs` and `F2FS`. The NTFS adapter uses the block device and
+`ext4`, `NTFS-linuxfs` and `F2FS`. The NTFS adapter
 leaves `NTFSTakeover` unchanged (on by default: linuxfs mounts the new
 volume when its disk is removable). F2FS uses one device with discard disabled (`-t 0`). Before the
 formatter writes, linuxfs zeroes the same stale superblock regions as the APFS
 and Btrfs formatters (below), so an old Btrfs volume cannot outlive the format
 and be mounted in place of the new one.
+
+`mkntfs` too writes through the raw disk node, for the reason measured under XFS below: on the block node, writes to a
+disk that had gone away succeeded. linuxfs patches it to write whole sectors, to end at once with "the disk has read or
+write errors" when a read, write, flush or close fails, and to end with the same `DKIOCSYNCHRONIZECACHE` as XFS, with the
+same exceptions (`tests/ntfs-format-test.sh` fails each call in turn). Unpatched, it exits 0 when its backup boot sector
+cannot be written.
 
 ### XFS
 

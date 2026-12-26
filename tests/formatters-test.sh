@@ -149,11 +149,11 @@ expect_ok "$ext" 29 "$cafe" /dev/rdisk902s1 -t ext4 -L "$cafe" /dev/rdisk902s1
 expect_ok "$ext" 29 '0123456789abcdef' /dev/rdisk900 -t ext4 -L '0123456789abcdef' /dev/rdisk900
 expect_ok "$ext" 29 'a"b' /dev/rdisk902s1 -t ext4 -L 'a"b' /dev/rdisk902s1
 
-expect_ok "$ntfs" 30 SPIKETEST /dev/rdisk942s1 -Q -L SPIKETEST /dev/disk942s1
-expect_ok "$ntfs" 30 'My Backup Drive' /dev/rdisk902 -Q -L 'My Backup Drive' /dev/disk902
-expect_ok "$ntfs" 30 "$cafe" /dev/rdisk902s1 -Q -L "$cafe" /dev/disk902s1
-expect_ok "$ntfs" 30 '0123456789abcdef0123456789abcdef' /dev/rdisk902s1 -Q -L '0123456789abcdef0123456789abcdef' /dev/disk902s1
-expect_ok "$ntfs" 30 "0123456789abcdef0123456789abcde$eacute" /dev/rdisk902s1 -Q -L "0123456789abcdef0123456789abcde$eacute" /dev/disk902s1
+expect_ok "$ntfs" 30 SPIKETEST /dev/rdisk942s1 -Q -L SPIKETEST /dev/rdisk942s1
+expect_ok "$ntfs" 30 'My Backup Drive' /dev/rdisk902 -Q -L 'My Backup Drive' /dev/rdisk902
+expect_ok "$ntfs" 30 "$cafe" /dev/rdisk902s1 -Q -L "$cafe" /dev/rdisk902s1
+expect_ok "$ntfs" 30 '0123456789abcdef0123456789abcdef' /dev/rdisk902s1 -Q -L '0123456789abcdef0123456789abcdef' /dev/rdisk902s1
+expect_ok "$ntfs" 30 "0123456789abcdef0123456789abcde$eacute" /dev/rdisk902s1 -Q -L "0123456789abcdef0123456789abcde$eacute" /dev/rdisk902s1
 
 expect_ok "$f2fs" 31 SPIKETEST /dev/rdisk942s1 -t 0 -l SPIKETEST /dev/rdisk942s1
 expect_ok "$f2fs" 31 'My Backup Drive' /dev/rdisk902 -t 0 -l 'My Backup Drive' /dev/rdisk902
