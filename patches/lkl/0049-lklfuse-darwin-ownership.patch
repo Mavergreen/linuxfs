@@ -1,0 +1,144 @@
+lklfuse: chown and setuid say what they did where ownership is ignored
+
+With owner=root or UID:GID every file is shown as the caller's. A user's chown was stored or not and always said 0; chmod
+4755 was stored on a file that is root's on the disk, so any Mac user could write a program that runs as root on a Linux
+machine. Now a user's chown to what is shown already stores nothing and is 0, and any other is EPERM, as on HFS+ with ownership
+ignored. chmod stores the mode without a setuid or setgid bit it adds to a file, and answers EACCES: 10.9 tries again
+without the bits on EPERM and says it worked. A file a user opens for writing or truncates loses both bits, as on Linux and the
+Mac. Root's own calls, and a volume that shows Linux's owners, store what is asked.
+
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -166,6 +166,7 @@
+ 
+ #ifdef __APPLE__
+ #include <sys/xattr.h>
++#include <membership.h>
+ #include <CoreFoundation/CoreFoundation.h>
+ 
+ #define st_atim st_atimespec
+@@ -2594,24 +2595,91 @@
+ 	return ret ? ret : lklfuse_err(lkl_sys_link(oldname, newname));
+ }
+ 
++/*
++ * Ownership ignored (owner=root or UID:GID): every file is shown as the caller's and is someone else's on the disk, root's
++ * as a rule. As on an HFS+ disk with ownership ignored, a user "changes" one only to what is shown, which stores nothing,
++ * and any other owner is EPERM. Root's changes are stored: root could write the disk itself.
++ */
++static int lklfuse_ignores_owner(void)
++{
++	struct fuse_context *c = fuse_get_context();
++
++	return lklfuse.set_owner == 1 && c && c->uid;
++}
++
++/* 0 for no change, for the caller and his groups, and for 99 (the Mac's "everyone's own", the ids linuxfs shows to all
++ * users); else -EPERM */
++static int lklfuse_owner_shown(uid_t uid, gid_t gid)
++{
++	struct fuse_context *c = fuse_get_context();
++
++	if (uid != (uid_t)-1 && uid != 99 && uid != c->uid)
++		return -EPERM;
++	if (gid == (gid_t)-1 || gid == 99 || gid == c->gid)
++		return 0;
++#ifdef __APPLE__
++	uuid_t user, group;
++	int is = 0;
++
++	if (mbr_uid_to_uuid(c->uid, user) == 0 && mbr_gid_to_uuid(gid, group) == 0 &&
++	    mbr_check_membership(user, group, &is) == 0 && is)
++		return 0;
++#endif
++	return -EPERM;
++}
++
++/*
++ * The setuid and setgid bits MODE adds to PATH (or FD), a program of someone else's as above: a user of this Mac could make
++ * a program that runs as root on a Linux machine this disk is taken to. The caller stores the rest of the mode, and
++ * answers EACCES: on EPERM 10.9 tries again without the two bits, and chmod says it worked. A folder's setgid bit runs
++ * nothing, and a bit already there stays.
++ */
++static mode_t lklfuse_setid_added(const char *path, long fd, mode_t mode)
++{
++	struct lkl_stat st;
++
++	if (!(mode & (S_ISUID | S_ISGID)) || !lklfuse_ignores_owner() ||
++	    (path ? lkl_sys_lstat(path, &st) : lkl_sys_fstat(fd, &st)) || LKL_S_ISDIR(st.st_mode))
++		return 0;
++	return mode & (S_ISUID | S_ISGID) & ~st.st_mode;
++}
++
++/* a user writes to PATH (or FD): it is setuid and setgid no more, as Linux and the Mac have it. LKL's own calls are root's,
++ * which Linux lets keep them. At its opening: the kernel's later writes need not come from the user who wrote */
++static void lklfuse_setid_written(const char *path, long fd)
++{
++	struct fuse_context *c = fuse_get_context();
++	struct lkl_stat st;
++
++	if (!c || !c->uid || (path ? lkl_sys_lstat(path, &st) : lkl_sys_fstat(fd, &st)) || !LKL_S_ISREG(st.st_mode) ||
++	    !(st.st_mode & (S_ISUID | S_ISGID)))
++		return;
++	if (path)
++		lkl_sys_fchmodat(LKL_AT_FDCWD, path, st.st_mode & 01777);
++	else
++		lkl_sys_fchmod(fd, st.st_mode & 01777);
++}
++
+ static int lklfuse_chmod(const char *path, mode_t mode,
+ 			 struct fuse_file_info *fi)
+ {
++	mode_t setid;
+ 	char pbuf[LKLFUSE_PATH_MAX];
+ 	int ret;
+ 
+ 	if (fi ? lklfuse_volicon_fi(fi) : lklfuse_volicon_is(path))
+ 		return -EACCES;
+ 	if (fi)
+-		ret = lklfuse_locked(NULL, fi->fh) ? -LKL_EPERM :
+-		      lkl_sys_fchmod(fi->fh, mode);
++		path = NULL;
+ 	else if ((ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path)))
+ 		return ret;
+-	else
+-		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
+-		      lkl_sys_fchmodat(LKL_AT_FDCWD, path, mode);
++	if ((ret = lklfuse_locked(path, fi ? fi->fh : 0)))
++		return ret;
++	setid = lklfuse_setid_added(path, fi ? fi->fh : 0, mode);
++	mode &= ~setid;
++	ret = fi ? lkl_sys_fchmod(fi->fh, mode) : lkl_sys_fchmodat(LKL_AT_FDCWD, path, mode);
+ 
+-	return lklfuse_err(ret);
++	return ret ? lklfuse_err(ret) : setid ? -EACCES : 0;
+ }
+ 
+ static int lklfuse_chown(const char *path, uid_t uid, gid_t gid,
+@@ -2622,6 +2690,8 @@
+ 
+ 	if (fi ? lklfuse_volicon_fi(fi) : lklfuse_volicon_is(path))
+ 		return -EACCES;
++	if (lklfuse_ignores_owner())
++		return lklfuse_owner_shown(uid, gid);
+ 	if (fi)
+ 		ret = lklfuse_locked(NULL, fi->fh) ? -LKL_EPERM :
+ 		      lkl_sys_fchown(fi->fh, uid, gid);
+@@ -2652,6 +2722,8 @@
+ 	else
+ 		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
+ 		      lkl_sys_truncate(path, off);
++	if (!fi && !ret)
++		lklfuse_setid_written(path, 0);
+ 
+ 	return lklfuse_err(ret);
+ }
+@@ -2740,6 +2812,8 @@
+ 		lklfuse_wopen(path, ret < 0 ? (uint64_t)-1 : (uint64_t)ret, ret);
+ 	if (ret < 0)
+ 		return lklfuse_err(ret);
++	if ((fi->flags & O_ACCMODE) != O_RDONLY)
++		lklfuse_setid_written(NULL, ret);
+ 
+ 	fi->fh = ret;
+ 

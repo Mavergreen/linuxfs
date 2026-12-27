@@ -1,0 +1,465 @@
+lklfuse: chflags is stored, and a locked file is locked
+
+chflags returned 0 and stored nothing: Finder's Locked box did nothing. Now the flags are kept (FAT's and exFAT's own
+read-only and hidden attributes, APFS's own flags, elsewhere the attribute user.org.mavergreen.linuxfs.flags), shown by stat,
+and a flag that has no place is ENOTSUP. A locked file refuses each change with EPERM, as on HFS+: macFUSE checks no flag for a
+filesystem that answers access(). Hidden and the Finder Info's invisible bit follow each other, as on HFS+.
+
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -831,6 +831,7 @@
+ #define LKLFUSE_XVAL_MAX 65536	/* Linux's XATTR_SIZE_MAX: no carrier is larger */
+ #define LKLFUSE_RESOURCEFORK "com.apple.ResourceFork"
+ #define LKLFUSE_XLEGACY "com.apple."	/* the bare names linuxfs kept on NTFS before user.N */
++#define LKLFUSE_XFLAGS "org.mavergreen.linuxfs.flags"	/* the Mac's file flags: lklfuse_chflags */
+ #define LKLFUSE_XMETA "org.netatalk.Metadata"
+ #define LKLFUSE_XRSRC "org.netatalk.ResourceFork"
+ #define LKLFUSE_XSTREAM "DosStream."
+@@ -885,7 +886,7 @@
+ /* X, a name past the prefix, is another scheme's carrier */
+ static int lklfuse_xcarrier(const char *x)
+ {
+-	return strcmp(x, LKLFUSE_XMETA) == 0 || strcmp(x, LKLFUSE_XRSRC) == 0 ||
++	return strcmp(x, LKLFUSE_XMETA) == 0 || strcmp(x, LKLFUSE_XRSRC) == 0 || strcmp(x, LKLFUSE_XFLAGS) == 0 ||
+ 	       strncmp(x, LKLFUSE_XSTREAM_ANY, sizeof(LKLFUSE_XSTREAM_ANY) - 1) == 0;
+ }
+ 
+@@ -1908,7 +1909,196 @@
+ 	free(out);
+ 	return ret;
+ }
++
++/*
++ * The Mac's file flags (chflags; Finder's Locked box is UF_IMMUTABLE, and UF_HIDDEN hides a file from it), kept where the
++ * filesystem has a place another system reads: APFS's own inode flags (Linux sets three of them), and FAT's and exFAT's
++ * read-only and hidden attributes, as 10.9's own drivers keep those two. Elsewhere, and for APFS's others, they are the
++ * attribute LKLFUSE_XFLAGS, as text (0x2), which Linux ignores: a Linux immutable flag would keep even root there from the
++ * file until chattr -i. A flag with no place is ENOTSUP, and so is an append-only one: macFUSE opens a file without saying
++ * O_APPEND, so nothing here could hold to it. SF_ flags are root's. UF_COMPRESSED is dropped, as HFS+ drops it from a
++ * file it did not compress.
++ */
++#define LKLFUSE_FL_IMMUTABLE 0x10	/* FS_IMMUTABLE_FL, FS_APPEND_FL and FS_NODUMP_FL, and statx's attributes too */
++#define LKLFUSE_FL_APPEND 0x20
++#define LKLFUSE_FL_NODUMP 0x40
++#define LKLFUSE_FAT_GET 0x80047210	/* FAT_IOCTL_GET_ATTRIBUTES and FAT_IOCTL_SET_ATTRIBUTES (linux/msdos_fs.h) */
++#define LKLFUSE_FAT_SET 0x40047211
++#define LKLFUSE_FAT_RO 1
++#define LKLFUSE_FAT_HIDDEN 2
++
++enum lklfuse_flstore { FL_XATTR, FL_APFS, FL_FAT };
++static enum lklfuse_flstore lklfuse_flstore(void)
++{
++	if (strcmp(lklfuse_xpre, "osx.") == 0)
++		return FL_APFS;
++	return lklfuse.type && (strcmp(lklfuse.type, "vfat") == 0 || strcmp(lklfuse.type, "exfat") == 0) ? FL_FAT : FL_XATTR;
++}
++
++/* ioctls GET and then, with SET, SET of *ATTR with KEEP's bits as they were, on PATH, or on FD when PATH is NULL */
++static long lklfuse_flioctl(const char *path, long fd, unsigned int get, unsigned int set, unsigned int keep, unsigned int *attr)
++{
++	unsigned int old = 0;
++	long ret, f = path ? lkl_sys_open(path, LKL_O_RDONLY | LKL_O_NOFOLLOW | LKL_O_NONBLOCK, 0) : fd;
++
++	if (f < 0)
++		return f == -LKL_ELOOP || f == -LKL_ENXIO ? -LKL_EOPNOTSUPP : f;	/* a symlink, or a device's node */
++	ret = lkl_sys_ioctl(f, get, (long)&old);
++	if (!set)
++		*attr = old;
++	else
++		*attr |= old & keep;
++	if (ret >= 0 && set && *attr != old)
++		ret = lkl_sys_ioctl(f, set, (long)attr);
++	if (path)
++		lkl_sys_close(f);
++	return ret == -LKL_ENOTTY ? -LKL_EOPNOTSUPP : ret;
++}
++
++/* attribute LKLFUSE_XFLAGS of PATH, or of FD when PATH is NULL: its flags, or 0 */
++static unsigned int lklfuse_xflags(const char *path, long fd)
++{
++	char name[LKLFUSE_XNAME_MAX], v[16];
++	long n;
++
++	lklfuse_xname_to_linux(LKLFUSE_XFLAGS, name, sizeof(name));
++	n = path ? lkl_sys_lgetxattr(path, name, v, sizeof(v) - 1) : lkl_sys_fgetxattr(fd, name, v, sizeof(v) - 1);
++	if (n <= 0)
++		return 0;
++	v[n] = '\0';
++	return strtoul(v, NULL, 16);
++}
++
++static long lklfuse_xflags_set(const char *path, long fd, unsigned int flags)
++{
++	char name[LKLFUSE_XNAME_MAX], v[16];
++	long ret;
++
++	lklfuse_xname_to_linux(LKLFUSE_XFLAGS, name, sizeof(name));
++	if (!flags) {
++		ret = path ? lkl_sys_lremovexattr(path, name) : lkl_sys_fremovexattr(fd, name);
++		return ret == -LKL_ENODATA ? 0 : ret;
++	}
++	snprintf(v, sizeof(v), "%#x", flags);
++	ret = path ? lkl_sys_lsetxattr(path, name, v, strlen(v), 0) : lkl_sys_fsetxattr(fd, name, v, strlen(v), 0);
++	return ret == -LKL_EPERM ? -LKL_EOPNOTSUPP : ret;	/* Linux's answer for a symlink or a device */
++}
++
++/* the flags APFS keeps itself, from Linux's names for them */
++#define LKLFUSE_APFS_FLAGS (UF_IMMUTABLE | UF_APPEND | UF_NODUMP)
++static unsigned int lklfuse_apfs_flags(const char *path, long fd)
++{
++	struct lkl_statx sx;
++
++	if (lkl_sys_statx(path ? LKL_AT_FDCWD : fd, path ? path : "", path ? LKL_AT_SYMLINK_NOFOLLOW : LKL_AT_EMPTY_PATH, 0, &sx))
++		return 0;
++	return (sx.stx_attributes & LKLFUSE_FL_IMMUTABLE ? UF_IMMUTABLE : 0) |
++	       (sx.stx_attributes & LKLFUSE_FL_APPEND ? UF_APPEND : 0) | (sx.stx_attributes & LKLFUSE_FL_NODUMP ? UF_NODUMP : 0);
++}
++
++static long lklfuse_apfs_flags_set(const char *path, long fd, unsigned int flags)
++{
++	unsigned int at = (flags & UF_IMMUTABLE ? LKLFUSE_FL_IMMUTABLE : 0) | (flags & UF_APPEND ? LKLFUSE_FL_APPEND : 0) |
++			  (flags & UF_NODUMP ? LKLFUSE_FL_NODUMP : 0);
++
++	return lklfuse_flioctl(path, fd, LKL_FS_IOC_GETFLAGS, LKL_FS_IOC_SETFLAGS,
++			       ~(LKLFUSE_FL_IMMUTABLE | LKLFUSE_FL_APPEND | LKLFUSE_FL_NODUMP), &at);
++}
++
++/* the flags of PATH, or of FD when PATH is NULL */
++static unsigned int lklfuse_flags_of(const char *path, long fd)
++{
++	unsigned int at = 0;
++
++	switch (lklfuse_flstore()) {
++	case FL_APFS:
++		return lklfuse_apfs_flags(path, fd) | (lklfuse_xflags(path, fd) & ~LKLFUSE_APFS_FLAGS);
++	case FL_FAT:
++		if (lklfuse_flioctl(path, fd, LKLFUSE_FAT_GET, 0, 0, &at) < 0)
++			return 0;
++		return (at & LKLFUSE_FAT_RO ? UF_IMMUTABLE : 0) | (at & LKLFUSE_FAT_HIDDEN ? UF_HIDDEN : 0);
++	default:
++		return lklfuse_xflags(path, fd);
++	}
++}
++
++static long lklfuse_flags_set(const char *path, long fd, unsigned int flags)
++{
++	unsigned int at;
++	long ret;
++
++	switch (lklfuse_flstore()) {
++	case FL_APFS:
++		if ((lklfuse_xflags(path, fd) ^ flags) & ~LKLFUSE_APFS_FLAGS) {	/* APFS lets no attribute of a locked file change */
++			ret = lklfuse_apfs_flags_set(path, fd, flags & UF_NODUMP);
++			if (!ret)
++				ret = lklfuse_xflags_set(path, fd, flags & ~LKLFUSE_APFS_FLAGS);
++			if (ret)
++				return ret;
++		}
++		return lklfuse_apfs_flags_set(path, fd, flags);
++	case FL_FAT:
++		if (flags & ~(UF_IMMUTABLE | UF_HIDDEN))
++			return -LKL_EOPNOTSUPP;
++		at = (flags & UF_IMMUTABLE ? LKLFUSE_FAT_RO : 0) | (flags & UF_HIDDEN ? LKLFUSE_FAT_HIDDEN : 0);
++		return lklfuse_flioctl(path, fd, LKLFUSE_FAT_GET, LKLFUSE_FAT_SET, ~(LKLFUSE_FAT_RO | LKLFUSE_FAT_HIDDEN), &at);
++	default:
++		return lklfuse_xflags_set(path, fd, flags);
++	}
++}
++
++/*
++ * A hidden file is hidden twice, as on HFS+: UF_HIDDEN and the Finder Info's invisible bit follow each other when either is
++ * set. 10.9's Finder copies the second only. Not on FAT, whose Finder Info is ._NAME's: 10.9's own driver ties nothing there.
++ */
++#define LKLFUSE_FI_INVISIBLE 0x40	/* of byte 8, kIsInvisible */
++static void lklfuse_hidden_to_finderinfo(const char *path, int on)
++{
++	char fi[LKLFUSE_FINDERINFO_LEN] = { 0 };
++	int n = lklfuse_xget(path, LKLFUSE_FINDERINFO, fi, sizeof(fi));
++
++	if (lklfuse_flstore() == FL_FAT || (n < 0 && n != -ENOATTR) || !(fi[8] & LKLFUSE_FI_INVISIBLE) == !on)
++		return;
++	fi[8] ^= LKLFUSE_FI_INVISIBLE;
++	lklfuse_xset(path, LKLFUSE_FINDERINFO, fi, sizeof(fi), 0);
++}
++
++static void lklfuse_hidden_from_finderinfo(const char *path, const char *fi)
++{
++	unsigned int old = lklfuse_flags_of(path, 0), flags = old & ~UF_HIDDEN;
++
++	if (fi[8] & LKLFUSE_FI_INVISIBLE)
++		flags |= UF_HIDDEN;
++	if (flags != old && lklfuse_flstore() != FL_FAT)
++		lklfuse_flags_set(path, 0, flags);
++}
++
++/*
++ * The lock itself. macFUSE asks a filesystem that answers access(), as lklfuse does, for every right, and then checks no
++ * flag itself, so each change of a file is refused here as HFS+ refuses it: EPERM, to root too. PATH (an LKL path, or
++ * NULL for FD) is locked: -EPERM, else 0.
++ */
++static int lklfuse_locked(const char *path, long fd)
++{
++	return lklfuse_flags_of(path, fd) & (UF_IMMUTABLE | SF_IMMUTABLE) ? -EPERM : 0;
++}
++
++/* the folder PATH is in is locked: nothing is added to it or taken away */
++static int lklfuse_locked_in(const char *path)
++{
++	char dir[LKLFUSE_PATH_MAX];
++	const char *slash = strrchr(path, '/');
++	size_t n = !slash ? 0 : slash == path ? 1 : (size_t)(slash - path);
++
++	if (!n || n >= sizeof(dir))
++		return 0;
++	memcpy(dir, path, n);
++	dir[n] = '\0';
++	return lklfuse_locked(dir, 0);
++}
+ #else
++#define lklfuse_locked(path, fd) (0)
++#define lklfuse_locked_in(path) (0)
+ #define lklfuse_err(ret) (ret)
+ #define lklfuse_xattr_flags(flags) (flags)
+ /* xattr names as given */
+@@ -2311,6 +2501,8 @@
+ 	char pbuf[LKLFUSE_PATH_MAX];
+ 	int ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 1, &path);
+ 
++	if (!ret)
++		ret = lklfuse_locked_in(path);
+ 	return ret ? ret : lklfuse_own(path, lkl_sys_mknod(path, mode, dev));
+ }
+ 
+@@ -2319,6 +2511,8 @@
+ 	char pbuf[LKLFUSE_PATH_MAX];
+ 	int ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 1, &path);
+ 
++	if (!ret)
++		ret = lklfuse_locked_in(path);
+ 	return ret ? ret : lklfuse_own(path, lkl_sys_mkdir(path, mode));
+ }
+ 
+@@ -2331,6 +2525,8 @@
+ 	if (lklfuse_volicon_is(path))
+ 		return -ENOENT;
+ 	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
++	if (!ret && !(ret = lklfuse_locked(path, 0)))
++		ret = lklfuse_locked_in(path);
+ 	return ret ? ret : lklfuse_err(lkl_sys_unlink(path));
+ }
+ 
+@@ -2342,6 +2538,8 @@
+ 	if (lklfuse_volicon_is(path))
+ 		return -ENOTDIR;
+ 	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
++	if (!ret && !(ret = lklfuse_locked(path, 0)))
++		ret = lklfuse_locked_in(path);
+ 	return ret ? ret : lklfuse_err(lkl_sys_rmdir(path));
+ }
+ 
+@@ -2352,6 +2550,8 @@
+ 
+ 	if (!ret)
+ 		ret = lklfuse_resolve(newname, nbuf, sizeof(nbuf), 1, &newname);
++	if (!ret)
++		ret = lklfuse_locked_in(newname);
+ 	return ret ? ret : lklfuse_own(newname, lkl_sys_symlink(oldname, newname));
+ }
+ 
+@@ -2368,6 +2568,9 @@
+ 
+ 	if (!ret)
+ 		ret = lklfuse_resolve(newname, nbuf, sizeof(nbuf), 1, &newname);
++	if (!ret && !(ret = lklfuse_locked(oldname, 0)) && !(ret = lklfuse_locked_in(oldname)) &&
++	    !(ret = lklfuse_locked(newname, 0)))
++		ret = lklfuse_locked_in(newname);
+ 	if (ret)
+ 		return ret;
+ 	/* libfuse: *flags* may be `RENAME_EXCHANGE` or `RENAME_NOREPLACE` */
+@@ -2386,6 +2589,8 @@
+ 
+ 	if (!ret)
+ 		ret = lklfuse_resolve(newname, nbuf, sizeof(nbuf), 1, &newname);
++	if (!ret && !(ret = lklfuse_locked(oldname, 0)))
++		ret = lklfuse_locked_in(newname);
+ 	return ret ? ret : lklfuse_err(lkl_sys_link(oldname, newname));
+ }
+ 
+@@ -2398,11 +2603,13 @@
+ 	if (fi ? lklfuse_volicon_fi(fi) : lklfuse_volicon_is(path))
+ 		return -EACCES;
+ 	if (fi)
+-		ret = lkl_sys_fchmod(fi->fh, mode);
++		ret = lklfuse_locked(NULL, fi->fh) ? -LKL_EPERM :
++		      lkl_sys_fchmod(fi->fh, mode);
+ 	else if ((ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path)))
+ 		return ret;
+ 	else
+-		ret = lkl_sys_fchmodat(LKL_AT_FDCWD, path, mode);
++		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
++		      lkl_sys_fchmodat(LKL_AT_FDCWD, path, mode);
+ 
+ 	return lklfuse_err(ret);
+ }
+@@ -2416,11 +2623,13 @@
+ 	if (fi ? lklfuse_volicon_fi(fi) : lklfuse_volicon_is(path))
+ 		return -EACCES;
+ 	if (fi)
+-		ret = lkl_sys_fchown(fi->fh, uid, gid);
++		ret = lklfuse_locked(NULL, fi->fh) ? -LKL_EPERM :
++		      lkl_sys_fchown(fi->fh, uid, gid);
+ 	else if ((ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path)))
+ 		return ret;
+ 	else
+-		ret = lkl_sys_fchownat(LKL_AT_FDCWD, path, uid, gid,
++		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
++		      lkl_sys_fchownat(LKL_AT_FDCWD, path, uid, gid,
+ 				LKL_AT_SYMLINK_NOFOLLOW);
+ 	return lklfuse_err(ret);
+ }
+@@ -2441,7 +2650,8 @@
+ 	else if ((ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path)))
+ 		return ret;
+ 	else
+-		ret = lkl_sys_truncate(path, off);
++		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
++		      lkl_sys_truncate(path, off);
+ 
+ 	return lklfuse_err(ret);
+ }
+@@ -2518,6 +2728,13 @@
+ 		flags |= LKL_O_TMPFILE;
+ #endif
+ 
++	if ((fi->flags & O_ACCMODE) != O_RDONLY || (fi->flags & O_TRUNC)) {
++		ret = lklfuse_locked(path, 0);
++		if (!ret && create)
++			ret = lklfuse_locked_in(path);
++		if (ret)
++			return ret;
++	}
+ 	ret = lkl_sys_open(path, flags, mode);
+ 	if ((fi->flags & O_ACCMODE) != O_RDONLY)
+ 		lklfuse_wopen(path, ret < 0 ? (uint64_t)-1 : (uint64_t)ret, ret);
+@@ -2733,7 +2950,16 @@
+ 	    lklfuse_volicon_on())
+ 		return lklfuse_volicon_setfinderinfo(val, lklfuse_xattr_flags(flags));
+ 	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
+-	return ret ? ret : lklfuse_xset_at(path, name, val, size, lklfuse_xattr_flags(flags), pos);
++	if (!ret)
++		ret = lklfuse_locked(path, 0);
++	if (ret)
++		return ret;
++	ret = lklfuse_xset_at(path, name, val, size, lklfuse_xattr_flags(flags), pos);
++#ifdef __APPLE__
++	if (!ret && strcmp(name, LKLFUSE_FINDERINFO) == 0)
++		lklfuse_hidden_from_finderinfo(path, val);
++#endif
++	return ret;
+ }
+ 
+ #ifndef __APPLE__
+@@ -2787,6 +3013,8 @@
+ 	if (lklfuse_volicon_is(path))
+ 		return -EACCES;
+ 	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
++	if (!ret)
++		ret = lklfuse_locked(path, 0);
+ 	return ret ? ret : lklfuse_xremove(path, name);
+ }
+ 
+@@ -2889,6 +3117,8 @@
+ 	if (lklfuse_volicon_is(path))
+ 		return (mode & X_OK) ? -EACCES : (mode & W_OK) ? lklfuse_access("/", W_OK) : 0;
+ 	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
++	if (!ret && (mode & W_OK))
++		ret = lklfuse_locked(path, 0);
+ 	return ret ? ret : lklfuse_err(lkl_sys_access(path, mode));
+ }
+ 
+@@ -2925,11 +3155,13 @@
+ 	if (fi ? lklfuse_volicon_fi(fi) : lklfuse_volicon_is(path))
+ 		return -EACCES;
+ 	if (fi)
+-		ret = lkl_sys_utimensat(fi->fh, NULL, ts, 0);
++		ret = lklfuse_locked(NULL, fi->fh) ? -LKL_EPERM :
++		      lkl_sys_utimensat(fi->fh, NULL, ts, 0);
+ 	else if ((ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path)))
+ 		return ret;
+ 	else
+-		ret = lkl_sys_utimensat(-1, path, ts, LKL_AT_SYMLINK_NOFOLLOW);
++		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
++		      lkl_sys_utimensat(-1, path, ts, LKL_AT_SYMLINK_NOFOLLOW);
+ 
+ 	return lklfuse_err(ret);
+ }
+@@ -3040,6 +3272,37 @@
+ #ifdef __APPLE__
+ static void lklfuse_destroy(void *data);
+ 
++static int lklfuse_chflags(const char *path, struct fuse_file_info *fi, uint32_t flags)
++{
++	struct fuse_context *c = fuse_get_context();
++	char pbuf[LKLFUSE_PATH_MAX];
++	unsigned int old;
++	int ret, hidden;
++
++	if (fi ? lklfuse_volicon_fi(fi) : lklfuse_volicon_is(path))
++		return -EACCES;
++	if (fi)
++		path = NULL;
++	else if ((ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path)))
++		return ret;
++	old = lklfuse_flags_of(path, fi ? fi->fh : 0);
++	flags &= ~UF_COMPRESSED;
++	if (flags == old)
++		return 0;
++	if ((flags ^ old) & SF_SETTABLE && c && c->uid)
++		return -EPERM;
++	if (flags & ~old & (UF_APPEND | SF_APPEND))
++		return -ENOTSUP;
++	hidden = path && strcmp(path, "/") && (flags ^ old) & UF_HIDDEN;
++	if (hidden && !(old & UF_IMMUTABLE))	/* APFS lets no attribute of a locked file change */
++		lklfuse_hidden_to_finderinfo(path, !!(flags & UF_HIDDEN));
++	ret = lklfuse_err(lklfuse_flags_set(path, fi ? fi->fh : 0, flags));
++	if (hidden && !ret && old & UF_IMMUTABLE)
++		lklfuse_hidden_to_finderinfo(path, !!(flags & UF_HIDDEN));
++	/* exFAT takes a folder's read-only attribute and does not keep it */
++	return ret || lklfuse_flags_of(path, fi ? fi->fh : 0) == flags ? ret : -ENOTSUP;
++}
++
+ /* the callbacks whose signature macFUSE's Darwin extensions change, over the portable ones */
+ static void lklfuse_darwin_attr(const struct stat *st, struct fuse_darwin_attr *a)
+ {
+@@ -3061,14 +3324,20 @@
+ 
+ static int lklfuse_darwin_getattr(const char *path, struct fuse_darwin_attr *attr, struct fuse_file_info *fi)
+ {
++	char pbuf[LKLFUSE_PATH_MAX];
+ 	struct stat st;
+ 	int ret;
+ 
+ 	memset(&st, 0, sizeof(st));
+ 	ret = lklfuse_getattr(path, &st, fi);
+-	if (!ret)
+-		lklfuse_darwin_attr(&st, attr);
+-	return ret;
++	if (ret)
++		return ret;
++	lklfuse_darwin_attr(&st, attr);
++	if (fi && !lklfuse_volicon_fi(fi))
++		attr->flags = lklfuse_flags_of(NULL, fi->fh);
++	else if (!fi && !lklfuse_volicon_is(path) && lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path) == 0)
++		attr->flags = lklfuse_flags_of(path, 0);
++	return 0;
+ }
+ 
+ static int lklfuse_darwin_statfs(const char *path, struct statfs *out)
+@@ -3172,6 +3441,7 @@
+ #ifdef __APPLE__
+ 	.destroy = lklfuse_destroy,
+ 	.setvolname = lklfuse_setvolname,
++	.chflags = lklfuse_chflags,
+ #endif
+ };
+ 

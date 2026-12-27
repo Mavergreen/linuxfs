@@ -19,6 +19,10 @@
 #undef fuse_darwin_unset_feature_flag
 #endif
 #undef main
+#ifdef __APPLE__	/* macFUSE's own have a position, which only a resource fork uses */
+#define lklfuse_setxattr(path, name, val, size, flags) lklfuse_setxattr_at(path, name, val, size, flags, 0)
+#define lklfuse_getxattr(path, name, val, size) lklfuse_getxattr_at(path, name, val, size, 0)
+#endif
 #include <sys/xattr.h>
 #include <limits.h>
 
@@ -1319,9 +1323,9 @@ static void xa_ours_tests(void)
 	is(fi_is("/f", fi_planted), 1, "ours: getxattr FinderInfo reads user.com.apple.FinderInfo");
 	is(listed("/f", XFI, 0) + listed("/f", XTAGS, 0), 2, "ours: listxattr shows FinderInfo and the tag");
 	is(listed("/f", "user.", 1), 0, "ours: and no user. name");
-	/* a resource fork rsync -X brought from a Mac (user.com.apple.ResourceFork) is not listed either */
+	/* a resource fork rsync -X brought from a Mac (user.com.apple.ResourceFork) is one */
 	lkl_sys_setxattr("/f", "user.com.apple.ResourceFork", "rsrc", 4, 0);
-	is(listed("/f", "com.apple.ResourceFork", 0), 0, "ours: user.com.apple.ResourceFork lists no com.apple.ResourceFork");
+	is(listed("/f", "com.apple.ResourceFork", 0), 1, "ours: user.com.apple.ResourceFork is listed as com.apple.ResourceFork");
 	is(listed("/f", XFI, 0) + listed("/f", XTAGS, 0), 2, "ours: beside it, the rest are still listed");
 	lkl_sys_removexattr("/f", "user.com.apple.ResourceFork");
 	is(lklfuse_setxattr("/f", XFI, fi_new, 32, 0), 0, "ours round trip: set FinderInfo");
@@ -1362,9 +1366,8 @@ static void xa_netatalk_tests(void)
 	is(listed("/f", XFI, 0), 1, "listxattr_hides: the netatalk file shows com.apple.FinderInfo");
 	is(listed("/f", "org.netatalk.Metadata", 0) + listed("/f", XMETA, 0), 0, "listxattr_hides: never org.netatalk.Metadata");
 	is(listed("/f", XTAGS, 0), 1, "netatalk: and its tag (user.N, as netatalk stores other xattrs)");
-	/* netatalk's resource fork is never listed: libfuse refuses every get of com.apple.ResourceFork */
 	lkl_sys_setxattr("/f", "user.org.netatalk.ResourceFork", "rsrc", 4, 0);
-	is(listed("/f", "com.apple.ResourceFork", 0), 0, "netatalk: user.org.netatalk.ResourceFork lists no com.apple.ResourceFork");
+	is(listed("/f", "com.apple.ResourceFork", 0), 1, "netatalk: user.org.netatalk.ResourceFork is listed as com.apple.ResourceFork");
 	is(listed("/f", XFI, 0) + listed("/f", XTAGS, 0), 2, "netatalk: beside it, the rest are still listed");
 	lkl_sys_removexattr("/f", "user.org.netatalk.ResourceFork");
 	is(fi_is("/f", fi_planted), 1, "netatalk: getxattr FinderInfo reads the blob's (offset 122)");
@@ -1482,8 +1485,7 @@ static void carrier_tests(void)
 	is(listed("/g", XFI, 0), 0, "carriers: a stream named com.apple.FinderInfo, AfpInfo-shaped, is not listed");
 	is(lklfuse_getxattr("/g", XFI, b, sizeof(b)), -HOST_ENOATTR, "carriers: (getxattr does not read it)");
 	is(listed("/f", "k", 0) + listed("/f", "a:b", 0), 2, "carriers: and lists the rest by their Mac names");
-	/* but not com.apple.ResourceFork, which macFUSE's libfuse never gets for lklfuse (ENOTSUP) */
-	is(listed("/f", "com.apple.ResourceFork", 0), 0, "carriers: the AFP_Resource stream is not listed (libfuse cannot serve it)");
+	is(listed("/f", "com.apple.ResourceFork", 0), 1, "carriers: the AFP_Resource stream is listed as com.apple.ResourceFork");
 	lkl_sys_removexattr("/f", "user.DosStream.DosStream.x:$DATA");
 	lkl_sys_removexattr("/f", "user.DosStream.org.netatalk.Metadata:$DATA");
 	lkl_sys_removexattr("/f", "user.DosStream.y:$DATA:$DATA");
@@ -1647,15 +1649,181 @@ static void xa_ntfs_tests(void)
 	xa_leave(4);
 }
 
+/*
+ * Mac metadata Linux has no place for (patches 0045 to 0049), as 10.9's kernel would have lklfuse answer. fork_file is a
+ * ._NAME as 10.9 writes it: a header, the Finder Info with its attributes after it, and the fork.
+ */
+#define XRSRC "com.apple.ResourceFork"
+static void be32(char *p, unsigned int v)
+{
+	p[0] = v >> 24, p[1] = v >> 16, p[2] = v >> 8, p[3] = v;
+}
+
+static void plant_ad(const char *path, const char *fi, const char *attr, const char *fork, unsigned int forklen)
+{
+	static char b[8192];
+	size_t n = strlen(attr) + 1;
+	long fd = lkl_sys_open(path, LKL_O_WRONLY | LKL_O_CREAT | LKL_O_TRUNC, 0644);
+
+	memset(b, 0, sizeof(b));
+	be32(b, 0x00051607), be32(b + 4, 0x00020000);
+	b[25] = 2;
+	be32(b + 26, 9), be32(b + 30, 50), be32(b + 34, 4096 - 50);
+	be32(b + 38, 2), be32(b + 42, 4096), be32(b + 46, forklen);
+	memcpy(b + 50, fi, 32);
+	be32(b + 84, 0x41545452);
+	b[119] = 1;
+	be32(b + 120, 1024), be32(b + 124, 1);
+	b[130] = n;
+	memcpy(b + 131, attr, n);
+	memcpy(b + 4096, fork, forklen);
+	lkl_sys_write(fd, b, 4096 + forklen);
+	lkl_sys_close(fd);
+}
+
+static void metadata_tests(void)
+{
+	static const char blank[] = "This resource fork intentionally left blank   ";
+	struct fuse_file_info w = { .flags = O_WRONLY }, r = { .flags = O_RDONLY };
+	struct fuse_darwin_attr a;
+	char b[512], fork[286], *big = calloc(1, 70000);
+	uid_t u;
+	gid_t g;
+
+	/* 0045: the node named, not a link's target */
+	plant("/md", "x");
+	lkl_sys_symlink("md", "/md-l");
+	is(lklfuse_setxattr("/md-l", "k", "v", 1, 0), -ENOTSUP, "metadata: a symlink's own attribute: ENOTSUP, for ._NAME");
+	is(raw_has("/md", "user.k"), 0, "metadata: and not its target's");
+
+	/* 0046: a fork already here, read and written at a position; a new one is ._NAME's */
+	is(lklfuse_setxattr("/md", XRSRC, "f", 1, 0), -ENOTSUP, "metadata: a new fork: ENOTSUP, for ._NAME");
+	lkl_sys_setxattr("/md", "user." XRSRC, "abcdef", 6, 0);
+	is(lklfuse_getxattr_at("/md", XRSRC, b, 3, 2) == 3 && !memcmp(b, "cde", 3), 1, "metadata: a stored fork is read at its position");
+	is(lklfuse_getxattr_at("/md", XRSRC, b, 3, 9), 0, "metadata: past its end, nothing");
+	is(lklfuse_setxattr_at("/md", XRSRC, "XY", 2, 0, 5), 0, "metadata: and written at one");
+	is(raw_is("/md", "user." XRSRC, "abcdeXY", 7), 1, "metadata: in place");
+	is(lklfuse_setxattr_at("/md", "k", "v", 1, 0, 1), -EINVAL, "metadata: any other attribute has no position");
+	is(lklfuse_setxattr_at("/md", XRSRC, big, 70000, 0, 7), -ENOSPC, "metadata: one that outgrows Linux by a part: ENOSPC");
+	is(raw_is("/md", "user." XRSRC, "abcdeXY", 7), 1, "metadata: and what was there stays");
+	is(lklfuse_setxattr_at("/md", XRSRC, big, 70000, 0, 0), -ENOTSUP, "metadata: written whole, it moves to ._NAME");
+	is(raw_has("/md", "user." XRSRC), 0, "metadata: and is here no more");
+	is(lklfuse_setxattr("/md", "k", "v", 1, 0), 0, "metadata: a small attribute is stored");
+	is(lklfuse_setxattr("/md", "k", "w", 1, XATTR_CREATE), -EEXIST, "metadata: XATTR_CREATE over it: EEXIST");
+	is(lklfuse_setxattr("/md", "k", big, 70000, 0), -ENOTSUP, "metadata: grown past Linux's limit it moves to ._NAME");
+	is(raw_has("/md", "user.k"), 0, "metadata: and is here no more either");
+
+	/* 0046: what ._NAME has */
+	plant_ad("/._md", fi_zero, "far", "fork", 4);
+	is(listed("/md", "far", 0) + listed("/md", XRSRC, 0), 2, "metadata: ._NAME's attribute and fork are listed");
+	is(listed("/md", XFI, 0), 0, "metadata: its all-zero Finder Info is not");
+	is(lklfuse_getxattr("/md", "far", b, sizeof(b)), -ENOTSUP, "metadata: get of one: ENOTSUP, for ._NAME");
+	is(lklfuse_setxattr("/md", "far", "v", 1, 0), -ENOTSUP, "metadata: set of one: the same");
+	is(lklfuse_removexattr("/md", "far"), -ENOTSUP, "metadata: remove of one: the same");
+	is(lklfuse_getxattr("/md", "none", b, sizeof(b)), -HOST_ENOATTR, "metadata: get of one neither has: ENOATTR");
+	lkl_sys_setxattr("/md", "user." XRSRC, "old", 3, 0);
+	is(lklfuse_getxattr("/md", XRSRC, b, sizeof(b)), -ENOTSUP, "metadata: with a fork in both, ._NAME's is read");
+	lkl_sys_removexattr("/md", "user." XRSRC);
+	memset(fork, 0, sizeof(fork));
+	memcpy(fork + 16, blank, sizeof(blank) - 1);
+	plant_ad("/._md", fi_new, "far", fork, sizeof(fork));
+	is(listed("/md", XRSRC, 0), 0, "metadata: the blank fork 10.9 puts in a new ._NAME is none");
+	is(listed("/md", XFI, 0), 1, "metadata: a Finder Info in ._NAME is listed");
+	plant("/._md", "no AppleDouble file at all, whatever its name says");
+	is(listed("/md", "", 1), 0, "metadata: a ._ file that is no AppleDouble file lists nothing");
+	plant("/._md", "\x00");
+	is(listed("/md", "", 1), 0, "metadata: nor does an empty one");
+	is(lklfuse_setxattr("/._md", XRSRC, "f", 1, 0), -ENOSPC, "metadata: a ._ file has no ._ file of its own");
+	lkl_sys_unlink("/._md");
+
+	/* 0047: a file open for writing whose attribute found no room says so at close */
+	is(lklfuse_create("/md-w", 0644, &w), 0, "metadata: a file being written");
+	is(lklfuse_flush("/md-w", &w), 0, "metadata: closes");
+	lkl_sys_setxattr("/md-w", "user." XRSRC, "abc", 3, 0);
+	is(lklfuse_setxattr_at("/md-w", XRSRC, big, 70000, 0, 1), -ENOSPC, "metadata: with a fork refused for want of room");
+	is(lklfuse_flush("/md-w", &w), -ENOSPC, "metadata: its close fails");
+	is(lklfuse_flush("/md-w", &w), 0, "metadata: once");
+	is(lklfuse_setxattr("/md-w", "k", "v", 1, XATTR_REPLACE), -HOST_ENOATTR, "metadata: a refusal by flags");
+	is(lklfuse_flush("/md-w", &w), 0, "metadata: is no reason to fail");
+	is(lklfuse_release("/md-w", &w), 0, "metadata: released");
+	is(lklfuse_wn, 0, "metadata: and forgotten");
+	is(lklfuse_open("/md", &r) == 0 && lklfuse_wn == 0 && lklfuse_release("/md", &r) == 0, 1, "metadata: a file read is not kept count of");
+
+	/* 0048: flags stored, and the lock */
+	is(lklfuse_chflags("/md", NULL, UF_IMMUTABLE | UF_NODUMP), 0, "metadata: chflags uchg,nodump");
+	is(lklfuse_darwin_getattr("/md", &a, NULL) == 0 && a.flags == (UF_IMMUTABLE | UF_NODUMP), 1, "metadata: getattr has both");
+	is(listed("/md", "org.mavergreen", 1), 0, "metadata: their attribute is not listed");
+	w.flags = O_WRONLY;
+	is(lklfuse_open("/md", &w), -EPERM, "metadata: locked: open to write: EPERM");
+	is(lklfuse_truncate("/md", 0, NULL), -EPERM, "metadata: locked: truncate: EPERM");
+	is(lklfuse_unlink("/md"), -EPERM, "metadata: locked: unlink: EPERM");
+	is(lklfuse_rename("/md", "/md2", 0), -EPERM, "metadata: locked: rename: EPERM");
+	is(lklfuse_rename("/md-w", "/md", 0), -EPERM, "metadata: locked: rename over it: EPERM");
+	is(lklfuse_link("/md", "/md2"), -EPERM, "metadata: locked: link: EPERM");
+	is(lklfuse_chmod("/md", 0600, NULL), -EPERM, "metadata: locked: chmod: EPERM");
+	is(lklfuse_setxattr("/md", "k", "v", 1, 0), -EPERM, "metadata: locked: setxattr: EPERM");
+	is(lklfuse_access("/md", W_OK), -EPERM, "metadata: locked: access to write: EPERM");
+	is(lklfuse_access("/md", R_OK), 0, "metadata: locked: access to read");
+	is(lklfuse_chflags("/md", NULL, UF_APPEND), -ENOTSUP, "metadata: an append-only flag: ENOTSUP");
+	is(lklfuse_chflags("/md", NULL, 0), 0, "metadata: unlocked");
+	is(raw_has("/md", "user.org.mavergreen.linuxfs.flags"), 0, "metadata: and its attribute gone");
+	lkl_sys_mkdir("/md-d", 0755);
+	plant("/md-d/f", "x");
+	is(lklfuse_chflags("/md-d", NULL, UF_IMMUTABLE), 0, "metadata: a folder locked");
+	is(lklfuse_mkdir("/md-d/n", 0755), -EPERM, "metadata: locked folder: mkdir in it: EPERM");
+	is(lklfuse_unlink("/md-d/f"), -EPERM, "metadata: locked folder: unlink in it: EPERM");
+	w.flags = O_WRONLY;
+	is(lklfuse_create("/md-d/n", 0644, &w), -EPERM, "metadata: locked folder: create in it: EPERM");
+	is(lklfuse_chflags("/md-d", NULL, 0), 0, "metadata: the folder unlocked");
+	is(lklfuse_chflags("/md", NULL, UF_HIDDEN) == 0 && lklfuse_getxattr("/md", XFI, b, 32) == 32 && b[8] == 0x40, 1,
+	   "metadata: hidden sets the Finder Info's invisible bit");
+	is(lklfuse_setxattr("/md", XFI, fi_new, 32, 0) == 0 && lklfuse_flags_of("/md", 0) == 0, 1, "metadata: and a Finder Info without it unhides");
+
+	/* 0049: ownership ignored */
+	lkl_sys_chown("/", 0, 0);
+	lklfuse.owner = "root";
+	lklfuse_set_owner();
+	test_ctx.uid = 501;
+	test_ctx.gid = 20;
+	test_ctx_set = 1;
+	is(lklfuse_chown("/md", 501, 20, NULL), 0, "metadata: a user's chown to himself, as shown already");
+	owner_of("/md", &u, &g);
+	is(u == 0 && g == 0, 1, "metadata: stores nothing");
+	is(lklfuse_chown("/md", 0, -1, NULL), -EPERM, "metadata: to root: EPERM");
+	is(lklfuse_chown("/md", 502, -1, NULL), -EPERM, "metadata: to another user: EPERM");
+	is(lklfuse_chown("/md", -1, 12345, NULL), -EPERM, "metadata: to a group not his: EPERM");
+	is(lklfuse_chmod("/md", 04711, NULL), -EACCES, "metadata: a user's chmod 4711: EACCES, which 10.9 passes on");
+	is(mode_of("/md") & 07777, 0711, "metadata: with the rest of the mode stored");
+	is(lklfuse_chmod("/md-d", 02755, NULL), 0, "metadata: a folder's setgid bit is stored");
+	lkl_sys_chmod("/md", 06755);
+	is(lklfuse_chmod("/md", 06755, NULL), 0, "metadata: a setuid bit already there stays");
+	w.flags = O_WRONLY;
+	is(lklfuse_open("/md", &w) == 0 && lklfuse_release("/md", &w) == 0 && (mode_of("/md") & 07777) == 0755, 1,
+	   "metadata: until a user opens the file to write");
+	lkl_sys_chmod("/md", 04755);
+	is(lklfuse_truncate("/md", 0, NULL) == 0 && (mode_of("/md") & 07777) == 0755, 1, "metadata: or truncates it");
+	test_ctx.uid = 0;
+	is(lklfuse_chmod("/md", 04755, NULL) == 0 && (mode_of("/md") & 07777) == 04755, 1, "metadata: root's chmod 4755 is stored");
+	is(lklfuse_chown("/md", 12, 34, NULL), 0, "metadata: and root's chown");
+	owner_of("/md", &u, &g);
+	is(u == 12 && g == 34, 1, "metadata: is stored too");
+	test_ctx_set = 0;
+	lklfuse.owner = NULL;
+	lklfuse_set_owner();
+	lkl_sys_unlink("/md"), lkl_sys_unlink("/md-l"), lkl_sys_unlink("/md-w"), lkl_sys_unlink("/md-d/f"), lkl_sys_rmdir("/md-d");
+	free(big);
+}
+
 static void xattr_tests(const char *dir)
 {
 	char *big;
 
 	xname_tests();
 	volume_scheme_tests();
-	/* the oversized write: HFS+ refused only with ENOSPC, so lklfuse says that too */
+	metadata_tests();
+	/* ENOTSUP: on it 10.9's kernel keeps the attribute in ._NAME itself */
 	big = calloc(1, 131072);
-	is(big && lklfuse_setxattr("/", "big", big, 131072, 0) == -ENOSPC, 1, "oversized: a 128 KiB setxattr: ENOSPC, HFS+'s refusal");
+	is(big && lklfuse_setxattr("/", "big", big, 131072, 0) == -ENOTSUP, 1, "oversized: a 128 KiB setxattr: ENOTSUP, so it goes to ._NAME");
 	free(big);
 	is(dir != NULL, 1, "xattr images: the directory of tests/lib/xattr-images.sh's images was given");
 	if (!dir)
@@ -1735,8 +1903,7 @@ void test_fuse_darwin_unset_feature_flag(struct fuse_conn_info *conn, uint64_t f
 }
 
 /*
- * case-sensitivity (patch 0014): macFUSE's libfuse, with the Darwin extensions off (lklfuse's portable
- * signatures), asks for FUSE_DARWIN_CAP_CASE_INSENSITIVE by default before init (do_init), so every volume read
+ * case-sensitivity (patch 0014): macFUSE's libfuse asks for FUSE_DARWIN_CAP_CASE_INSENSITIVE by default before init (do_init), so every volume read
  * case-insensitive (census: pathconf 0 on all six). lklfuse_init keeps it only with nocase, the CLI's for an APFS volume
  * case-insensitive as a whole. conn starts as do_init leaves it: the kernel's flags offered, libfuse's defaults wanted.
  */

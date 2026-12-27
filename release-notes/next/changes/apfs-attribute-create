@@ -1,0 +1,1 @@
+Setting an extended attribute that exists, with a program that asks for a new one, no longer turns an Apple File System volume read-only.
