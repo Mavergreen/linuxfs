@@ -1,0 +1,9 @@
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2545,5 +2545,5 @@
+ 			lo = mid + 1;
+ 	}
+-	for (; lo < h->n; lo++) {
++	for (; lo + 1 < h->n; lo++) {
+ 		struct lkl_linux_dirent64 *de = lklfuse_dirent_at(h->raw, h->ents[lo].at);
+ 		struct stat st = { 0, };
