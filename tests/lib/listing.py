@@ -15,7 +15,7 @@ anyone uses: on 10.9.5, link and unlink of one file on a macFUSE volume at the s
 kernel, and whoever looked into that folder after them, until a reboot.
 
   --label NAME     put before every check's name (default: none)
-  --seconds N      how long the listers and the changers run against each other (default 20)
+  --seconds N      how long the listers and the changers run against each other (default 120)
   --files N        untouched files in the big folder (default 4000)
   --listers N      programs listing at once (default 3)
   --rounds N       folders removed and copied while being listed (default 4)
@@ -306,6 +306,29 @@ def role_delete(d, stop, arg):
     return {'deleted': n}
 
 
+class Stuck(BaseException):
+    """Stop immediately without entering the affected filesystem again."""
+
+
+def wait_for_worker(p, seconds, ready_file=None):
+    now = getattr(time, 'monotonic', time.time)
+    deadline = now() + seconds
+    while p.poll() is None:
+        if ready_file and os.path.exists(ready_file):
+            return
+        if now() >= deadline:
+            raise Stuck('worker did not answer in %d seconds, discard the guest' % seconds)
+        time.sleep(0.01)
+
+
+def command(argv):
+    with tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(argv, stderr=err)
+        wait_for_worker(p, 1200)
+        err.seek(0)
+        return p.returncode, err.read(200).decode('utf-8', 'replace')
+
+
 class Others(object):
     """Other programs at work in a folder; stop() ends them and returns what each has to say."""
     def __init__(self):
@@ -318,19 +341,22 @@ class Others(object):
         f = os.path.join(self.tmp, 'arg%d' % len(self.kids))
         with open(f, 'w') as h:
             json.dump(arg, h)
-        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), '--role', role, d, stop, f], stdout=subprocess.PIPE)
-        self.kids.append((role, p))
-        while p.poll() is None and not os.path.exists('%s.ready%d' % (stop, p.pid)):
-            time.sleep(0.002)
+        output = tempfile.TemporaryFile()
+        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), '--role', role, d, stop, f], stdout=output)
+        self.kids.append((role, p, output))
+        wait_for_worker(p, 180, '%s.ready%d' % (stop, p.pid))
 
     def stop(self):
         """The listers first: whatever they list, the changers change until they are done."""
         said = {}
         touch(self.stopfile)
-        for role, p in sorted(self.kids, key=lambda k: k[0] == 'churn'):
+        for role, p, output in sorted(self.kids, key=lambda k: k[0] == 'churn'):
             if role == 'churn':
                 touch(self.stopfile + '.changers')
-            out = p.communicate()[0]
+            wait_for_worker(p, 300)
+            output.seek(0)
+            out = output.read()
+            output.close()
             said.setdefault(role, []).append(json.loads(out.decode()) if p.returncode == 0 else {'died': p.returncode})
         shutil.rmtree(self.tmp)
         self.died = [(role, s['died']) for role in said for s in said[role] if 'died' in s]
@@ -536,22 +562,21 @@ class Checks(object):
                 return o
             o = others(d, 'churn', most=600)
             # a file the changer deletes under cp makes cp complain and go on: what counts is the untouched ones
-            subprocess.Popen(['cp', '-R', d, to], stderr=subprocess.PIPE).communicate()
+            command(['cp', '-R', d, to])
             said = o.stop()
             lists += sum(s.get('lists', 0) for s in said['list'])
             copy = copy or wrong(os.listdir(to), keep, dots=False) or (o.died and 'a program died: %r' % o.died) or ''
             for gone, role, cmd in ((d, None, ['rm', '-rf', d]), (to, 'delete', ['find', to, '-delete'])):
                 o = others(gone, role)
-                p = subprocess.Popen(cmd, stderr=subprocess.PIPE)
-                err = p.communicate()[1].decode('utf-8', 'replace')
+                status, err = command(cmd)
                 said = o.stop()
                 lists += sum(s.get('lists', 0) for s in said['list'])
                 left = os.listdir(gone) if os.path.isdir(gone) else []
                 kept = [n for n in left if n in set(keep)]
                 why = 'a program died: %r' % o.died if o.died else ''
                 if cmd[0] == 'rm':
-                    if p.returncode or os.path.isdir(gone):
-                        why = why or 'exit %d, %d files left: %s' % (p.returncode, len(left), err[:200])
+                    if status or os.path.isdir(gone):
+                        why = why or 'exit %d, %d files left: %s' % (status, len(left), err[:200])
                     rm = rm or why
                 else:
                     # find may stop short of the folder itself over a file someone else deleted first
@@ -596,7 +621,7 @@ def main(argv):
             arg['keep'] = [str(n) for n in arg['keep']]
         print(json.dumps(globals()['role_' + argv[1]](argv[2], argv[3], arg)))
         return 0
-    opt = {'label': '', 'seconds': 20, 'files': 4000, 'listers': 3, 'rounds': 4, 'seed': 1, 'one-handle': False, 'only': None}
+    opt = {'label': '', 'seconds': 120, 'files': 4000, 'listers': 3, 'rounds': 4, 'seed': 1, 'one-handle': False, 'only': None}
     while argv and argv[0].startswith('--'):
         k = argv.pop(0)[2:]
         if k not in opt:
@@ -616,6 +641,9 @@ def main(argv):
 if __name__ == '__main__':
     try:
         sys.exit(main(sys.argv[1:]))
+    except Stuck as e:
+        print('# %s' % e)
+        sys.exit(124)
     except Exception:
         traceback.print_exc()
         sys.exit(2)

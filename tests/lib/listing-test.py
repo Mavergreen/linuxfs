@@ -5,6 +5,14 @@ import listing, races
 
 
 class Guards(unittest.TestCase):
+    def test_deadline_does_not_wait_for_a_stuck_worker(self):
+        class Stuck(object):
+            def poll(self):
+                return None
+        with self.assertRaises(listing.Stuck):
+            listing.wait_for_worker(Stuck(), 0)
+
+
     def test_workers_refuse_before_open(self):
         for module, argv in [(listing, ['--role', 'delete', 'D', 'S', 'ARG']),
                              (races, ['--run', 'D', 'link', 'M', '0', '1'])]:
