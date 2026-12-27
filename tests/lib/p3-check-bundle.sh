@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- checks, with Linux via build/linux-host.sh, the images a P3 bundle run left
+# platform: host-agnostic -- checks, with Linux via build/linux-host.sh, the images a P3 bundle run left
 #   usage: p3-check-bundle.sh DIR [BUNDLE]
 #          DIR is the run's results (out/ in it); BUNDLE, the bundle it ran, whose images/ the read-only images are
 #          compared with (default DIR, when it is the bundle itself). For every DIR/out/PART-FS[-WHAT].img.gz tests/p3-darwin.sh left, runs Linux's own checker
@@ -7,7 +7,7 @@
 #          may need replaying there, which Linux would do; it must not be corrupt). Prints TAP.
 set -u
 [ "$#" -eq 1 ] || [ "$#" -eq 2 ] || { echo "usage: p3-check-bundle.sh DIR [BUNDLE]" >&2; exit 2; }
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 D=$(cd "$1" && pwd)
 I=$(cd "${2:-$1}" && pwd)/images
 [ -f "$I/apfs.img.gz" ] && [ -f "$I/enc.img.gz" ] || { echo "p3-check-bundle.sh: no bundle images in $I (name the bundle: p3-check-bundle.sh DIR BUNDLE)" >&2; exit 2; }

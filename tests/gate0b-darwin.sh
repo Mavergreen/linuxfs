@@ -10,7 +10,7 @@
 #          GATE0B_BUNDLE=DIR runs from a bundle made by build/gate0b-bundle.sh, on a 10.9 host with
 #          no Linux beside it: images come gzipped from DIR/images, and each Linux check is instead
 #          a gzipped snapshot of the image in DIR/run-MODE/snapshots, named for what it must show,
-#          for tests/gate0b-check-bundle.sh to check later.
+#          for tests/lib/gate0b-check-bundle.sh to check later.
 set -u
 case "$(uname -s)" in Darwin) ;; *) echo "gate0b-darwin.sh: runs on the 10.9 box" >&2; exit 77 ;; esac
 # platform: upstream macFUSE 4.x (libfuse 2 only) may be installed too; lklfuse needs Mavergreen macFUSE's libfuse 3
@@ -34,6 +34,7 @@ step() {
   n=$((n + 1)); what=$1; shift
   if "$@" > "$WORK/step-$n.log" 2>&1; then echo "ok $n - $what"
   else echo "not ok $n - $what (see $WORK/step-$n.log)"; bad=1; fi
+  grep '^# busy; retry' "$WORK/step-$n.log"
 }
 linux() { sh "$ROOT/build/linux-host.sh" "$@"; }
 fstype() { case $1 in ntfs) echo ntfs3 ;; *) echo "$1" ;; esac; }

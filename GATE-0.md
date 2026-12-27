@@ -356,7 +356,7 @@ Run by the macfuse session on its 10.9.5 VM, which has Mavergreen macFUSE 5.5.0-
 Recaulk 20261120.2 and a hand-linked RecaulkKPI.kext. The VM has no Linux beside it, so the run
 used a bundle (`build/gate0b-bundle.sh`): the 10.9 lklfuse, its callback test, the test script
 and images made by Linux. Each Linux check is a gzipped snapshot, checked here afterwards by
-`tests/gate0b-check-bundle.sh`.
+`tests/lib/gate0b-check-bundle.sh`.
 
 **Bundle 2 (2026-11-21): PASS.** 84/84, on image files (42) and on `/dev/rdiskN` (42), in 206 s.
 No panic and no watchdog event. All 20 snapshots pass Linux's checkers.

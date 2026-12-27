@@ -1,6 +1,7 @@
 #!/bin/sh
 # platform: macOS-only -- linuxfs on 10.9 with Mavergreen macFUSE: CLI, root helper
 #   usage: sh p3-darwin.sh       (from the P3 bundle's directory; build/p3-bundle.sh makes it)
+#          or LINUXFS_P3_BUNDLE=DIR sh tests/p3-darwin.sh
 #          Part A, as the user: `linuxfs mount` of ext4, btrfs, xfs, NTFS and exFAT images; write, rename, symlink,
 #          hard link, chmod, xattr where the filesystem keeps them; files shown as the user's; unmount; remount and
 #          read back; --ro refuses writes; a second mount of the same image is refused. Part A2: APFS read-only,
@@ -8,9 +9,9 @@
 #          Part B, with sudo (skipped, 77, without it): the root helper installed and loaded; an attached disk made
 #          root-only, so the CLI must go through the helper; the boot partition refused; a busy unmount names its
 #          holder and `unmount --force` works.
-#          Images end in out/*.img.gz for tests/p3-check-bundle.sh (Linux fsck). Everything installed is removed.
+#          Images end in out/*.img.gz for tests/lib/p3-check-bundle.sh (Linux fsck). Everything installed is removed.
 set -u
-cd "$(dirname "$0")" || exit 1
+cd "${LINUXFS_P3_BUNDLE:-$(dirname "$0")}" || exit 1
 B=$PWD/bin W=$PWD/work O=$PWD/out
 rm -rf "$W" "$O"; mkdir -p "$W" "$O"
 export LINUXFS_LKLFUSE=$B/lklfuse LINUXFS_PROBE=$B/linuxfs-probe LINUXFS_OPEN=$B/linuxfs-open
