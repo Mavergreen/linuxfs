@@ -109,6 +109,19 @@ jobs:
           if-no-files-found: error
           path: ${{ runner.temp }}/up/*.img.gz
 
+      # spec: tests/lib/linux-side.sh -- what Linux makes for the 10.9 suites, which the suites job's guest, with no Linux beside it, takes
+      - name: What the 10.9 suites have Linux make, in the build container
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/linux-made"
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/linux-side.sh pack "$RUNNER_TEMP/linux-made"
+          du -sh "$RUNNER_TEMP/linux-made"/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linuxfs-suites-linux-made
+          if-no-files-found: error
+          path: ${{ runner.temp }}/linux-made
+
   on-mavericks-erase:
     name: Erase matrix and Disk Utility + MIP on Mac OS X 10.9 (mavericks-vm)
     needs: [images]
@@ -131,6 +144,8 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: Mavergreen/shipyard/.github/actions/install@v1
+      # spec: tests/lib/evidence.sh -- what each test printed and how it ended, for release.yml's gate-record job
+      - run: sh tests/lib/evidence.sh start erase suite-evidence
       - uses: actions/download-artifact@v8
         with: { name: "${{ inputs.artifact }}", path: dist }
       - uses: actions/download-artifact@v8
@@ -173,8 +188,14 @@ jobs:
             test -f /usr/share/mip/Bundles/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility || { echo "LinuxFSDiskUtility.bundle missing from /usr/share/mip/Bundles"; exit 1; }
             # spec: tests/lib/tcc-grant.sh -- System Events needs assistive access for the Disk Utility clicks
             sh tests/lib/tcc-grant.sh "Disk Utility GUI checks will fail on AX"
-            status=0; sh tests/erase-mavericks.sh "$LINUXFS_VERSION" images-after || status=$?
+            status=0; sh tests/lib/evidence.sh run suite-evidence tests/erase-mavericks.sh "$LINUXFS_VERSION" images-after || status=$?
             [ "$status" -eq 0 ] || { echo "tests/erase-mavericks.sh exited $status (77 is a skip, a failure here)"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: suite-evidence-erase-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: suite-evidence
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -235,6 +256,8 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: Mavergreen/shipyard/.github/actions/install@v1
+      # spec: tests/lib/evidence.sh -- what each test printed and how it ended, for release.yml's gate-record job
+      - run: sh tests/lib/evidence.sh start "${{ matrix.part }}" suite-evidence
       - uses: actions/download-artifact@v8
         with: { name: "${{ inputs.artifact }}", path: dist }
       - uses: actions/download-artifact@v8
@@ -278,8 +301,14 @@ jobs:
             fi
             # spec: tests/smoke-mavericks.sh header -- over ssh, as the guest's user: the smoke goes through guest-macosx-aqua for what needs the console session, and
             #       ends with the before-login checks (it logs the console user out and does not bring the session back); LINUXFS_SMOKE_PART says which part
-            status=0; sh tests/smoke-mavericks.sh "$LINUXFS_VERSION" images images-after || status=$?
+            status=0; sh tests/lib/evidence.sh run suite-evidence tests/smoke-mavericks.sh "$LINUXFS_VERSION" images images-after || status=$?
             [ "$status" -eq 0 ] || { echo "tests/smoke-mavericks.sh exited $status (77 is a skip, a failure here)"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: suite-evidence-${{ matrix.part }}-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: suite-evidence
       # spec: Mavergreen/mavericks-vm README -- copyback: true copies the workspace back after run, failure included, so the guest's
       #       screenshots and system.log arrive in images-after, and the census's records in images-after/parity; each part's under its own name
       - uses: actions/upload-artifact@v7
@@ -310,6 +339,8 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: Mavergreen/shipyard/.github/actions/install@v1
+      # spec: tests/lib/evidence.sh -- what each test printed and how it ended, for release.yml's gate-record job
+      - run: sh tests/lib/evidence.sh start fsck suite-evidence
       # spec: tests/smoke-mavericks.sh part_returns -- every part's images, each part's in its own directory, then gathered into one: a name
       #       two parts returned would have one overwrite the other unseen (merge-multiple), so it fails here instead
       - uses: actions/download-artifact@v8
@@ -329,6 +360,7 @@ jobs:
       #       uni-fat32 directory), as Linux reads them, one hex line per name; then the shell's two names (NFC caf\xc3\xa9,
       #       NFD nai\xcc\x88ve) must be there as their NFC, the form patch 0012 gives vfat and exfat
       - name: The FAT32 control's names are NFC, the form linuxfs gives vfat and exfat
+        shell: sh tests/lib/evidence.sh run suite-evidence step:fat32-names bash -e {0}
         run: |
           set +e
           d="$RUNNER_TEMP/after" t="$RUNNER_TEMP/check-names.out"
@@ -352,6 +384,7 @@ jobs:
       - name: e2fsck -fn, btrfs check, xfs_repair -n, ntfsfix -n, fsck.exfat -n, fsck.f2fs --dry-run and apfsck, and ext4's names, in the build container
         # platform: a step's default if: is success(), false once a step before it failed (the FAT32 one above): !cancelled() still checks every image
         if: ${{ !cancelled() }}
+        shell: sh tests/lib/evidence.sh run suite-evidence step:fsck bash -e {0}
         run: |
           set -eu
           d="$RUNNER_TEMP/after"
@@ -400,6 +433,7 @@ jobs:
       #       writes one, and xfs_repair -n is clean afterwards
       - name: This Linux kernel mounts the XFS volumes the guest erased
         if: ${{ !cancelled() }}
+        shell: sh tests/lib/evidence.sh run suite-evidence step:xfs-kernel-mount bash -e {0}
         run: |
           set -eu
           d="$RUNNER_TEMP/after" rc=0
@@ -413,6 +447,12 @@ jobs:
             rm -f "$f"
           done
           exit $rc
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: suite-evidence-fsck-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: suite-evidence
 
   # spec: tests/data-integrity.sh -- one guest a mount path, since each path's macFUSE options are set in other code (cli/linuxfs,
   #       tools/fsrules.c): cli, da, login. login ends the console session, so nothing follows it in its guest
@@ -442,6 +482,8 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: Mavergreen/shipyard/.github/actions/install@v1
+      # spec: tests/lib/evidence.sh -- what each test printed and how it ended, for release.yml's gate-record job
+      - run: sh tests/lib/evidence.sh start "integrity-${{ matrix.path }}" suite-evidence
       - uses: actions/download-artifact@v8
         with: { name: "${{ inputs.artifact }}", path: dist }
       - uses: actions/download-artifact@v8
@@ -476,10 +518,16 @@ jobs:
             sh tests/lib/mip-install.sh deps/MIP.dmg || exit 1
             # spec: Mavergreen/mavericks-vm README.md "guest-macosx-aqua" -- as the on-mavericks job installs it
             /usr/local/bin/guest-macosx-aqua sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
-            status=0; sh tests/data-integrity.sh --path "$INTEGRITY_PATH" images integrity-after || status=$?
+            status=0; sh tests/lib/evidence.sh run suite-evidence tests/data-integrity.sh --path "$INTEGRITY_PATH" images integrity-after || status=$?
             [ "$status" -eq 0 ] || { echo "tests/data-integrity.sh exited $status (77 is a skip, a failure here)"; exit 1; }
             # spec: tests/mount-names.sh -- names the Mac spells its own way, on the CLI's mounts and on DiskArbitration's
-            case $INTEGRITY_PATH in cli|da) sh tests/mount-names.sh "$INTEGRITY_PATH" || { echo "tests/mount-names.sh exited $? (77 is a skip, a failure here)"; exit 1; } ;; esac
+            case $INTEGRITY_PATH in cli|da) sh tests/lib/evidence.sh run suite-evidence tests/mount-names.sh "$INTEGRITY_PATH" || { echo "tests/mount-names.sh exited $? (77 is a skip, a failure here)"; exit 1; } ;; esac
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: suite-evidence-integrity-${{ matrix.path }}-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: suite-evidence
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -501,11 +549,14 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - uses: Mavergreen/shipyard/.github/actions/install@v1
+      # spec: tests/lib/evidence.sh -- what each test printed and how it ended, for release.yml's gate-record job
+      - run: sh tests/lib/evidence.sh start integrity-linux suite-evidence
       - uses: actions/download-artifact@v8
         with: { pattern: "linuxfs-integrity-*", path: "${{ runner.temp }}/integrity", merge-multiple: true }
       - uses: actions/download-artifact@v8
         with: { name: linuxfs-linux-lklfuse, path: "${{ runner.temp }}/lkl" }
       - name: Every file the guest wrote, read by Linux
+        shell: sh tests/lib/evidence.sh run suite-evidence step:integrity-read bash -e {0}
         run: |
           set -eu
           d="$RUNNER_TEMP/integrity" kernel='' lkl='apfs-cli apfs-da apfs-login' rc=0
@@ -524,6 +575,7 @@ jobs:
           exit $rc
       - name: Linux's own fsck on each image
         if: ${{ !cancelled() }}
+        shell: sh tests/lib/evidence.sh run suite-evidence step:integrity-fsck bash -e {0}
         run: |
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh -c '
             rc=0
@@ -535,3 +587,142 @@ jobs:
               rm -f "$1/one.img"
             done
             exit $rc' _ "$RUNNER_TEMP/integrity"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: suite-evidence-integrity-linux-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: suite-evidence
+
+  # spec: tests/SUITE -- the suites only a Mac can run, on a 10.9 where linuxfs is not installed (tests/mountd-test.sh serve_da_real and
+  #       tests/p3-darwin.sh need that) and Recaulk, macFUSE and clang22 are. The guest has no Linux and no docker: what Linux makes
+  #       comes from the images job, what a build makes from release.yml's build job, and what Linux checks afterwards the
+  #       suites-linux job does. suites is every test tests/SUITE lists for it; suites-mounts mounts through macFUSE
+  on-mavericks-suites:
+    name: The 10.9 suites, strictly, on Mac OS X 10.9 (mavericks-vm, ${{ matrix.part }})
+    needs: [images]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [suites, suites-mounts]
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # platform: GitHub withholds organization secrets from a fork's pull request, so its run cannot reach the VM.
+      #           That cannot verify the change, which is a failure (never a pass), but it fails first and says why.
+      - name: The 10.9 VM key
+        env:
+          HAS_KEY: ${{ secrets.MAVERICKS_VM_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::error::No MAVERICKS_VM_KEY: GitHub gives a fork's pull request no organization secrets, so this run cannot reach the 10.9 VM and cannot verify the change. A maintainer pushes the branch to this repository to run it here."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      # spec: tests/lib/evidence.sh -- what each test printed and how it ended, for release.yml's gate-record job
+      - run: sh tests/lib/evidence.sh start "${{ matrix.part }}" suite-evidence
+      - uses: actions/download-artifact@v8
+        with: { name: linuxfs-suites-build, path: suites-build }
+      - uses: actions/download-artifact@v8
+        with: { name: linuxfs-suites-linux-made, path: linux-made }
+      # spec: mavergreen-conventions SKILL.md "shipyard: consume its facilities" -- the guest has no git and no Command Line Tools: shipyard's scripts, the
+      #       pinned clang22 with all it requires, and the 10.9 SDK go in with the workspace
+      - name: The pinned macFUSE, its Recaulk, clang22, the 10.9 SDK and shipyard's scripts
+        run: |
+          set -eu
+          tar -xzf suites-build/suites-build.tar.gz
+          mf="$(tr -d '[:space:]' < components/macfuse/version)" cl="$(tr -d '[:space:]' < components/clang22/version)"
+          . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+          shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
+          rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf" "clang22@$cl"
+          MAVERICKS_SDK_CACHE="$PWD/deps/mavericks-sdk" sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64
+          cp -R "$SHIPYARD_SCRIPTS" .shipyard-scripts
+      - uses: Mavergreen/mavericks-vm@v1
+        env:
+          SUITE_PART: ${{ matrix.part }}
+          LINUXFS_DISPOSABLE_GUEST: '1'
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          aqua-session: 'true'
+          copyback: 'true'
+          debug-on-error: true
+          envs: 'SUITE_PART LINUXFS_DISPOSABLE_GUEST'
+          run: |
+            sw_vers
+            sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
+            sh deps/install.sh || exit 1
+            [ ! -e /System/Library/Filesystems/macfuse_ext4.fs ] || { echo "linuxfs is installed, and these suites need a Mac without it"; exit 1; }
+            W=$PWD E=$PWD/suite-evidence
+            export SHIPYARD_SCRIPTS="$W/.shipyard-scripts" MAVERICKS_SDK_CACHE="$W/deps/mavericks-sdk" MAVERICKS_TEST_JOBS=1
+            C=/usr/local/mavergreen/clang22/bin
+            export LIPO=$C/llvm-lipo OTOOL=$C/llvm-otool NM=$C/llvm-nm STRINGS=$C/llvm-strings
+            export LINUXFS_LINUX_MADE="$W/linux-made" LINUXFS_LINUX_LATER="$W/linux-later" GATE0_DARWIN_OUT="$W/built" LINUXFS_LKL_TOOLS="$W/lkl-tools"
+            export LINUXFS_FS_TEST_CHECKERS="$W/built" LINUXFS_NTFS_TEST_MKNTFS="$W/built/mkntfs" LINUXFS_XFS_TEST_MKFS="$W/built/mkfs.xfs"
+            rc=0
+            case $SUITE_PART in
+            suites) sh tests/lib/evidence.sh suite "$E" sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host || rc=1 ;;
+            suites-mounts)
+              for d in file rdisk; do
+                GATE0B_BUNDLE="$W/gate0b" GATE0_DEVICE=$d sh tests/lib/evidence.sh run "$E" tests/gate0b-darwin.sh || rc=1
+              done
+              LINUXFS_P3_BUNDLE="$W/p3" sh tests/lib/evidence.sh run "$E" tests/p3-darwin.sh || rc=1 ;;
+            esac
+            exit $rc
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: suite-evidence-${{ matrix.part }}-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: suite-evidence
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linuxfs-suites-after-${{ matrix.part }}
+          if-no-files-found: error
+          path: |
+            linux-later/**
+            gate0b/README
+            gate0b/run-*/*.log
+            gate0b/run-*/snapshots/*
+            p3/images/apfs.img.gz
+            p3/images/enc.img.gz
+            p3/out/**
+
+  # spec: tests/lib/linux-side.sh later -- the verdicts of Linux's own checkers that the suites job's guest put off
+  suites-linux:
+    name: Linux checks what the 10.9 suites wrote
+    needs: [on-mavericks-suites]
+    if: ${{ !cancelled() && needs.on-mavericks-suites.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      # spec: tests/lib/evidence.sh -- what each test printed and how it ended, for release.yml's gate-record job
+      - run: sh tests/lib/evidence.sh start suites-linux suite-evidence
+      - uses: actions/download-artifact@v8
+        with: { pattern: "linuxfs-suites-after-*", path: "${{ runner.temp }}/suites-after", merge-multiple: true }
+      - name: ntfsfix -n, xfs_repair -n and the Mac's attributes, on what the formatters and lklfuse wrote
+        shell: sh tests/lib/evidence.sh run suite-evidence step:linux-side bash -e {0}
+        run: LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/linux-side.sh later "$RUNNER_TEMP/suites-after/linux-later"
+      - name: Gate 0b's snapshots
+        if: ${{ !cancelled() }}
+        shell: sh tests/lib/evidence.sh run suite-evidence step:gate0b-images bash -e {0}
+        run: LINUX_HOST_SHARE="$HOME" sh tests/lib/gate0b-check-bundle.sh "$RUNNER_TEMP/suites-after/gate0b"
+      - name: P3's images
+        if: ${{ !cancelled() }}
+        shell: sh tests/lib/evidence.sh run suite-evidence step:p3-images bash -e {0}
+        run: LINUX_HOST_SHARE="$HOME" sh tests/lib/p3-check-bundle.sh "$RUNNER_TEMP/suites-after/p3"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: suite-evidence-suites-linux-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: suite-evidence

@@ -182,11 +182,22 @@ jobs:
 
       # spec: build/linux-host/Dockerfile -- the suites that need Linux's mkfs and fsck tools, kbuild and FUSE run in the
       #       build container, with /dev/fuse (gate0b-linux.sh mounts through lklfuse); one file at a time, because
-      #       gate0-linux.sh and gate0b-linux.sh share the container's LKL build and images
+      #       gate0-linux.sh and gate0b-linux.sh share the container's LKL build and images. tests/lib/evidence.sh gives
+      #       shipyard's run-repo-tests.sh the tests tests/SUITE lists for this job, and keeps what each printed
       - name: Run the repo's tests
         env:
           LINUX_HOST_FUSE: 1
-        run: sh build/linux-host.sh env MAVERICKS_TEST_JOBS=1 sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"
+        run: |
+          set -eu
+          sh tests/lib/evidence.sh start build "$RUNNER_TEMP/suite-evidence"
+          sh build/linux-host.sh env MAVERICKS_TEST_JOBS=1 sh tests/lib/evidence.sh suite "$RUNNER_TEMP/suite-evidence" \
+            sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: suite-evidence-build-a${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/suite-evidence
 
       # spec: tests/lib/integrity-linux.sh -- the Linux lklfuse the tests above built (tests/gate0-linux.sh) reads APFS for on-mavericks.yml's
       #       integrity-linux job
@@ -197,6 +208,24 @@ jobs:
           name: linuxfs-linux-lklfuse
           if-no-files-found: error
           path: ${{ runner.temp }}/lklfuse
+
+      # spec: .github/workflows/on-mavericks.yml on-mavericks-suites -- what a build makes for the 10.9 suites: LKL's own programs and headers, lklfuse, the
+      #       formatters and checkers, the patched tools/lkl, and the Gate 0b and P3 bundles with their images. One tar, since an artifact drops modes
+      - name: What the 10.9 suites need built
+        run: |
+          set -eu
+          o="$RUNNER_TEMP/suites-build"; mkdir -p "$o"
+          export GATE0_DARWIN_OUT="$MAVERICKS_BUILD_ROOT/built"
+          sh build/gate0b-bundle.sh "$o/gate0b"
+          sh build/p3-bundle.sh "$GATE0_DARWIN_OUT" "$o/p3"
+          sh build/linux-host.sh cp -R /work/gate0-linux/out/src/tools/lkl "$o/lkl-tools"
+          tar -czf "$RUNNER_TEMP/suites-build.tar.gz" --exclude='built/*.a' -C "$MAVERICKS_BUILD_ROOT" built -C "$o" gate0b p3 lkl-tools
+          ls -l "$RUNNER_TEMP/suites-build.tar.gz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linuxfs-suites-build
+          if-no-files-found: error
+          path: ${{ runner.temp }}/suites-build.tar.gz
 
       # platform: a FUSE mount the container is refused leaves its reason in the host's kernel log (an AppArmor denial,
       #           say), which the container cannot read
@@ -275,6 +304,62 @@ jobs:
     secrets:
       MAVERICKS_VM_KEY: ${{ secrets.MAVERICKS_VM_KEY }}
 
+  # spec: tests/lib/suite.py record -- one record of this run for this commit: each test of tests/SUITE, where it ran and what it counted. It passes only
+  #       when all of them ran and nothing failed, was skipped, left to do or tried again; a job may run again only when it died before its first
+  #       test. The gate tier's jobs, when they come, add their evidence, their lines in tests/SUITE and --tier gate
+  gate-record:
+    name: The gate record, of every test in tests/SUITE
+    needs: [version-check, build, on-mavericks]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'renovate/')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with: { pattern: "suite-evidence-*", path: "${{ runner.temp }}/evidence" }
+      # spec: tests/lib/run-attempts.sh -- GitHub's own list of what ran more than once, for a job whose evidence was lost
+      - name: Every attempt of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh tests/lib/run-attempts.sh "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$RUNNER_TEMP/gate/attempts"
+      - name: The record, or why there is none that passes
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -eu
+          printf '%s\n' "$NEEDS" > "$RUNNER_TEMP/needs.json"
+          python3 tests/lib/suite.py record --root . --evidence "$RUNNER_TEMP/evidence" --out "$RUNNER_TEMP/gate/gate-record.json" \
+            --sha "$GITHUB_SHA" --shipyard "${SHIPYARD_VERSION:?install@v1 named no shipyard release}" \
+            --macfuse "$(tr -d '[:space:]' < components/macfuse/version)" --needs "$RUNNER_TEMP/needs.json" --attempts "$RUNNER_TEMP/gate/attempts"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: gate-record
+          overwrite: true
+          if-no-files-found: error
+          path: ${{ runner.temp }}/gate
+
+  # spec: tests/lib/suite.py verify -- what publish waits for: the record, fetched back, is of this commit, shipyard and macFUSE, and passed
+  gate-check:
+    name: This commit has a gate record that passed
+    needs: [gate-record]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'renovate/')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with: { name: gate-record, path: "${{ runner.temp }}/gate" }
+      - run: |
+          python3 tests/lib/suite.py verify --record "$RUNNER_TEMP/gate/gate-record.json" --sha "$GITHUB_SHA" \
+            --shipyard "${SHIPYARD_VERSION:?install@v1 named no shipyard release}" --macfuse "$(tr -d '[:space:]' < components/macfuse/version)"
+
   scan:
     needs: [build]
     if: always() && needs.build.outputs.publish == 'yes'
@@ -284,7 +369,7 @@ jobs:
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
   publish:
-    needs: [version-check, build, on-mavericks, scan]
+    needs: [version-check, build, on-mavericks, gate-record, gate-check, scan]
     if: needs.version-check.outputs.publish == 'yes'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
@@ -304,7 +389,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, build, on-mavericks, scan, publish, retry]
+    needs: [version-check, build, on-mavericks, gate-record, gate-check, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1

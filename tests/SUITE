@@ -1,0 +1,69 @@
+# Every test, and where it runs. tests/suite-test.sh fails for one that is not here, or whose line is stale; the gate record
+# (tests/lib/suite.py record), which publishing needs, is refused unless each ran in each of its jobs and all of it passed.
+#
+#   TEST LAYER TIER JOB...    TEST is a file, or step:NAME, a workflow step that tests/lib/evidence.sh runs
+#     LAYER  linux, the build container or runner; linux-fuse, the same with /dev/fuse; guest, Mac OS X 10.9
+#     TIER   push, every push; gate, before a release too
+#     JOB    a job, by the name it gives tests/lib/evidence.sh start
+#   TEST hand REASON          only a person runs it
+#   allow RETRY NUMBER        how many a run may have; tests/lib/suite.py RETRIES knows each by its line
+
+# platform: hdiutil on 10.9 -- "no mountable file systems" on HFS+ too: 0, 0, 0 and 1 of them in four full runs of 2026-12
+allow attach-stall 1
+
+tests/agent-test.sh                   guest      push suites
+tests/apfs-fixtures-linux.sh          linux-fuse push build
+tests/apfs-fixtures-race-linux.sh     linux-fuse push build
+tests/apfs-label-linux.sh             linux      push build
+tests/apfs-unlock-test.sh             guest      push suites
+tests/apfs-xattr-flags-linux.sh       linux      push build
+tests/boot-darwin.sh                  guest      push suites
+tests/cli-test.sh                     linux      push build
+tests/data-integrity-coverage-test.sh linux      push build
+tests/data-integrity.sh               guest      push integrity-cli integrity-da integrity-login
+tests/derive-upstream-version-test.sh linux      push build
+tests/elf2macho-test.sh               linux      push build
+tests/erase-mavericks.sh              guest      push erase
+tests/erase-usb-detect-test.sh        linux      push build
+tests/fetch-lkl-test.sh               linux      push build
+tests/formatters-test.sh              linux      push build
+tests/fs-test.sh                      guest      push suites
+tests/fsrules-test.sh                 linux      push build
+tests/fstab-test.sh                   linux      push build
+tests/gate-record-test.sh             linux      push build
+tests/gate0-darwin.sh                 hand its steps run on a Mac and in Linux by turns, through docker, so only a 10.9 box with docker runs it whole
+tests/gate0-linux.sh                  linux      push build
+tests/gate0b-darwin.sh                guest      push suites-mounts
+tests/gate0b-linux.sh                 linux-fuse push build
+tests/graft-apfs-test.sh              linux      push build
+tests/helper-test.sh                  guest      push suites
+tests/host-ops-test.sh                guest      push suites
+tests/lklfuse-f2fs-big-linux.sh       linux-fuse push build
+tests/lklfuse-gone-linux.sh           linux-fuse push build
+tests/lklfuse-ops-darwin.sh           guest      push suites
+tests/lklfuse-sigterm-darwin.sh       guest      push suites
+tests/login-lock-darwin.sh            guest      push suites
+tests/media-darwin-test.sh            guest      push suites
+tests/media-formatter-test.sh         linux      push build
+tests/media-test.sh                   linux      push build
+tests/mip-diskutility-test.sh         guest      push suites
+tests/mount-names.sh                  guest      push integrity-cli integrity-da
+tests/mountd-test.sh                  guest      push suites
+tests/ntfs-format-test.sh             guest      push suites
+tests/p3-darwin.sh                    guest      push suites-mounts
+tests/package-test.sh                 linux      push build
+tests/parity-test.sh                  linux      push build
+tests/probe-test.sh                   linux      push build
+tests/smoke-mavericks.sh              guest      push smoke census-a census-b
+tests/suite-test.sh                   linux      push build
+tests/volicon-test.sh                 guest      push suites
+tests/wipe-test.sh                    linux      push build
+tests/xfs-format-test.sh              guest      push suites
+step:fat32-names                      linux      push fsck
+step:fsck                             linux      push fsck
+step:xfs-kernel-mount                 linux      push fsck
+step:integrity-read                   linux-fuse push integrity-linux
+step:integrity-fsck                   linux      push integrity-linux
+step:linux-side                       linux      push suites-linux
+step:gate0b-images                    linux      push suites-linux
+step:p3-images                        linux      push suites-linux
