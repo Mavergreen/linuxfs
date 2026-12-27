@@ -1,5 +1,7 @@
 /* Read-only integration driver; never use its exit status to authorize a write. */
-#include "media-darwin.h"
+/* spec: tools/media-darwin.c media_darwin_open_formatter -- mounts= is what it asks, mount_overlap with 0; media_darwin_mount_overlap says unknown
+ * whenever a journaled HFS+ volume is mounted, as the startup volume is */
+#include "media-darwin.c"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -12,7 +14,7 @@ int main(int argc, char **argv)
 		int fd = open(argv[i], O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
 		enum media_overlap result = MEDIA_UNKNOWN, layout = MEDIA_UNKNOWN;
 		if (fd >= 0) {
-			result = media_darwin_mount_overlap(fd, argv[i]);
+			result = mount_overlap(fd, argv[i], 0);
 			layout = media_darwin_slice_layout(fd, argv[i]);
 			close(fd);
 		}

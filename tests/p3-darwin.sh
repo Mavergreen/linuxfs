@@ -4,8 +4,8 @@
 #          or LINUXFS_P3_BUNDLE=DIR sh tests/p3-darwin.sh
 #          Part A, as the user: `linuxfs mount` of ext4, btrfs, xfs, NTFS and exFAT images; write, rename, symlink,
 #          hard link, chmod, xattr where the filesystem keeps them; files shown as the user's; unmount; remount and
-#          read back; --ro refuses writes; a second mount of the same image is refused. Part A2: APFS read-only,
-#          and APFSWrite. Part A3: encrypted APFS that macOS made, through --password-stdin, checked file by file.
+#          read back; --ro refuses writes; a second mount of the same image is refused. Part A2: APFS, read-only
+#          and by default writable. Part A3: encrypted APFS that macOS made, through --password-stdin, checked file by file.
 #          Part B, with sudo (skipped, 77, without it): the root helper installed and loaded; an attached disk made
 #          root-only, so the CLI must go through the helper; the boot partition refused; a busy unmount names its
 #          holder and `unmount --force` works.
@@ -104,25 +104,31 @@ for i in ext4 btrfs xfs ntfs exfat; do
   gzip -c "$img" > "$O/a-$i.img.gz"
 done
 
-echo "# Part A2: APFS, read-only, on an image Linux filled"
+echo "# Part A2: APFS, on an image Linux filled"
 img=$W/apfs.img
-[ "$("$B/linuxfs-probe" "$img")" = "apfs	linuxfs" ]; ok $? "apfs: probed as APFS, named by its volume"
-mnt=$($L mount "$img" 2> "$W/apfs.mount.err"); rc=$?
-[ $rc -eq 0 ] && mounted "$mnt"; ok $? "apfs: linuxfs mount -> '$mnt' ($(tr '\n' ' ' < "$W/apfs.mount.err"))"
+# spec: tools/probe.c -- TYPE, LABEL, FUSION, FLAGS: mkapfs makes a case-insensitive volume, so the flag nocase
+said=$("$B/linuxfs-probe" "$img"); [ "$said" = "apfs	linuxfs		nocase" ]; ok $? "apfs: probed as APFS, named by its volume, case-insensitive ($said)"
+mnt=$($L mount --ro "$img" 2> "$W/apfs.mount.err"); rc=$?
+[ $rc -eq 0 ] && mounted "$mnt"; ok $? "apfs: linuxfs mount --ro -> '$mnt' ($(tr '\n' ' ' < "$W/apfs.mount.err"))"
 if [ $rc -eq 0 ]; then
   [ "$(cat "$mnt/hello.txt")" = "hello apfs" ] && [ "$(cat "$mnt/d/f50")" = 50 ]; ok $? "apfs: files read back"
   [ "$(ls "$mnt/d" | wc -l | tr -d ' ')" = 50 ]; ok $? "apfs: the directory lists all 50 entries"
-  ( echo x > "$mnt/c.txt" ) 2>/dev/null; [ $? -ne 0 ]; ok $? "apfs: mounted read-only without asking; a write is refused"
+  ( echo x > "$mnt/c.txt" ) 2>/dev/null; [ $? -ne 0 ]; ok $? "apfs: mounted --ro, a write is refused"
   $L status | grep -F "$mnt" | grep -q "ro\$"; ok $? "apfs: status says ro"
   $L unmount "$mnt"; ok $? "apfs: linuxfs unmount"
 fi
+defaults write "$LINUXFS_DOMAIN" APFSWrite -bool false
+mnt=$($L mount "$img" 2> "$W/apfsoff.err"); rc=$?
+[ $rc -eq 0 ] && ! ( echo x > "$mnt/c.txt" ) 2>/dev/null && $L status | grep -F "$mnt" | grep -q "ro\$"
+ok $? "apfs, APFSWrite off: mounted read-only without asking ($(tr '\n' ' ' < "$W/apfsoff.err"))"
+[ $rc -ne 0 ] || $L unmount "$mnt"; ok $? "apfs, APFSWrite off: linuxfs unmount"
+defaults delete "$LINUXFS_DOMAIN" APFSWrite
 gzip -c "$img" > "$O/a-apfs.img.gz"
 # spec: cli/linuxfs --
-#       APFSWrite on: experimental writing, through the driver's readwrite; Linux's apfsck judges the result
+#       pref_default: APFSWrite is on unless it was turned off: experimental writing, through the driver's readwrite; Linux's apfsck judges the result
 cp "$img" "$W/apfsrw.img"; img=$W/apfsrw.img
-defaults write dev.mavergreen.linuxfs APFSWrite -bool true
 mnt=$($L mount "$img" 2> "$W/apfsrw.err"); rc=$?
-[ $rc -eq 0 ] && grep -qi experimental "$W/apfsrw.err"; ok $? "apfs, APFSWrite on: mounts, warning it is experimental"
+[ $rc -eq 0 ] && grep -qi experimental "$W/apfsrw.err"; ok $? "apfs, with no preference set: mounts writable, warning it is experimental"
 if [ $rc -eq 0 ]; then
   echo "written on 10.9" > "$mnt/new.txt" && mkdir "$mnt/nd" && mv "$mnt/hello.txt" "$mnt/nd/moved.txt"; ok $? "apfs: write, mkdir, rename"
   $L unmount "$mnt"; ok $? "apfs: unmount after writing"
@@ -130,7 +136,6 @@ if [ $rc -eq 0 ]; then
   ok $? "apfs: what was written reads back"
   $L unmount "$mnt" > /dev/null 2>&1
 fi
-defaults delete dev.mavergreen.linuxfs APFSWrite
 gzip -c "$img" > "$O/a-apfsrw.img.gz"
 
 echo "# Part A3: encrypted APFS that macOS 27 made (volume Secret, password linuxfs-test, hint test; and Plain)"
@@ -173,8 +178,10 @@ else
   [ ! -r "/dev/r${dev#/dev/}" ]; ok $? "$dev is root-only now, like a real disk"
   [ "$("$B/linuxfs-open" --probe "$dev")" = "$(printf 'ext4\tmy data')" ]; ok $? "the helper probes it for the user"
   $L list | grep -q "^$dev	ext4	my data	-\$"; ok $? "linuxfs list shows it, through the helper"
-  mnt=$($L mount "$dev" 2> "$W/b.err"); rc=$?
-  [ $rc -eq 0 ] && mounted "$mnt"; ok $? "linuxfs mount $dev goes through the helper -> '$mnt' ($(tr '\n' ' ' < "$W/b.err"))"
+  # spec: cli/linuxfs mount_device -- a person's mount of a device goes to DiskArbitration, which needs linuxfs's bundles, and none are
+  #       installed here (the smoke has them); LINUXFS_DA=1 is how a bundle's mount program then calls the CLI, which asks the helper for the disk
+  mnt=$(LINUXFS_DA=1 $L mount "$dev" 2> "$W/b.err"); rc=$?
+  [ $rc -eq 0 ] && mounted "$mnt"; ok $? "as a bundle mounts it, $dev goes through the helper -> '$mnt' ($(tr '\n' ' ' < "$W/b.err"))"
   if [ $rc -eq 0 ]; then
     echo helped > "$mnt/h.txt" && [ "$(cat "$mnt/h.txt")" = helped ]; ok $? "write and read through the helper's descriptor"
     ( cd "$mnt" && sleep 30 ) & holder=$!
