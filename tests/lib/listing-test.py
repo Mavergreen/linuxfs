@@ -37,16 +37,18 @@ class Listings(unittest.TestCase):
         self.assertTrue(listing.wrong(['.', '..', '0000-churn-12345678'], []))
 
     def test_one_crash_cannot_be_hidden_by_successful_readers(self):
+        started = []
         original, ready = listing.whole, listing.ready
         def crashed(*args):
             raise RuntimeError('crashed reader')
-        listing.whole, listing.ready = crashed, lambda path: None
+        listing.whole, listing.ready = crashed, started.append
         try:
             result = listing.role_list(os.path.dirname(__file__), __file__,
                                        dict(one=False, k=0, keep=os.listdir(os.path.dirname(__file__)), threads=2))
         finally:
             listing.whole, listing.ready = original, ready
         self.assertIn('crashed reader', str(result))
+        self.assertTrue(started)
         self.assertTrue(listing.worker_error({'list': [result]}, 1, 2, 0))
 
     def test_missing_or_idle_workers(self):

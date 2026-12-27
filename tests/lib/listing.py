@@ -257,7 +257,8 @@ def role_list(d, stop, arg):
                         ready(stop)
         except BaseException as e:
             with guard:
-                out['error'] = 'reader %d: %r' % (i, e)
+                out.setdefault('error', []).append('reader %d: %r' % (i, e))
+                ready(stop)
     many = [threading.Thread(target=loop, args=(i,)) for i in range(arg['threads'])]
     [t.start() for t in many]
     [t.join() for t in many]
