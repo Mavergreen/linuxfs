@@ -1,0 +1,2 @@
+tests/apfs-xattr-flags-linux.sh
+and apfsck finds the inodes' flags right

@@ -1,0 +1,2 @@
+tests/lklfuse-sigterm-darwin.sh
+SIGTERM ends lklfuse within 3 s

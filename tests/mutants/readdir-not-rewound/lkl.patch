@@ -1,0 +1,10 @@
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2415,7 +2415,6 @@
+ 	 * opener of a directory the one FUSE handle it has open, so ls while another process (mds, fseventsd, Finder)
+ 	 * holds the directory open reads from offset 0 on that same handle. Without the rewind, that listing was empty.
+ 	 */
+-	lkl_rewinddir(dir);
+ 	while ((de = lkl_readdir(dir))) {
+ 		struct stat st = { 0, };
+ 		char shown[NAME_MAX + 1];

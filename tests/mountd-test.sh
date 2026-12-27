@@ -314,6 +314,11 @@ cl send "$(rq ext4 "$E" - NAME)" > "$D/src.out"
 replies "$D/src.out" | grep -q "^hi|begin|no${T}3${T}"; ok $? "serve_rc: exit 3: no 3 ($(replies "$D/src.out"))"
 # spec: tools/mountd.c undo_orphan -- never a no beside an orphaned mount: root's mount of the disk left on MNT is unmounted first
 test "$(um)" = $((u0 + 1)); ok $? "serve_rc: exit 3 with root's mount of the disk left on MNT: it is unmounted before the no"
+for other in "from /dev/disk7" "owner 501"; do
+  mnt NAME; prog mount "$other" "exit 3"; u0=$(um)
+  cl send "$(rq ext4 "$E" - NAME)" > "$D/sother.out"
+  replies "$D/sother.out" | grep -q "^hi|begin|no${T}3${T}" && test "$(um)" = "$u0"; ok $? "serve_rc: exit 3 with a mount not root's of the disk on MNT ($other): it is left alone"
+done
 mnt NAME; prog "exit 3"; g0=$(gb)
 cl send "$(rq ext4 "$E" - NAME)" > "$D/src3.out"
 replies "$D/src3.out" | grep -q "^hi|begin|no${T}3${T}" && test "$(gb)" = $((g0 + 1))

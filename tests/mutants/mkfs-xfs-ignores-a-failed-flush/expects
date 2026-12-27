@@ -1,0 +1,2 @@
+tests/xfs-format-test.sh
+every ioctl, one failed at a time

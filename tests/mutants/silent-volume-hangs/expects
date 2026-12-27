@@ -1,2 +1,2 @@
 tests/cli-test.sh
-a volume that does not answer: unmount  img says so
+a volume that does not answer: unmount  img says to try again

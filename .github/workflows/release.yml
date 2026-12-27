@@ -230,7 +230,7 @@ jobs:
           sh build/gate0b-bundle.sh "$o/gate0b"
           sh build/p3-bundle.sh "$GATE0_DARWIN_OUT" "$o/p3"
           sh build/linux-host.sh cp -R /work/gate0-linux/out/src/tools/lkl "$o/lkl-tools"
-          tar -czf "$RUNNER_TEMP/suites-build.tar.gz" --exclude='built/*.a' -C "$MAVERICKS_BUILD_ROOT" built -C "$o" gate0b p3 lkl-tools
+          tar -czf "$RUNNER_TEMP/suites-build.tar.gz" -C "$MAVERICKS_BUILD_ROOT" built -C "$o" gate0b p3 lkl-tools
           ls -l "$RUNNER_TEMP/suites-build.tar.gz"
       - uses: actions/upload-artifact@v7
         with:
@@ -302,8 +302,25 @@ jobs:
             ${{ env.DIST }}/RELEASE_NOTES.md
             ${{ env.DIST }}/*.xml
 
+  # spec: tests/lib/mutants.py built -- the 10.9 formatters and checkers with a fault in them, which on-mavericks.yml's mutants-* guests run
+  mutants-built:
+    name: Formatters and checkers with a fault put in
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - run: LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh env FORMATTER_JOBS="$(nproc)" python3 tests/lib/mutants.py built "$RUNNER_TEMP/mutants-built"
+      - run: tar -czf "$RUNNER_TEMP/mutants-built.tar.gz" -C "$RUNNER_TEMP" mutants-built
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linuxfs-mutants-built
+          if-no-files-found: error
+          path: ${{ runner.temp }}/mutants-built.tar.gz
+
   on-mavericks:
-    needs: [build]
+    needs: [build, mutants-built]
     permissions:
       contents: read
       packages: write
@@ -314,12 +331,53 @@ jobs:
     secrets:
       MAVERICKS_VM_KEY: ${{ secrets.MAVERICKS_VM_KEY }}
 
+  # spec: tests/lib/mutants.py -- each fault of tests/mutants put into a copy of the tree, or into LKL's kernel and lklfuse, and the test that must see it
+  #       run with and without it: a mutant nothing sees fails its job, and the gate record with it. tests/mutants/JOBS shards them: these parts run in
+  #       the build container, those that need a 10.9 guest beside its suites (on-mavericks.yml on-mavericks-suites)
+  mutants:
+    name: Every fault is seen (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [mutants-cli-1, mutants-cli-2, mutants-tools, mutants-lkl-1, mutants-lkl-2]
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - run: sh tests/lib/evidence.sh start "${{ matrix.part }}" "$RUNNER_TEMP/suite-evidence"
+      - uses: actions/cache@v6
+        if: startsWith(matrix.part, 'mutants-lkl')
+        with:
+          path: ~/Library/Caches/mavericks-sources/linux-*.tar.gz
+          key: lkl-source-${{ hashFiles('components/lkl/version') }}
+      # spec: build/build-lkl-linux.sh -- the kernel and lklfuse with no fault in them; each mutant's is made from this tree, which is put back after
+      - name: LKL without a fault
+        if: startsWith(matrix.part, 'mutants-lkl')
+        run: LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh build/build-lkl-linux.sh /work/lkl/out
+      - name: The faults of this part, and the tests that must see them
+        env:
+          PART: ${{ matrix.part }}
+          LINUX_HOST_FUSE: ${{ startsWith(matrix.part, 'mutants-lkl') && '1' || '0' }}
+        run: |
+          set -eu
+          case $PART in mutants-lkl*) lkl=/work/lkl/out ;; *) lkl= ;; esac
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh env LINUXFS_MUTANT_LOGS="$RUNNER_TEMP/suite-evidence/mutant-logs" LINUXFS_MUTANT_LKL="$lkl" \
+            python3 tests/lib/mutants.py job "$PART" "$RUNNER_TEMP/suite-evidence" /work/mutants-scratch 3
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: suite-evidence-${{ matrix.part }}-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/suite-evidence
+
   # spec: tests/lib/suite.py record -- one record of this run for this commit: each test of tests/SUITE, where it ran and what it counted. It passes only
   #       when all of them ran and nothing failed, was skipped, left to do or tried again; a job may run again only when it died before its first
   #       test. The gate tier's jobs, when they come, add their evidence, their lines in tests/SUITE and --tier gate
   gate-record:
     name: The gate record, of every test in tests/SUITE
-    needs: [version-check, build, on-mavericks]
+    needs: [version-check, build, mutants, mutants-built, on-mavericks]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # spec: tests/lib/github-runs.py LINUXFS_RUNS_WAIT -- up to 45 minutes for this commit's earlier runs to end, then their logs
@@ -404,7 +462,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, build, on-mavericks, gate-record, gate-check, scan, publish, retry]
+    needs: [version-check, build, mutants, mutants-built, on-mavericks, gate-record, gate-check, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1

@@ -73,10 +73,10 @@ for m in crash other nocheck skipped stale slow red talk; do rm -rf "${R:?}/test
 l1=$("$PY" "$R/tests/lib/mutants.py" list m-one) l2=$("$PY" "$R/tests/lib/mutants.py" list m-two)
 [ "$l1" = "far
 seen" ] && [ "$l2" = green ]; ok $? "jobs share out a test's mutants, each to one of them (got: $(echo $l1) / $(echo $l2))"
-(cd "$R" && sh tests/lib/evidence.sh start m-one "$T/ev")
+(cd "$R" && sh tests/lib/evidence.sh start m-one "$T/ev") || exit 1
 "$PY" "$R/tests/lib/mutants.py" job m-one "$T/ev" "$T/s" 2 > "$T/out" 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(cat "$T"/ev/tests/mutant_seen.1/rc)" = 0 ] && grep -q '^ok - far' "$T"/ev/tests/mutant_far.1/log; ok $? "a job keeps each mutant's evidence (exit $rc)"
-(cd "$R" && sh tests/lib/evidence.sh start m-two "$T/ev2")
+(cd "$R" && sh tests/lib/evidence.sh start m-two "$T/ev2") || exit 1
 "$PY" "$R/tests/lib/mutants.py" job m-two "$T/ev2" "$T/s" > "$T/out" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q 'not seen: green' "$T/out"; ok $? "and fails for one that stayed green (exit $rc)"
 "$PY" "$R/tests/lib/mutants.py" job nobody "$T/ev2" "$T/s" > "$T/out" 2>&1; [ $? = 1 ]; ok $? "a job with no mutant fails"

@@ -1,0 +1,11 @@
+--- a/tools/mountd.c
++++ b/tools/mountd.c
+@@ -1288,7 +1288,7 @@
+ 	if (getenv("LINUXFS_MOUNTD_TEST_RDEV_SHIFT"))
+ 		node.st_rdev += atoi(getenv("LINUXFS_MOUNTD_TEST_RDEV_SHIFT"));
+ #endif
+-	if (node.st_rdev != rdev)
++	if (!node.st_rdev)
+ 		refuse_after(r, mnt, 1, "another disk has the disk's name now");
+ 	finish(MD_MOUNT, 0, "");
+ }

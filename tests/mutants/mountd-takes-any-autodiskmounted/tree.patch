@@ -1,0 +1,11 @@
+--- a/tools/mountd.c
++++ b/tools/mountd.c
+@@ -902,7 +902,7 @@
+ 		while ((e = readdir(dir)) != NULL) {
+ 			if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+ 				continue;
+-			if (strcmp(e->d_name, AUTODISKMOUNTED) == 0 && lstat(AUTODISKMOUNTED, &st) == 0 && S_ISREG(st.st_mode))
++			if (strcmp(e->d_name, AUTODISKMOUNTED) == 0 && lstat(AUTODISKMOUNTED, &st) == 0 && (1 || S_ISREG)(st.st_mode))
+ 				continue;
+ 			n = 0;
+ 			break;

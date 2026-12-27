@@ -603,7 +603,8 @@ jobs:
   # spec: tests/SUITE -- the suites only a Mac can run, on a 10.9 where linuxfs is not installed (tests/mountd-test.sh serve_da_real and
   #       tests/p3-darwin.sh need that) and Recaulk, macFUSE and clang22 are. The guest has no Linux and no docker: what Linux makes
   #       comes from the images job, what a build makes from release.yml's build job, and what Linux checks afterwards the
-  #       suites-linux job does. suites is every test tests/SUITE lists for it; suites-mounts mounts through macFUSE
+  #       suites-linux job does. suites is every test tests/SUITE lists for it; suites-mounts mounts through macFUSE;
+  #       mutants-* put the faults of tests/mutants in and run the tests that must see them (tests/lib/mutants.py)
   on-mavericks-suites:
     name: The 10.9 suites, strictly, on Mac OS X 10.9 (mavericks-vm, ${{ matrix.part }})
     needs: [images]
@@ -611,7 +612,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [suites, suites-mounts]
+        part: [suites, suites-mounts, mutants-mountd, mutants-builds, mutants-fs-1, mutants-fs-2]
     timeout-minutes: 75
     permissions:
       contents: read
@@ -636,12 +637,16 @@ jobs:
         with: { name: linuxfs-suites-build, path: suites-build }
       - uses: actions/download-artifact@v8
         with: { name: linuxfs-suites-linux-made, path: linux-made }
+      - uses: actions/download-artifact@v8
+        if: startsWith(matrix.part, 'mutants-')
+        with: { name: linuxfs-mutants-built, path: mutants-built }
       # spec: mavergreen-conventions SKILL.md "shipyard: consume its facilities" -- the guest has no git and no Command Line Tools: shipyard's scripts, the
       #       pinned clang22 with all it requires, and the 10.9 SDK go in with the workspace
       - name: The pinned macFUSE, its Recaulk, clang22, the 10.9 SDK and shipyard's scripts
         run: |
           set -eu
           tar -xzf suites-build/suites-build.tar.gz
+          [ ! -d mutants-built ] || tar -xzf mutants-built/mutants-built.tar.gz
           mf="$(tr -d '[:space:]' < components/macfuse/version)" cl="$(tr -d '[:space:]' < components/clang22/version)"
           . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
           shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
@@ -679,6 +684,10 @@ jobs:
                 GATE0B_BUNDLE="$W/gate0b" GATE0_DEVICE=$d sh tests/lib/evidence.sh run "$E" tests/gate0b-darwin.sh || rc=1
               done
               LINUXFS_P3_BUNDLE="$W/p3" sh tests/lib/evidence.sh run "$E" tests/p3-darwin.sh || rc=1 ;;
+            mutants-*)
+              mkdir -p "$W/mutants-later"
+              LINUXFS_LINUX_LATER="$W/mutants-later" LINUXFS_MUTANT_LOGS="$E/mutant-logs" LINUXFS_MUTANT_BUILT="$W/mutants-built" \
+                python tests/lib/mutants.py job "$SUITE_PART" "$E" "$W/mutants-scratch" || rc=1 ;;
             esac
             exit $rc
       - uses: actions/upload-artifact@v7
@@ -688,7 +697,7 @@ jobs:
           if-no-files-found: error
           path: suite-evidence
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && !startsWith(matrix.part, 'mutants-') }}
         with:
           name: linuxfs-suites-after-${{ matrix.part }}
           if-no-files-found: error

@@ -1,0 +1,2 @@
+tests/mountd-test.sh
+serve_rc: exit 3 with a mount not root's of the disk on MNT (from /dev/disk7)

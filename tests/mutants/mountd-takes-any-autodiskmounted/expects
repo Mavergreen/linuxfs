@@ -1,0 +1,2 @@
+tests/mountd-test.sh
+serve_autodiskmounted: a symlink of that name

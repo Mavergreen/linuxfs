@@ -7,6 +7,7 @@
   job JOB EV SCRATCH [N]   each of JOB's mutants through tests/lib/evidence.sh run EV mutant:NAME, N at a time (1); exit 1 if any failed
   one NAME SCRATCH         the mutant's test, on this tree and then on the mutant: exit 0 only when the named check passes on the
                            first and fails on the second
+  built OUT [ROOT]         a build/build-formatters.sh build in OUT/NAME for each mutant whose fault is in a formatter or a checker, on Linux
   lkl NAME OUT             the mutant's kernel or lklfuse, built from OUT, a build-lkl-linux.sh build, which is put back after
 
 A mutant NAME is tests/mutants/NAME/:
@@ -14,9 +15,9 @@ A mutant NAME is tests/mutants/NAME/:
                exit nonzero and print TEXT)
   layer        where the test runs, as in tests/SUITE
   tree.patch   the fault, in this repo's files (patch -p1), and/or
-  lkl*.patch   the fault, in the patched LKL tree (patch -p1), and/or
+  lkl*.patch   the fault, in the patched LKL tree (patch -p1; tools/lkl alone for a guest's test), and/or
   drop         patches taken out of the LKL tree, one a line, by path, and/or
-  env          the fault as VAR=VALUE lines; ${MUTANT} is this directory
+  env          the fault as VAR=VALUE lines; ${MUTANT} is this directory, and ${BUILT} is $LINUXFS_MUTANT_BUILT/NAME, which "built" made
   row          the rows of the test suite spec's list of past failures it puts back (none: a general one)
   waits        a path whose arrival makes the mutant one to run, then why; until then it is only listed
 tests/mutants/JOBS says which job runs which tests' mutants: JOB TEST... , and "JOB K/N TEST" for the Kth of N shares.
@@ -72,8 +73,11 @@ class Mutant(object):
         out = {}
         for l in lines(os.path.join(self.dir, 'env')):
             k, v = l.split('=', 1)
-            out[k] = v.replace('${MUTANT}', self.dir)
+            out[k] = v.replace('${MUTANT}', self.dir).replace('${BUILT}', os.path.join(os.environ.get('LINUXFS_MUTANT_BUILT', '/nonexistent'), self.name))
         return out
+
+    def built(self):
+        return any('${BUILT}' in l for l in lines(os.path.join(self.dir, 'env')))
 
 
 def mutants(root):
@@ -130,6 +134,10 @@ def check(root, listed):
         for d in m.drop:
             if not os.path.isfile(os.path.join(root, d)):
                 wrong.append(at + 'drops %s, which is not here' % d)
+        if m.layer == 'guest':
+            for f in sorted(set(f for p in m.lkl + [os.path.join(root, d) for d in m.drop if os.path.isfile(os.path.join(root, d))] for f in patched(p))):
+                if not f.startswith('tools/lkl/'):
+                    wrong.append(at + 'changes %s: a guest can compile again only tools/lkl' % f)
     return wrong
 
 
@@ -227,6 +235,24 @@ def lkl(m, base):
     return out
 
 
+def mac(m, scratch):
+    """a guest mutant's lklfuse and tests/lklfuse-ops, compiled again on the Mac that tests them (tests/lib/lklfuse-mutant-darwin.sh)"""
+    built, tools = os.environ.get('GATE0_DARWIN_OUT'), os.environ.get('LINUXFS_LKL_TOOLS')
+    if not built or not tools:
+        raise SystemExit('mutants.py: %s changes lklfuse, and needs GATE0_DARWIN_OUT and LINUXFS_LKL_TOOLS' % m.name)
+    top = os.path.join(scratch, m.name + '-lklfuse')
+    shutil.rmtree(top, ignore_errors=True)
+    shutil.copytree(tools, os.path.join(top, 'tools', 'lkl'), symlinks=True)
+    for d in reversed(m.drop):
+        apply(os.path.join(m.root, d), top, '', True)
+    for p in m.lkl:
+        apply(p, top, '')
+    mark(os.path.join(top, 'tools', 'lkl', 'lklfuse.c'), m.name)
+    out = os.path.join(top, 'out')
+    run(['sh', os.path.join(m.root, 'tests', 'lib', 'lklfuse-mutant-darwin.sh'), built, os.path.join(top, 'tools', 'lkl'), out])
+    return out
+
+
 def links(base, out):
     for at, to in ((os.path.join(out, 'src'), os.path.join(base, 'src')), (os.path.join(out, 'build', 'include'), os.path.join(base, 'build', 'include')),
                    (os.path.join(out, 'liblkl.a'), os.path.join('build', 'liblkl.a'))):
@@ -279,9 +305,12 @@ def one(root, name, scratch):
     if m.waits:
         return say(False, 'waits for %s' % m.waits)
     base = os.environ.get('LINUXFS_MUTANT_LKL')
-    if (m.lkl or m.drop) and not base:
+    on_mac = m.layer == 'guest'
+    if (m.lkl or m.drop) and not base and not on_mac:
         return say(False, 'changes LKL, and LINUXFS_MUTANT_LKL names no build of it')
-    kernel = lambda out: dict(LKLFUSE=os.path.join(out, 'lklfuse'), GATE0_WORK=os.path.dirname(out)) if m.layer == 'linux-fuse' or m.lkl or m.drop else {}
+    kernel = lambda out: dict(LKLFUSE=os.path.join(out, 'lklfuse'), GATE0_WORK=os.path.dirname(out)) if not on_mac and (m.layer == 'linux-fuse' or m.lkl or m.drop) else {}
+    if m.built() and not os.path.isdir(os.path.join(os.environ.get('LINUXFS_MUTANT_BUILT', ''), name)):
+        return say(False, 'needs the programs "mutants.py built" makes, in LINUXFS_MUTANT_BUILT')
     scratch = os.path.abspath(scratch)
     logs = os.environ.get('LINUXFS_MUTANT_LOGS') or os.path.join(scratch, 'logs')
     for d in (scratch, logs):
@@ -307,7 +336,9 @@ def one(root, name, scratch):
         return say(False, '%s has no passing check named "%s" without the mutant (exit %s)' % (m.test, m.check, rc))
     top = tree(m, os.path.join(scratch, name), True)
     env = m.env()
-    if m.lkl or m.drop:
+    if (m.lkl or m.drop) and on_mac:
+        env = dict(env, GATE0_DARWIN_OUT=mac(m, scratch))
+    elif m.lkl or m.drop:
         env = dict(kernel(lkl(m, base)), **env)
     elif base:
         env = dict(kernel(base), **env)
@@ -317,6 +348,7 @@ def one(root, name, scratch):
     quick = m.layer == 'linux' and not m.says
     rc = play(m, top, red, env, (lambda l: m.check in l and l.startswith('not ok')) if quick else None)
     shutil.rmtree(top, ignore_errors=True)
+    shutil.rmtree(os.path.join(scratch, name + '-lklfuse'), ignore_errors=True)
     passed, failed = verdict(m, read(red).split('\n'))
     if failed and (not m.says or rc != 0):
         return say(True, '%s sees it: %s' % (m.test, re.sub(r'\bnot ok\b', 'red', failed[0].strip())))
@@ -357,6 +389,14 @@ def main(a):
         for m in mutants(a[2] if len(a) == 3 else root):
             if m.waits:
                 print('%s: %s' % (m.name, m.waits))
+        return 0
+    if len(a) in (3, 4) and a[1] == 'built':
+        for m in mutants(a[3] if len(a) == 4 else root):
+            if m.built() and not m.waits:
+                top = tree(m, os.path.join(os.path.abspath(a[2]), m.name + '-tree'), True)
+                run(['sh', os.path.join(top, 'build', 'build-formatters.sh'), os.path.join(os.path.abspath(a[2]), m.name)], top)
+                shutil.rmtree(top)
+                print('built %s' % m.name)
         return 0
     if len(a) in (5, 6) and a[1] == 'job':
         return job(root, a[2], os.path.abspath(a[3]), os.path.abspath(a[4]), int(a[5]) if len(a) == 6 else 1)

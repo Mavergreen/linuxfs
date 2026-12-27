@@ -1,0 +1,11 @@
+--- a/tools/fs.c
++++ b/tools/fs.c
+@@ -1658,7 +1658,7 @@
+ 	 * MNT, from it or its whole disk, or for a whole disk from any of its partitions: so a failure here can only ever unmount this
+ 	 * request's own mount (mounted_already states the window left to what takes no lock). */
+ 	lockfd = lock_disks(fs, bsd, whole, &partfd);
+-	if (lockfd < 0)
++	if (lockfd < -1)
+ 		return 1;
+ 	m = mounted_already(req->mnt, bsd);
+ 	if (m != 0) {

@@ -1,0 +1,11 @@
+--- a/tools/mountd.c
++++ b/tools/mountd.c
+@@ -165,7 +165,7 @@
+ 		REFUSE("a disk with partitions under it");
+ 	/* 2. whose disk it is: the Mac's or the peer's, and an image only the peer's. Nothing is touched, so the user's own
+ 	 * path is safe, and there the helper's owner rule still holds */
+-	if (!fsrules_node_owner_ok(d->node_uid, peer) || (d->image && d->node_uid != peer)) {
++	if (d->image && d->node_uid != peer) {
+ 		*rc = 0;
+ 		*why = "not your disk: your own mount";
+ 		return MD_USER;

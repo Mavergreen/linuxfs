@@ -1,0 +1,19 @@
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2416,8 +2416,16 @@
+ 	 * holds the directory open reads from offset 0 on that same handle. Without the rewind, that listing was empty.
+ 	 */
+ 	lkl_rewinddir(dir);
++	int all = 0;
++
++	while (lkl_readdir(dir))
++		all++;
++	lkl_rewinddir(dir);
+ 	while ((de = lkl_readdir(dir))) {
+ 		struct stat st = { 0, };
++
++		if (!--all)
++			continue;
+ 		char shown[NAME_MAX + 1];
+ 
+ 		st.st_ino = de->d_ino;

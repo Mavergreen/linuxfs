@@ -58,17 +58,21 @@ mounted() { grep -q " $MNT " /proc/mounts || { echo "nothing mounted on $MNT"; r
 write_through() {
   mounted &&
   cp "$WORK/payload" "$MNT/big" &&
+  dd if="$WORK/payload" of="$MNT/pieces" bs=3000 2> /dev/null &&
   mkdir "$MNT/d" &&
   i=1 && while [ $i -le 200 ]; do echo $i > "$MNT/d/f$i" || return 1; i=$((i + 1)); done &&
-  mv "$MNT/d/f1" "$MNT/d/moved" &&
+  touch -d "@$MTIME" "$MNT/d/f1" && mv "$MNT/d/f1" "$MNT/d/moved" &&
   setfattr -n user.k -v v "$MNT/big" &&
   touch -d "@$MTIME" "$MNT/big"
 }
 read_back() {
   mounted &&
   cmp "$WORK/payload" "$MNT/big" &&
+  cmp "$WORK/payload" "$MNT/pieces" &&
+  [ "$(ls "$MNT/d" | wc -l)" = 200 ] &&
   [ "$(cat "$MNT/d/f200")" = 200 ] &&
   [ "$(cat "$MNT/d/moved")" = 1 ] && [ ! -e "$MNT/d/f1" ] &&
+  [ "$(stat -c %Y "$MNT/d/moved")" = "$MTIME" ] &&
   [ "$(getfattr --only-values -n user.k "$MNT/big")" = v ] &&
   [ "$(stat -c %Y "$MNT/big")" = "$MTIME" ]
 }
