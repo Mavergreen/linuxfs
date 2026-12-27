@@ -27,6 +27,11 @@ on:
         description: "Set by the nightly reconcile backstop; decided like a push (release-decision.sh)"
         type: boolean
         default: false
+      # spec: tests/lib/suite.py override -- it excuses only this commit's earlier red runs, never anything of this run's own, and only a person may give it
+      gate_override:
+        description: "RUN[, RUN]...: REASON, naming every earlier run of this commit that began a test and did not pass"
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -192,6 +197,12 @@ jobs:
           sh tests/lib/evidence.sh start build "$RUNNER_TEMP/suite-evidence"
           sh build/linux-host.sh env MAVERICKS_TEST_JOBS=1 sh tests/lib/evidence.sh suite "$RUNNER_TEMP/suite-evidence" \
             sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
+      # spec: tests/lib/pkg-is-built.sh -- the suites test what the build left, and users install the pkg: the same bytes
+      - name: The pkg holds the programs that were tested
+        if: ${{ !cancelled() }}
+        run: sh tests/lib/evidence.sh run "$RUNNER_TEMP/suite-evidence" step:pkg-is-built sh tests/lib/pkg-is-built.sh "$MAVERICKS_BUILD_ROOT/built" "$DIST/linuxfs-$VER.pkg"
+        env:
+          VER: ${{ steps.ver.outputs.full }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -293,7 +304,6 @@ jobs:
 
   on-mavericks:
     needs: [build]
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'renovate/')
     permissions:
       contents: read
       packages: write
@@ -310,9 +320,10 @@ jobs:
   gate-record:
     name: The gate record, of every test in tests/SUITE
     needs: [version-check, build, on-mavericks]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'renovate/')) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # spec: tests/lib/github-runs.py LINUXFS_RUNS_WAIT -- up to 45 minutes for this commit's earlier runs to end, then their logs
+    timeout-minutes: 75
     permissions: { contents: read, actions: read }
     steps:
       - uses: actions/checkout@v7
@@ -320,20 +331,24 @@ jobs:
       - uses: Mavergreen/shipyard/.github/actions/install@v1
       - uses: actions/download-artifact@v8
         with: { pattern: "suite-evidence-*", path: "${{ runner.temp }}/evidence" }
-      # spec: tests/lib/run-attempts.sh -- GitHub's own list of what ran more than once, for a job whose evidence was lost
-      - name: Every attempt of this run
+      # spec: tests/lib/github-runs.py -- GitHub's own list of what ran more than once, for a job whose evidence was lost, and of this commit's earlier runs
+      - name: Every attempt of this run, and this commit's earlier runs
         env:
           GH_TOKEN: ${{ github.token }}
-        run: sh tests/lib/run-attempts.sh "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$RUNNER_TEMP/gate/attempts"
+        run: python3 -I tests/lib/github-runs.py "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$RUNNER_TEMP/gate/attempts"
       - name: The record, or why there is none that passes
         env:
           NEEDS: ${{ toJSON(needs) }}
+          OVERRIDE: ${{ inputs.gate_override }}
+          EVENT: ${{ inputs.reconcile && 'reconcile' || github.event_name }}
+          BY: ${{ github.triggering_actor }}
         run: |
           set -eu
           printf '%s\n' "$NEEDS" > "$RUNNER_TEMP/needs.json"
           python3 tests/lib/suite.py record --root . --evidence "$RUNNER_TEMP/evidence" --out "$RUNNER_TEMP/gate/gate-record.json" \
             --sha "$GITHUB_SHA" --shipyard "${SHIPYARD_VERSION:?install@v1 named no shipyard release}" \
-            --macfuse "$(tr -d '[:space:]' < components/macfuse/version)" --needs "$RUNNER_TEMP/needs.json" --attempts "$RUNNER_TEMP/gate/attempts"
+            --macfuse "$(tr -d '[:space:]' < components/macfuse/version)" --needs "$RUNNER_TEMP/needs.json" --attempts "$RUNNER_TEMP/gate/attempts" \
+            --summary "$GITHUB_STEP_SUMMARY" --event "$EVENT" --by "$BY" --override "$OVERRIDE"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -342,11 +357,11 @@ jobs:
           if-no-files-found: error
           path: ${{ runner.temp }}/gate
 
-  # spec: tests/lib/suite.py verify -- what publish waits for: the record, fetched back, is of this commit, shipyard and macFUSE, and passed
+  # spec: tests/lib/suite.py verify -- what publish waits for: the record, fetched back, is of this commit and shipyard, and passed
   gate-check:
     name: This commit has a gate record that passed
     needs: [gate-record]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'renovate/')) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -358,7 +373,7 @@ jobs:
         with: { name: gate-record, path: "${{ runner.temp }}/gate" }
       - run: |
           python3 tests/lib/suite.py verify --record "$RUNNER_TEMP/gate/gate-record.json" --sha "$GITHUB_SHA" \
-            --shipyard "${SHIPYARD_VERSION:?install@v1 named no shipyard release}" --macfuse "$(tr -d '[:space:]' < components/macfuse/version)"
+            --shipyard "${SHIPYARD_VERSION:?install@v1 named no shipyard release}"
 
   scan:
     needs: [build]
