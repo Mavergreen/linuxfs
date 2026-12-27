@@ -1,0 +1,1 @@
+An extended attribute set on a symbolic link stays with the link; before, it went to the file the link names.

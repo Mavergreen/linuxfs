@@ -1,0 +1,236 @@
+lklfuse: an attribute call names the node itself, a symlink too
+
+The Mac's kernel follows a link before it asks, so a path that reaches lklfuse is the node meant. lklfuse called Linux's
+setxattr, which follows a symlink again: xattr -s on a link set the attribute on its target, or failed when it had none.
+Now the l* calls. Linux keeps no user.* attribute on a symlink and says so (EPERM); 0046 gives those a place.
+
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -819,7 +819,8 @@
+  * maps back to it. Inside a blob or AfpInfo only the Finder Info's 32 bytes are ever written, and one that is malformed
+  * is neither read (ENOATTR) nor written (EIO), so another server's data is never damaged. As on HFS+, an all-zero
+  * Finder Info is none, wherever it is kept, a Finder Info is 32 bytes (ERANGE otherwise), and a value the filesystem
+- * cannot hold is refused with ENOSPC, the only refusal HFS+ gave on CI.
++ * cannot hold is refused with ENOSPC, the only refusal HFS+ gave on CI. Every call names the node itself, a symlink too
++ * (the Mac's kernel has followed any link already): Linux keeps no user.* on one, and answers EPERM.
+  */
+ enum lklfuse_xscheme { XS_OURS, XS_NETATALK, XS_FRUIT_STREAM };
+ static const char *lklfuse_xpre = "user.";	/* the Linux namespace Mac names live in */
+@@ -932,7 +933,7 @@
+ /* Linux xattr NAME of PATH, whole, into *val (malloc'd; the caller frees it): its length, or a negative LKL error */
+ static long lklfuse_xread(const char *path, const char *name, char **val)
+ {
+-	long n = lkl_sys_getxattr(path, name, NULL, 0), m;
++	long n = lkl_sys_lgetxattr(path, name, NULL, 0), m;
+ 
+ 	*val = NULL;
+ 	if (n < 0)
+@@ -942,7 +943,7 @@
+ 	*val = malloc(n ? n : 1);
+ 	if (!*val)
+ 		return -LKL_ENOMEM;
+-	m = lkl_sys_getxattr(path, name, *val, n);
++	m = lkl_sys_lgetxattr(path, name, *val, n);
+ 	if (m < 0) {
+ 		free(*val);
+ 		*val = NULL;
+@@ -1055,7 +1056,7 @@
+ {
+ 	char b[LKLFUSE_FINDERINFO_LEN];
+ 
+-	return lkl_sys_getxattr(path, name, b, sizeof(b)) == LKLFUSE_FINDERINFO_LEN && lklfuse_xzero(b, sizeof(b));
++	return lkl_sys_lgetxattr(path, name, b, sizeof(b)) == LKLFUSE_FINDERINFO_LEN && lklfuse_xzero(b, sizeof(b));
+ }
+ 
+ /* stream NAME (a whole Linux name) is Mac attribute MAC's: its name maps back to MAC, not merely reached from it */
+@@ -1104,9 +1105,9 @@
+ 	memset(at, 0, sizeof(*at));
+ 	if (lklfuse_xname_to_linux(mac, uname, sizeof(uname)))
+ 		return -LKL_ERANGE;
+-	n = lkl_sys_getxattr(path, uname, NULL, 0);
++	n = lkl_sys_lgetxattr(path, uname, NULL, 0);
+ 	if (n == -LKL_ENODATA && strncmp(mac, LKLFUSE_XLEGACY, sizeof(LKLFUSE_XLEGACY) - 1) == 0 &&
+-	    lkl_sys_getxattr(path, mac, NULL, 0) >= 0) {
++	    lkl_sys_lgetxattr(path, mac, NULL, 0) >= 0) {
+ 		snprintf(uname, sizeof(uname), "%s", mac);	/* legacy bare N; refused (EOPNOTSUPP) where only namespaces are */
+ 		n = 0;
+ 	}
+@@ -1123,7 +1124,7 @@
+ 	}
+ 	if (rf) {
+ 		snprintf(name, sizeof(name), "%s%s", lklfuse_xpre, LKLFUSE_XRSRC);
+-		n = lkl_sys_getxattr(path, name, NULL, 0);
++		n = lkl_sys_lgetxattr(path, name, NULL, 0);
+ 		if (n >= 0) {
+ 			at->loc = XL_RSRC;
+ 			snprintf(at->name, sizeof(at->name), "%s", name);
+@@ -1154,19 +1155,19 @@
+ }
+ 
+ /* the carriers PATH has: XS_NETATALK (netatalk's blob or resource fork, whatever else), XS_FRUIT_STREAM (streams), or -1 */
+-static int lklfuse_xmarks(const char *path, int nofollow)
++static int lklfuse_xmarks(const char *path)
+ {
+ 	char b[4096], *raw = b;
+ 	size_t p = strlen(lklfuse_xpre);
+ 	long n, off;
+ 	int s = -1;
+ 
+-	n = nofollow ? lkl_sys_llistxattr(path, NULL, 0) : lkl_sys_listxattr(path, NULL, 0);
++	n = lkl_sys_llistxattr(path, NULL, 0);
+ 	if (n <= 0)
+ 		return -1;
+ 	if (n > (long)sizeof(b) && !(raw = malloc(n)))
+ 		return -1;
+-	n = nofollow ? lkl_sys_llistxattr(path, raw, n) : lkl_sys_listxattr(path, raw, n);
++	n = lkl_sys_llistxattr(path, raw, n);
+ 	for (off = 0; off < n && s != XS_NETATALK; off += strlen(raw + off) + 1) {
+ 		if (strncmp(raw + off, lklfuse_xpre, p))
+ 			continue;
+@@ -1193,7 +1194,7 @@
+ 	for (i = 0; i < 3; i++)
+ 		if (lkl_sys_lstat(dirs[i], &st) == 0 && LKL_S_ISDIR(st.st_mode))
+ 			return XS_NETATALK;
+-	s = lklfuse_xmarks("/", 1);
++	s = lklfuse_xmarks("/");
+ 	if (s == XS_NETATALK)
+ 		return XS_NETATALK;
+ 	fruit = s == XS_FRUIT_STREAM;
+@@ -1207,7 +1208,7 @@
+ 				continue;
+ 			seen++;
+ 			snprintf(path, sizeof(path), "/%s", de->d_name);
+-			s = lklfuse_xmarks(path, 1);
++			s = lklfuse_xmarks(path);
+ 			if (s == XS_NETATALK) {
+ 				lkl_sys_close(fd);
+ 				return XS_NETATALK;
+@@ -1230,7 +1231,7 @@
+ 		return -LKL_ENOMEM;
+ 	memcpy(v, val, size);
+ 	v[size] = 0;
+-	ret = lkl_sys_setxattr(path, name, v, size + 1, flags);
++	ret = lkl_sys_lsetxattr(path, name, v, size + 1, flags);
+ 	free(v);
+ 	return ret;
+ }
+@@ -1264,7 +1265,7 @@
+ 	lklfuse_put_be32(blob + 362, 0x80000000);
+ 	lklfuse_put_be32(blob + 366, t);
+ 	snprintf(name, sizeof(name), "%s%s", lklfuse_xpre, LKLFUSE_XMETA);
+-	return lkl_sys_setxattr(path, name, blob, sizeof(blob), LKLFUSE_XCREATE);
++	return lkl_sys_lsetxattr(path, name, blob, sizeof(blob), LKLFUSE_XCREATE);
+ }
+ 
+ /* a new AFP_AfpInfo stream for PATH holding Finder Info FI, as vfs_fruit's afpinfo_pack writes it */
+@@ -1303,7 +1304,7 @@
+ 	}
+ 	if (lklfuse_xname_to_linux(mac, name, sizeof(name)))
+ 		return -LKL_ERANGE;
+-	return lkl_sys_setxattr(path, name, val, size, flags);
++	return lkl_sys_lsetxattr(path, name, val, size, flags);
+ }
+ 
+ /* Mac attribute MAC of PATH, found at AT, set to VAL (FLAGS: Linux's) */
+@@ -1318,18 +1319,18 @@
+ 		if ((flags & LKLFUSE_XREPLACE) && !has)
+ 			return -LKL_ENODATA;
+ 		if (lklfuse_xzero(val, LKLFUSE_FINDERINFO_LEN))
+-			return lkl_sys_removexattr(path, at->name);
++			return lkl_sys_lremovexattr(path, at->name);
+ 		if (at->zero && lklfuse_xs_vol != XS_OURS) {	/* none there: a new one, so in the volume's scheme */
+ 			long ret = lklfuse_xnew(path, mac, val, size, 0);
+ 
+ 			if (ret >= 0)
+-				lkl_sys_removexattr(path, at->name);
++				lkl_sys_lremovexattr(path, at->name);
+ 			return ret;
+ 		}
+-		return lkl_sys_setxattr(path, at->name, val, size, 0);
++		return lkl_sys_lsetxattr(path, at->name, val, size, 0);
+ 	}
+ 	if (at->loc == XL_USER || at->loc == XL_RSRC)
+-		return lkl_sys_setxattr(path, at->name, val, size, flags);
++		return lkl_sys_lsetxattr(path, at->name, val, size, flags);
+ 	if (at->loc == XL_NONE)
+ 		return (flags & LKLFUSE_XREPLACE) ? -LKL_ENODATA : lklfuse_xnew(path, mac, val, size, flags);
+ 	if (!at->data)
+@@ -1342,9 +1343,9 @@
+ 	if (at->loc == XL_STREAM)
+ 		return lklfuse_xstream_put(path, at->name, val, size, LKLFUSE_XREPLACE);
+ 	if (at->loc == XL_AFPINFO && lklfuse_xzero(val, LKLFUSE_FINDERINFO_LEN))
+-		return lkl_sys_removexattr(path, at->name);	/* as vfs_fruit does with an all-zero AfpInfo */
++		return lkl_sys_lremovexattr(path, at->name);	/* as vfs_fruit does with an all-zero AfpInfo */
+ 	memcpy(at->data, val, LKLFUSE_FINDERINFO_LEN);	/* only those 32 bytes change */
+-	return lkl_sys_setxattr(path, at->name, at->val, at->len, LKLFUSE_XREPLACE);
++	return lkl_sys_lsetxattr(path, at->name, at->val, at->len, LKLFUSE_XREPLACE);
+ }
+ 
+ static int lklfuse_xset(const char *path, const char *mac, const char *val, size_t size, int flags)
+@@ -1376,7 +1377,7 @@
+ 	else if (at.zero)
+ 		ret = -LKL_ENODATA;
+ 	else if (at.loc == XL_USER || at.loc == XL_RSRC)
+-		ret = lkl_sys_getxattr(path, at.name, val, size);
++		ret = lkl_sys_lgetxattr(path, at.name, val, size);
+ 	else if (at.loc == XL_NONE || !at.data ||
+ 		 (at.loc != XL_STREAM && lklfuse_xzero(at.data, LKLFUSE_FINDERINFO_LEN)))
+ 		ret = -LKL_ENODATA;
+@@ -1403,20 +1404,20 @@
+ 	else if (at.zero)
+ 		ret = -LKL_ENODATA;
+ 	else if (at.loc == XL_USER || at.loc == XL_RSRC)
+-		ret = lkl_sys_removexattr(path, at.name);
++		ret = lkl_sys_lremovexattr(path, at.name);
+ 	else if (at.loc == XL_NONE)
+ 		ret = -LKL_ENODATA;
+ 	else if (!at.data)
+ 		ret = -LKL_EIO;
+ 	else if (at.loc == XL_STREAM)
+-		ret = lkl_sys_removexattr(path, at.name);
++		ret = lkl_sys_lremovexattr(path, at.name);
+ 	else if (lklfuse_xzero(at.data, LKLFUSE_FINDERINFO_LEN))
+ 		ret = -LKL_ENODATA;
+ 	else if (at.loc == XL_AFPINFO)
+-		ret = lkl_sys_removexattr(path, at.name);
++		ret = lkl_sys_lremovexattr(path, at.name);
+ 	else {
+ 		memset(at.data, 0, LKLFUSE_FINDERINFO_LEN);	/* the blob keeps netatalk's other data */
+-		ret = lkl_sys_setxattr(path, at.name, at.val, at.len, LKLFUSE_XREPLACE);
++		ret = lkl_sys_lsetxattr(path, at.name, at.val, at.len, LKLFUSE_XREPLACE);
+ 	}
+ 	free(at.val);
+ 	return lklfuse_err(ret);
+@@ -1466,7 +1467,7 @@
+ static int lklfuse_xlist(const char *path, char *list, size_t size)
+ {
+ 	char *raw, *out, mac[LKLFUSE_XNAME_MAX];
+-	long n = lkl_sys_listxattr(path, NULL, 0), off, o = 0, m, r;
++	long n = lkl_sys_llistxattr(path, NULL, 0), off, o = 0, m, r;
+ 	int ret;
+ 
+ 	if (n < 0)
+@@ -1478,7 +1479,7 @@
+ 		free(out);
+ 		return -ENOMEM;
+ 	}
+-	n = lkl_sys_listxattr(path, raw, n);
++	n = lkl_sys_llistxattr(path, raw, n);
+ 	for (off = 0; off < n; off += strlen(raw + off) + 1) {
+ 		r = lklfuse_xname_to_mac(raw + off, mac, sizeof(mac));
+ 		if (r < 0 || (r == 1 && !lklfuse_xcarried(path, raw + off, mac, sizeof(mac))))
+@@ -1511,10 +1512,10 @@
+ #define lklfuse_err(ret) (ret)
+ #define lklfuse_xattr_flags(flags) (flags)
+ /* xattr names as given */
+-#define lklfuse_xset(path, name, val, size, flags) lklfuse_err(lkl_sys_setxattr(path, name, val, size, flags))
+-#define lklfuse_xget(path, name, val, size) lklfuse_err(lkl_sys_getxattr(path, name, val, size))
+-#define lklfuse_xlist(path, list, size) lklfuse_err(lkl_sys_listxattr(path, list, size))
+-#define lklfuse_xremove(path, name) lklfuse_err(lkl_sys_removexattr(path, name))
++#define lklfuse_xset(path, name, val, size, flags) lklfuse_err(lkl_sys_lsetxattr(path, name, val, size, flags))
++#define lklfuse_xget(path, name, val, size) lklfuse_err(lkl_sys_lgetxattr(path, name, val, size))
++#define lklfuse_xlist(path, list, size) lklfuse_err(lkl_sys_llistxattr(path, list, size))
++#define lklfuse_xremove(path, name) lklfuse_err(lkl_sys_lremovexattr(path, name))
+ #define lklfuse_rename_flags(flags) (flags)
+ 
+ static inline int lklfuse_resolve(const char *path, char *buf, size_t len, int create, const char **out)
