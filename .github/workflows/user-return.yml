@@ -1,0 +1,48 @@
+name: user-return
+on:
+  push:
+    branches: [debug/user-return]
+permissions: { contents: read }
+concurrency: { group: user-return, cancel-in-progress: true }
+jobs:
+  ask:
+    name: ${{ matrix.q }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix: { q: [asis, marker, always, typed, reboot] }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: A throwaway key, for this job's guest alone (nothing is cached or pushed)
+        id: key
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq age > /dev/null
+          k="$(age-keygen 2> /dev/null | grep '^AGE-SECRET-KEY-1')"
+          echo "::add-mask::$k"; echo "k=$k" >> "$GITHUB_OUTPUT"
+      - uses: Mavergreen/mavericks-vm@v1
+        with:
+          image-key: ${{ steps.key.outputs.k }}
+          disable-cache: true
+          base-only: true
+          aqua-session: true
+          run: sh debug/user-return.sh ${{ matrix.q }}
+      - name: Restart the guest between two steps, and wait for the desktop
+        if: matrix.q == 'reboot'
+        timeout-minutes: 15
+        run: |
+          g() { ssh -F "$HOME/.ssh/config" -n mavericks "$@"; }
+          b="$(g sysctl -n kern.boottime)"; echo "before: $b"; t=$SECONDS
+          g 'sudo /usr/local/sbin/guest-macosx-shutdown -r' || true
+          until n="$(g sysctl -n kern.boottime 2> /dev/null)" && [ -n "$n" ] && [ "$n" != "$b" ]; do [ $((SECONDS - t)) -lt 600 ] || { echo "ANSWER reboot: no new boot in 600 s"; exit 1; }; sleep 5; done
+          echo "ANSWER reboot: a new boot after $((SECONDS - t)) s: $n"
+          until s="$(g /usr/local/bin/guest-macosx-aqua --check 2>&1)"; do [ $((SECONDS - t)) -lt 900 ] || { echo "ANSWER reboot: no desktop: $s"; exit 1; }; sleep 5; done
+          echo "ANSWER reboot: desktop after $((SECONDS - t)) s: $s"
+      - name: After the restart, in a later step
+        if: matrix.q == 'reboot'
+        shell: mavericks {0}
+        run: sh debug/user-return.sh after-reboot
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "user-return-${{ matrix.q }}", path: out, if-no-files-found: ignore, retention-days: 5 }
