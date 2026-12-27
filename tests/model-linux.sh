@@ -11,7 +11,8 @@
 #          MODEL_OUT where a failing seed's operations go (default: a folder that is named). MODEL_ALSO, a command, runs after each seed with an
 #          empty folder of the volume as its last argument, and must exit 0. Skips (77) off Linux or without /dev/fuse.
 #          model-linux.sh minimize FS FILE.ops NEW.ops   the fewest of FILE.ops's operations that still fail so, on a new volume each time
-#          MODEL_SIZE is a volume's size (default 256M).
+#          MODEL_SIZE is a volume's size (default 256M), MODEL_IMAGES a folder whose FS.img.gz is the volume instead, MODEL_MB the memory of
+#          lklfuse's kernel (default its own), MODEL_PROCS how many programs work at once (default 3), but in tests/regressions/model.
 #          LKLFUSE is the program, default /work/gate0-linux/out/lklfuse, built when it is missing.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,7 +22,7 @@ FUSE_UP_SECONDS=${FUSE_UP_SECONDS:-120}
 up() { # NAME: mounts $W/NAME.img on its mount point
   type=${1%%-*} opts=; case $type in ntfs) type=ntfs3 ;; apfs) opts=,opts=readwrite ;; esac
   rm -f "$W/pid.$1" "$W/rc.$1"
-  ( "$LKLFUSE" -f -o "type=$type$opts" "$W/$1.img" "$(at "$1")" >> "$W/said.$1" 2>&1 < /dev/null & echo $! > "$W/pid.$1"; wait $!; echo $? > "$W/rc.$1" ) > /dev/null 2>&1 &
+  ( "$LKLFUSE" -f -o "type=$type${MODEL_MB:+,mb=$MODEL_MB}$opts" "$W/$1.img" "$(at "$1")" >> "$W/said.$1" 2>&1 < /dev/null & echo $! > "$W/pid.$1"; wait $!; echo $? > "$W/rc.$1" ) > /dev/null 2>&1 &
   until [ -s "$W/pid.$1" ]; do sleep 0.1; done; p=$(cat "$W/pid.$1")
   fuse_up "$(at "$1")" $p || { tail -20 "$W/said.$1"; return 1; }
 }
@@ -36,6 +37,7 @@ end() { # NAME: a volume that will not unmount is let go, its lklfuse killed
   [ ! -f "$W/pid.$1" ] || kill -9 "$(cat "$W/pid.$1")" 2>/dev/null; fusermount3 -uz "$(at "$1")" 2>/dev/null; rm -f "$W/pid.$1"
 }
 new() { # NAME IMAGE
+  if [ "${MODEL_IMAGES:-}" ]; then gzip -dc "$MODEL_IMAGES/$1.img.gz" > "$2"; return; fi
   size=${MODEL_SIZE:-256M}; case $1 in xfs) size=320M ;; vfat-12) size=100M ;; esac
   truncate -s "$size" "$2"
   case $1 in
@@ -109,7 +111,7 @@ all() { # FS WHERE FOLDER [ARGUMENT...]
   # spec: tests/regressions/model/deleted-while-open.ops, two-names.ops (NTFS and APFS) -- until those pass, the random operations go around
   #       them (MODEL_AROUND= does not)
   known=fuse-hidden; case $f in ntfs|apfs) known=$known,hard-links ;; esac
-  ! want random || model run "$f" "$w" ${MODEL_AROUND---around $known} --seeds "${MODEL_SEEDS:-$ROOT/tests/seeds/model}" ${SHA:+--commit "$SHA"} --ops "${MODEL_OPS:-2000}" \
+  ! want random || model run "$f" "$w" ${MODEL_AROUND---around $known} --seeds "${MODEL_SEEDS:-$ROOT/tests/seeds/model}" ${SHA:+--commit "$SHA"} --ops "${MODEL_OPS:-2000}" --procs "${MODEL_PROCS:-3}" \
     ${MODEL_ALSO:+--also "$MODEL_ALSO"} "$@" "$d"
 }
 one() { # NAME: its own volume, from nothing
@@ -119,7 +121,7 @@ one() { # NAME: its own volume, from nothing
   up "$fs" || { echo "not ok - $fs: mounted"; return; }
   set -- --remount "sh '$ROOT/tests/model-linux.sh' remount '$fs' '$W' '$M'"
   all "${fs%%-*}" "linux-$fs" "$(at "$fs")" "$@"
-  ! want full || model full "${fs%%-*}" "linux-$fs" "$@" "$(at "$fs")"
+  ! want full || model full "${fs%%-*}" "linux-$fs" --procs "${MODEL_PROCS:-3}" "$@" "$(at "$fs")"
   # platform: lklfuse prints LKL's console, so what the kernel said of the volume is there
   if grep -E 'BUG:|WARNING:|Kernel panic|corrupt|EXT4-fs error|BTRFS error|XFS .*(Internal|Metadata)' "$W/said.$fs"; then echo "not ok - $fs: the kernel had nothing to say against it"; fi
   if down "$fs"; then echo "ok - $fs: it unmounts"; else echo "not ok - $fs: it unmounts"; end "$fs"; fi
