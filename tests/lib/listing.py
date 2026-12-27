@@ -6,8 +6,9 @@ usage: listing.py [options] DIR
 
 DIR is a folder on the filesystem under test, empty or absent; everything happens in it, and it is emptied again when
 all is well. Nothing else is needed: no image, no mount command, no daemon. It runs as a user, under python 2.7 or 3, on
-macOS and Linux, and prints TAP; exit 1 if any check fails. A name counts against a listing only if nobody touched that
-file while it was listed: missing, shown twice, or never made at all. "." and ".." are shown once each.
+macOS and Linux, and prints TAP; exit 1 if any check fails, 2 if it could not check. A name counts against a listing
+only if nobody touched that file while it was listed: missing, shown twice, or never made at all. "." and ".." are
+shown once each.
 
   --label NAME     put before every check's name (default: none)
   --seconds N      how long the listers and the changers run against each other (default 20)
@@ -35,7 +36,8 @@ def sym(*names):
             return getattr(libc, n)
         except AttributeError:
             pass
-    raise SystemExit('listing.py: libc has none of %s' % ', '.join(names))
+    sys.stderr.write('listing.py: libc has none of %s\n' % ', '.join(names))
+    sys.exit(2)
 
 
 def fn(result, args, *names):
@@ -559,7 +561,7 @@ class Checks(object):
         print('1..%d' % self.n)
         if not self.bad:
             shutil.rmtree(self.d, ignore_errors=True)
-        return 1 if self.bad or not self.n else 0
+        return 1 if self.bad else 0 if self.n else 2
 
 
 ALL = ['sizes', 'types', 'rewind', 'pause', 'two', 'seek', 'seekchanged', 'changing', 'commands']
@@ -597,4 +599,8 @@ def main(argv):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception:
+        traceback.print_exc()
+        sys.exit(2)

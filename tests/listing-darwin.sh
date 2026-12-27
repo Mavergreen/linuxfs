@@ -21,10 +21,11 @@ L=$LINUXFS_PREFIX/bin/linuxfs
 [ -x "$L" ] || { echo "no $L -- skipping"; exit 77; }
 W=$(mktemp -d /private/tmp/linuxfs-listing.XXXXXX) || exit 1
 # spec: cli/linuxfs LINUXFS_DOMAIN -- nothing of this user's linuxfs is read or written: no preferences, records, locks or logs
-LINUXFS_DOMAIN=dev.mavergreen.linuxfs.listing-test LINUXFS_MACHINE_DOMAIN=$W/no-machine-domain
+LINUXFS_DOMAIN=dev.mavergreen.linuxfs.listing-test.$$ LINUXFS_MACHINE_DOMAIN=$W/no-machine-domain
 LINUXFS_STATE=$W/state LINUXFS_LOGS=$W/logs LINUXFS_LOCKS=$W/locks
 export LINUXFS_DOMAIN LINUXFS_MACHINE_DOMAIN LINUXFS_STATE LINUXFS_LOGS LINUXFS_LOCKS
 M=$W/mnt; mkdir "$M"
+"$L" prefs APFSWrite on || exit 1
 mounted() { mount | grep -qF " on $M ("; }
 # platform: Spotlight and Finder open a volume just mounted, and an unmount meanwhile is refused as busy: asked again, never forced
 down() {
@@ -32,7 +33,7 @@ down() {
   while mounted && ! "$L" unmount "$M" > "$W/said" 2>&1; do i=$((i + 1)); [ $i -le 20 ] || { cat "$W/said"; return 1; }; sleep 1; done
   if mounted; then return 1; fi
 }
-trap 'down; exit 130' INT TERM HUP
+trap 'down; defaults delete "$LINUXFS_DOMAIN"; exit 130' INT TERM HUP
 listing() { # LABEL FOLDER CHECKS [ARCH]: 1 is a check that failed, and has said so; anything else that is not 0 is listing.py failing
   ${4:+arch "-$4"} /usr/bin/python2.7 -B "$HERE/lib/listing.py" --label "$1" --seconds "${LISTING_SECONDS:-20}" ${3:+--only "$3"} "$2"
   [ $? -le 1 ] || echo "not ok - $1: listing.py ran"
@@ -57,5 +58,6 @@ all() {
   /^(not )?ok/ { t = $0; sub(/^(not )?ok [0-9]* *- /, "", t); bad += /^not/; print (/^not/ ? "not " : "") "ok " ++n " - " t; fflush(); next }
   { print } END { if (!end) print "not ok " ++n " - every check ran"; print "1.." n; exit (bad || !end) }'
 bad=$?
+defaults delete "$LINUXFS_DOMAIN"
 if mounted; then echo "# still mounted: $M"; else rm -rf "$W"; fi
 exit $bad
