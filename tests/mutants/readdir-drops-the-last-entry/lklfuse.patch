@@ -1,6 +1,6 @@
 --- a/tools/lkl/lklfuse.c
 +++ b/tools/lkl/lklfuse.c
-@@ -2545,5 +2545,5 @@
+@@ -2553,5 +2553,5 @@
  			lo = mid + 1;
  	}
 -	for (; lo < h->n; lo++) {

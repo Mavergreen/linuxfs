@@ -2000,7 +2000,8 @@ static int holds(const struct reader *r, int from, int to)
 static void many_readers_tests(void)
 {
 	struct fuse_file_info f = { 0 };
-	struct reader a = { 0 }, b = { 0 }, c = { 0 };
+	struct reader a = { 0 }, b = { 0 }, c = { 0 }, paused = { 0 };
+	struct lklfuse_dirh *h;
 	char path[32];
 	int i, bad = 0, had;
 
@@ -2028,9 +2029,27 @@ static void many_readers_tests(void)
 	is(holds(&a, 100, 300), 200, "many readers: and misses no file that was there all along");
 	is(a.twice, 0, "many readers: and has none twice");
 
+	h = (struct lklfuse_dirh *)(uintptr_t)f.fh;
+	is(read_on(&paused, 40, &f), 0, "many readers: pause before a failed refresh");
 	dents = DENTS_FAIL;
 	is(read_on(&c, 40, &f), -EIO, "many readers: a read of the folder that fails says so");
 	dents = DENTS_ASIS;
+	is(read_on(&paused, 40, &f), 0, "many readers: continue after EIO");
+	is(paused.n, 80, "many readers: another 40 entries after EIO");
+
+	h->last = INT_MAX - 1;
+	is(lklfuse_mkdir("/many/new1", 0755), 0, "many readers: one more name would fit");
+	is(lklfuse_mkdir("/many/new2", 0755), 0, "many readers: a second would overflow");
+	is(read_on(&c, 40, &f), -EOVERFLOW, "many readers: refuse an unrepresentable cookie");
+	is(h->last, INT_MAX - 1, "many readers: a failed refresh spends no cookies");
+	is(read_on(&paused, 1000, &f), 0, "many readers: continue after EOVERFLOW");
+	is(paused.n, 202, "many readers: the previous listing survives");
+	is(holds(&paused, 100, 300), 200, "many readers: continuation misses nothing");
+	is(paused.twice, 0, "many readers: continuation repeats nothing");
+	is(lklfuse_rmdir("/many/new2"), 0, "many readers: remove the excess name");
+	is(read_on(&c, 1000, &f), 0, "many readers: retry succeeds");
+	is(c.off == INT_MAX, 1, "many readers: last representable cookie");
+	is(lklfuse_rmdir("/many/new1"), 0, "many readers: remove the last name");
 	had = b.n;
 	b.off = 0;
 	is(read_on(&b, 1000, &f), 0, "many readers: and the next one is right");
