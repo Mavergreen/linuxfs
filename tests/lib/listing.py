@@ -28,7 +28,7 @@ kernel, and whoever looked into that folder after them, until a reboot.
                    which 10.9's own HFS+ fails: readdir says EINVAL after a seekdir into a folder that has changed)
 """
 from __future__ import print_function
-import ctypes, ctypes.util, errno, json, os, random, shutil, stat, struct, subprocess, sys, tempfile, threading, time, traceback
+import ctypes, ctypes.util, errno, json, os, random, re, shutil, stat, struct, subprocess, sys, tempfile, threading, time, traceback
 
 MAC = sys.platform == 'darwin'
 
@@ -178,7 +178,7 @@ def whole(opener, path):
         s.close()
 
 
-def wrong(names, keep, dots=True):
+def wrong(names, keep, dots=True, changing=False):
     """What is wrong with a listing of a folder whose untouched files are the set KEEP: '' if nothing."""
     seen, bad = {}, []
     for n in names:
@@ -186,7 +186,7 @@ def wrong(names, keep, dots=True):
     must = set(keep) | (set(['.', '..']) if dots else set())
     missing = sorted(n for n in must if n not in seen)
     twice = sorted(n for n in must if seen.get(n, 0) > 1)
-    alien = sorted(n for n in seen if n not in must and not churned(n))
+    alien = sorted(n for n in seen if n not in must and not (changing and churned(n)))
     for what, them in (('missing', missing), ('twice', twice), ('never made', alien)):
         if them:
             bad.append('%d %s (%s%s)' % (len(them), what, them[0][:40], ', ...' if len(them) > 1 else ''))
@@ -211,7 +211,7 @@ def fill(d, names):
 
 
 def churned(name):
-    return '-churn-' in name
+    return re.match(r'^[0-9a-f]{4}-churn-([0-9a-f]{8}y{0,59}|late[0-9]+)\Z', name)
 
 
 def latecomer(i):
@@ -232,30 +232,33 @@ def ready(stop):
 def role_list(d, stop, arg):
     """List D over and over until STOP exists, and twice at least, by the ways programs do; ARG has the names, and how."""
     keep = arg['keep']
-    out = {'lists': 0, 'bad': 0, 'first': ''}
+    counts = [0] * arg['threads']
+    out = {'lists': 0, 'threads': counts, 'bad': 0, 'first': ''}
     guard = threading.Lock()
 
-    def loop(k):
-        n = 0
-        while not os.path.exists(stop) or (n < 2 and not arg.get('goes')):
-            n += 1
-            try:
-                if arg['one'] or k % 2:
-                    w = wrong(whole(Shared if arg['one'] else Stream, d), keep)
-                else:
-                    w = wrong(os.listdir(d), keep, dots=False)
-            except (OSError, IOError) as e:
-                if arg.get('goes') and e.errno in (errno.ENOENT, errno.EINVAL, errno.ENOTDIR):
-                    time.sleep(0.01)
-                    continue
-                w = 'error: %s' % e
+    def loop(i):
+        try:
+            while counts[i] < 2 or not os.path.exists(stop):
+                try:
+                    dots = bool(arg['one'] or (arg['k'] + i) % 2)
+                    names = whole(Shared if arg['one'] else Stream, d) if dots else os.listdir(d)
+                    w = wrong(names, keep, dots, arg.get('changing'))
+                except (OSError, IOError) as e:
+                    if arg.get('goes') and counts[i] >= 2 and e.errno in (errno.ENOENT, errno.EINVAL, errno.ENOTDIR):
+                        return
+                    raise
+                with guard:
+                    counts[i] += 1
+                    out['lists'] += 1
+                    if w and not arg.get('goes'):
+                        out['bad'] += 1
+                        out['first'] = out['first'] or w
+                    if counts[i] == 2 and min(counts) == 2:
+                        ready(stop)
+        except BaseException as e:
             with guard:
-                out['lists'] += 1
-                if w and not arg.get('goes'):
-                    out['bad'] += 1
-                    out['first'] = out['first'] or w
-    ready(stop)
-    many = [threading.Thread(target=loop, args=(arg['k'] + i,)) for i in range(arg['threads'])]
+                out['error'] = 'reader %d: %r' % (i, e)
+    many = [threading.Thread(target=loop, args=(i,)) for i in range(arg['threads'])]
     [t.start() for t in many]
     [t.join() for t in many]
     return out
@@ -359,8 +362,25 @@ class Others(object):
             output.close()
             said.setdefault(role, []).append(json.loads(out.decode()) if p.returncode == 0 else {'died': p.returncode})
         shutil.rmtree(self.tmp)
-        self.died = [(role, s['died']) for role in said for s in said[role] if 'died' in s]
         return said
+
+
+def worker_error(said, listers, each, churners):
+    readers, changers = said.get('list', []), said.get('churn', [])
+    if len(readers) != listers or len(changers) != churners:
+        return 'missing workers'
+    for role in said:
+        for worker in said[role]:
+            if 'died' in worker or worker.get('error'):
+                return '%s failed: %r' % (role, worker)
+    for reader in readers:
+        counts = reader.get('threads', [])
+        if reader.get('bad') or len(counts) != each or min(counts) < 2:
+            return 'reader: %r' % reader
+    for changer in changers:
+        if any(changer.get(k, 0) < 20 for k in ('create', 'delete', 'rename')):
+            return 'too few changes: %r' % changer
+    return ''
 
 
 class Checks(object):
@@ -443,21 +463,15 @@ class Checks(object):
             o = Others()
             each = 2 if self.o['one-handle'] else 1
             for k in range(self.o['listers']):
-                o.start('list', self.d, keep=self.keep, one=self.o['one-handle'], threads=each, k=k)
+                o.start('list', self.d, keep=self.keep, one=self.o['one-handle'], threads=each, k=k, changing=bool(churners))
             for c in range(churners):
                 o.start('churn', self.d, seed=self.o['seed'] + c, most=self.o['files'] // 4)
             time.sleep(self.o['seconds'] if churners else self.o['seconds'] / 4.0)
             said = o.stop()
             lists = sum(s.get('lists', 0) for s in said['list'])
             bad = sum(s.get('bad', 0) for s in said['list'])
-            first = [s['first'] for s in said['list'] if s.get('first')]
             did = dict((k, sum(s.get(k, 0) for s in said.get('churn', []))) for k in ('create', 'delete', 'rename'))
-            errors = [s['error'] for s in said.get('churn', []) if s.get('error')]
-            why = '%d of %d listings: %s' % (bad, lists, first[0]) if bad else 'a program died: %r' % o.died if o.died else ''
-            why = why or (errors and 'a change failed: ' + errors[0]) or ''
-            # each lister listed more than once, and the changes were many: else nothing was put to the test
-            if not why and (lists < 2 * self.o['listers'] or (churners and min(did.values()) < 20)):
-                why = 'too little happened: %d listings, %r' % (lists, did)
+            why = worker_error(said, self.o['listers'], each, churners)
             self.ok(why, '%d programs list %d files%s: every listing is right' % (
                 self.o['listers'], len(self.keep), ' while 2 create, delete and rename others' if churners else ''))
             self.note('%d listings, %d wrong; %s' % (lists, bad, ', '.join('%s %d' % i for i in sorted(did.items()))))
@@ -469,10 +483,11 @@ class Checks(object):
             d, keep, churn = self.scratch('pause', 1500, 1500)
             s = self.opener(d)
             got = rest(s, int(3000 * part))
-            second = self.change(d, churn[:1200], [latecomer(i) for i in range(300)])
+            late = [latecomer(i) for i in range(300)]
+            second = self.change(d, churn[:1200], late)
             got += rest(s)
             s.close()
-            self.ok(wrong(got, keep) and 'the first: ' + wrong(got, keep) or wrong(second, keep) and 'the second: ' + wrong(second, keep),
+            self.ok(wrong(got, keep, changing=True) or wrong(second, keep + churn[1200:] + late),
                     'a lister that pauses %s while the folder changes and is listed' % where)
             shutil.rmtree(d)
 
@@ -496,7 +511,7 @@ class Checks(object):
             touch(os.path.join(d, latecomer(turn)))
         a.close()
         b.close()
-        self.ok(wrong(got[0], keep) or wrong(got[1], keep), 'two openers in one program, reading by turns')
+        self.ok(wrong(got[0], keep, changing=True) or wrong(got[1], keep, changing=True), 'two openers in one program, reading by turns')
         shutil.rmtree(d)
 
     def rewind(self):
@@ -510,7 +525,7 @@ class Checks(object):
         touch(os.path.join(d, latecomer(1)))
         s.rewind()
         again = rest(s)
-        self.ok(wrong(again, keep), 'rewinddir: the same handle lists the folder again')
+        self.ok(wrong(again, keep + [latecomer(1)]), 'rewinddir: the same handle lists the folder again')
         self.ok('' if latecomer(1) in again else 'the new file is not shown', 'rewinddir: with a file made since')
         self.ok('' if not set(churn) & set(again) else 'files deleted since are shown', 'rewinddir: without the files deleted since')
         s.close()
@@ -529,14 +544,16 @@ class Checks(object):
             if e is None:
                 break
             got.append(e[0])
-        why = wrong(got, keep)
+        why = wrong(got, keep + churn)
         if changing:
-            why = why or wrong(self.change(d, churn, [latecomer(i) for i in range(200)]), keep)
+            late = [latecomer(i) for i in range(200)]
+            why = why or wrong(self.change(d, churn, late), keep + late)
         for at, where in reversed(marks):
             s.seek(where)
             before = set(got[:at])
             more = rest(s)
-            why = why or wrong(more, [n for n in keep if n not in before], dots=at == 0)
+            expected = [n for n in keep + ['.', '..'] if n not in before] if changing else got[at:]
+            why = why or wrong(more, expected, dots=False, changing=changing)
             if why:
                 why = 'from entry %d (position %d): %s' % (at, where, why)
                 break
@@ -556,7 +573,7 @@ class Checks(object):
             def others(where, role, **arg):
                 o = Others()
                 for k in range(self.o['listers']):
-                    o.start('list', where, keep=keep, one=False, threads=1, k=k, goes=1)
+                    o.start('list', where, keep=keep, one=False, threads=1, k=k, goes=1, changing=True)
                 if role:
                     o.start(role, where, seed=r, **arg)
                 return o
@@ -565,7 +582,7 @@ class Checks(object):
             command(['cp', '-R', d, to])
             said = o.stop()
             lists += sum(s.get('lists', 0) for s in said['list'])
-            copy = copy or wrong(os.listdir(to), keep, dots=False) or (o.died and 'a program died: %r' % o.died) or ''
+            copy = copy or wrong(os.listdir(to), keep, dots=False, changing=True) or worker_error(said, self.o['listers'], 1, 1)
             for gone, role, cmd in ((d, None, ['rm', '-rf', d]), (to, 'delete', ['find', to, '-delete'])):
                 o = others(gone, role)
                 status, err = command(cmd)
@@ -573,7 +590,7 @@ class Checks(object):
                 lists += sum(s.get('lists', 0) for s in said['list'])
                 left = os.listdir(gone) if os.path.isdir(gone) else []
                 kept = [n for n in left if n in set(keep)]
-                why = 'a program died: %r' % o.died if o.died else ''
+                why = worker_error(said, self.o['listers'], 1, 0)
                 if cmd[0] == 'rm':
                     if status or os.path.isdir(gone):
                         why = why or 'exit %d, %d files left: %s' % (status, len(left), err[:200])
@@ -632,6 +649,8 @@ def main(argv):
             v = argv.pop(0)
             opt[k] = v.split(',') if k == 'only' else v if k == 'label' else int(v)
     opt['only'] = opt['only'] or [x for x in ALL if x not in (('sizes', 'commands') if opt['one-handle'] else ('seekchanged',) if MAC else ())]
+    if any(opt[k] <= 0 for k in ('rounds', 'seconds', 'files', 'listers')):
+        usage()
     if len(argv) != 1 or set(opt['only']) - set(ALL) or (opt['one-handle'] and MAC):
         usage()
     opt['dir'] = os.path.abspath(argv[0])
