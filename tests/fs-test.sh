@@ -10,7 +10,8 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/build/msc.sh"
-D=$HOME/Library/Caches/mm-build/linuxfs-fs-test; rm -rf "$D"; mkdir -p "$D"
+# platform: two checkouts may run this at once, so each has its own directory
+D=$HOME/Library/Caches/mm-build/linuxfs-fs-test-$(printf %s "$ROOT" | cksum | cut -d" " -f1); rm -rf "$D"; mkdir -p "$D"
 CL=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/clang22" 2>/dev/null) || exit 1
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" 2>/dev/null) || exit 1
 "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O2 -Wall -Werror -fuse-ld=lld -DLINUXFS_PROBE_NO_MAIN \
@@ -32,7 +33,7 @@ cleanup() {
   for p in $mdpid $tp $wd; do kill "$p" 2>/dev/null; done
   test -z "$lastcg" || ! kill -0 -- "-$lastcg" 2>/dev/null || kill -9 -- "-$lastcg" 2>/dev/null
   for d in $devs; do hdiutil detach -quiet "$d" 2>/dev/null || hdiutil detach -quiet -force "$d" 2>/dev/null; done
-  test -z "${passed:-}" || rm -f "$D"/*.img; }
+  test -z "${passed:-}" || sh "$ROOT/tests/lib/drop-work.sh" "$D"; }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 e=$(att ext4.img); b=$(att btrfs.img); t=$(att ntfs.img); g=$(att gpt2.img); devs="$e $b $t $g"
@@ -164,7 +165,7 @@ kcstop() { kill "$KCPID" 2>/dev/null; wait "$KCPID" 2>/dev/null; }
 printf 'macfuse_ext4\t/dev/disk909\t/tmp/m\t%s\n' "$(id -u)" > "$M/mnttab"
 mt() { # ARGS...: the mount role with a bare environment, HOME unset, the stand-ins in place
   rm -f "$M/log" "$M/log.n"
-  env -u HOME STUB_LOG="$M/log" LINUXFS_CLI="$M/cli" LINUXFS_DIALOG="$M/dialog" LINUXFS_KEYCHAIN_SOCK="$SOCK" LINUXFS_MNTTAB="$M/mnttab" "$@"; }
+  (unset HOME; exec env STUB_LOG="$M/log" LINUXFS_CLI="$M/cli" LINUXFS_DIALOG="$M/dialog" LINUXFS_KEYCHAIN_SOCK="$SOCK" LINUXFS_MNTTAB="$M/mnttab" "$@"); }
 rm -f "$SOCK"
 mt "$MD" -o nodev -o noowners /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && grep -qx 'args: da-mount /dev/disk909 /tmp/m' "$M/log"; ok $? "mount runs 'da-mount DEV MNT' for -o nodev -o noowners (rc $rc: $(head -1 "$M/log" 2>/dev/null))"
@@ -189,7 +190,7 @@ cat > "$M/cli7" <<'EOS'
 exit 7
 EOS
 chmod +x "$M/cli7"
-env -u HOME LINUXFS_CLI="$M/cli7" "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
+(unset HOME; exec env LINUXFS_CLI="$M/cli7" "$MD" /dev/disk909 /tmp/m) >/dev/null 2>&1; rc=$?
 [ $rc = 7 ]; ok $? "the CLI's exit status is the mount's (rc $rc)"
 # spec: tools/fs.c -- encrypted: the keeper has nothing, the dialog gives pw and says remember
 kc none
@@ -269,7 +270,7 @@ exit 0
 EOS
 chmod +x "$M/clibg"
 t0=$(date +%s)
-rm -f "$M/log"; env -u HOME STUB_LOG="$M/log" LINUXFS_CLI="$M/clibg" LINUXFS_MNTTAB="$M/mnttab" "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
+rm -f "$M/log"; (unset HOME; exec env STUB_LOG="$M/log" LINUXFS_CLI="$M/clibg" LINUXFS_MNTTAB="$M/mnttab" "$MD" /dev/disk909 /tmp/m) >/dev/null 2>&1; rc=$?
 t1=$(date +%s)
 [ $rc = 0 ] && [ $((t1 - t0)) -lt 3 ]; ok $? "a CLI that leaves a background child: the mount returns in $((t1 - t0)) s, not when the child ends (rc $rc)"
 fds=$(sed -n 's/^fds: //p' "$M/log" | tr -d '\n'); case " $fds " in *" 255 "*) fds=$(echo " $fds " | sed 's/ 255 / /') ;; esac
@@ -975,7 +976,7 @@ mdstop() { kill "$mdpid" 2>/dev/null; wait "$mdpid" 2>/dev/null; mdpid=; }
 # spec: tools/fs.c ask_mountd -- ask ARGS...: the mount role as the console user, asking the stand-in (ASK_ROOT=1: root required, no stand-in uid; ASK_ENV adds
 #   to its environment; ASK_SOCK names another socket path); rc, stderr in $M/ask.err, seconds taken in $t
 ask() {
-  if test -n "${ASK_ROOT:-}"; then pu="-u LINUXFS_MOUNTD_PEER_UID"; else pu="LINUXFS_MOUNTD_PEER_UID=$(id -u)"; fi
+  if test -n "${ASK_ROOT:-}"; then unset LINUXFS_MOUNTD_PEER_UID; pu=; else pu="LINUXFS_MOUNTD_PEER_UID=$(id -u)"; fi
   s0=$(date +%s)
   mt env $pu LINUXFS_MOUNTD_SOCK="${ASK_SOCK:-$MS}" LINUXFS_MNTTAB="$M/ask9.mnttab" ${ASK_ENV:-} "$MD" "$@" > /dev/null 2> "$M/ask.err"; rc=$?
   t=$(( $(date +%s) - s0 )); }
@@ -1482,7 +1483,8 @@ done
 grep -q '^failed read' "$D/iof.log" && grep -q 'Attempting to correct errors' "$FA/out" && ! grep -q '^open rw' "$D/iof.log"
 ok $? "ntfsfix -n never opens the volume read-write, not even after its first mount fails (rc $rc, $(tr '\n' '|' < "$D/iof.log"))"
 rm -f "$D"/fa-*.img
-! strings "$D/linuxfs-fs" | grep -qE 'LINUXFS_FS_TEST|unmount-attempt' || false; ok $? "the shipped build carries no LINUXFS_FS_TEST_* code and no unmount-attempt line"
+"$CL/bin/llvm-strings" "$D/linuxfs-fs" > "$D/shipped.s" && ! grep -qE 'LINUXFS_FS_TEST|unmount-attempt' "$D/shipped.s"; ok $? "the shipped build carries no LINUXFS_FS_TEST_* code and no unmount-attempt line"
+"$CL/bin/llvm-strings" "$D/drop/mount_macfuse_ext4" > "$D/drop.s" && grep -q LINUXFS_FS_TEST "$D/drop.s" && grep -q unmount-attempt "$D/drop.s"; ok $? "the test build carries both (so the check above can fail)"
 ! grep -q 'LINUXFS_FS_TEST' "$ROOT"/build/*.sh || false; ok $? "no build script defines LINUXFS_FS_TEST_DROP"
 [ $bad != 0 ] || passed=1
 echo "1..$n"; exit $bad
