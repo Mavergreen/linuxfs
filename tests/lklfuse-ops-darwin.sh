@@ -20,17 +20,20 @@ case "$(uname -s)" in Darwin) ;; *) echo "lklfuse-ops-darwin.sh: runs on a Mac" 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 C=$HOME/Library/Caches/mm-build/linuxfs-gate0
 OUT=${GATE0_DARWIN_OUT:-$C/darwin}
-xa=$C/lklfuse-ops-xa img=$xa/ops.img
-rm -rf "$xa"
+# platform: Docker's share of a Mac is /Users, so not TMPDIR; two checkouts may run this at once
+mkdir -p "$C" && T=$(mktemp -d "$C/lklfuse-ops.XXXXXX") || exit 1
+attd=
+# platform: deleting the file under an attached image panicked a 10.9 Mac, so nothing is deleted unless it detached
+trap 'test -n "$attd" && ! hdiutil detach -quiet -force "$attd" || rm -rf "${T:?}"' EXIT
+xa=$T/xa img=$T/xa/ops.img
 sh "$ROOT/tests/lib/linux-side.sh" make lklfuse-ops-darwin "$xa" || exit 1
 # spec: patches/lkl/0019-lklfuse-darwin-image-lock.patch -- an image hdiutil has attached (read-write, nothing mounted) is one lklfuse refuses
-att=$C/lklfuse-ops-attached.img; rm -f "$att"; dd if=/dev/zero of="$att" bs=1048576 count=1 2> /dev/null
+att=$T/attached.img; dd if=/dev/zero of="$att" bs=1048576 count=1 2> /dev/null
 attd=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage "$att" | awk 'NR == 1 { print $1 }')
 LKLFUSE_OPS_ATTACHED=$att "$OUT/tests/lklfuse-ops" "$img" "$xa" > "$xa.log" 2>&1; rc=$?
-test -z "$attd" || hdiutil detach -quiet -force "$attd"; rm -f "$att"
+test -z "$attd" || ! hdiutil detach -quiet -force "$attd" || attd=
 grep -E '^(ok|not ok|1\.\.)' "$xa.log"
 # spec: tests/lib/check-xattrs.sh -- what lklfuse wrote to the xattr images, read back by Linux (debugfs), as the fsck job reads the smoke's
 rm -f "$img"
 sh "$ROOT/tests/lib/linux-side.sh" check lklfuse-ops-xattrs "$xa" || rc=1
-rm -rf "$xa" "$xa.log"
 exit $rc
