@@ -107,7 +107,8 @@ ok $? "root closing the channel without sending: exit 1, cleanly, the program do
 s0=$(date +%s); out=$(LINUXFS_OPEN_CHAN_TIMEOUT=2 cr_t none --fuse-chan 6:4 "$e" /bin/echo ran); t=$(( $(date +%s) - s0 ))
 echo "$out" | grep -q 'no macFUSE device within 2 s' && echo "$out" | grep -q '^exit 1$' && [ $t -lt 5 ]; ok $? "no device at all: exit 1 at the test build's bound, in $t s"
 # spec: tools/open.c chan_wait_s -- LINUXFS_OPEN_CHAN_TIMEOUT exists only in the test build, and only shortens
-! strings "$D/open" | grep -q LINUXFS_OPEN_CHAN_TIMEOUT || false; ok $? "the shipped linuxfs-open carries no LINUXFS_OPEN_CHAN_TIMEOUT"
+"$CL/bin/llvm-strings" "$D/open" > "$D/open.s" && ! grep -q LINUXFS_OPEN_CHAN_TIMEOUT "$D/open.s"; ok $? "the shipped linuxfs-open carries no LINUXFS_OPEN_CHAN_TIMEOUT"
+"$CL/bin/llvm-strings" "$D/open-t" | grep -q LINUXFS_OPEN_CHAN_TIMEOUT; ok $? "the test build does (so the check above can fail)"
 # spec: tools/open.c fuse_chan -- the lock stays held across the exec on fd 7: lklfuse's own open of /dev/fd/7 shares it, and no
 #       other process can take it while the program runs
 cat > "$D/lockprobe.pl" <<'EOP'
@@ -213,8 +214,8 @@ test $rc -eq 0 && test "$out" = "ext4${T}helped"; ok $? "a disk whose node is ro
 out=$(tor 0 --probe "$D/ext4.img"); rc=$?
 test $rc -eq 0 && test "$out" = "ext4${T}helped"; ok $? "and probed (rc $rc: '$out')"
 kill $thp 2>/dev/null; wait $thp 2>/dev/null; thp=
-! strings "$D/helper" | grep -q LINUXFS_HELPER_TEST_ || false; ok $? "the shipped linuxfs-helper carries no LINUXFS_HELPER_TEST_ string"
-strings "$D/helper-t" | grep -q LINUXFS_HELPER_TEST_NODE_UID; ok $? "the test build does (so the check above can fail)"
+"$CL/bin/llvm-strings" "$D/helper" > "$D/helper.s" && ! grep -q LINUXFS_HELPER_TEST_ "$D/helper.s"; ok $? "the shipped linuxfs-helper carries no LINUXFS_HELPER_TEST_ string"
+"$CL/bin/llvm-strings" "$D/helper-t" | grep -q LINUXFS_HELPER_TEST_NODE_UID; ok $? "the test build does (so the check above can fail)"
 kill $hp; wait $hp 2>/dev/null
 "$D/open" --probe "$D/ext4.img" > /dev/null 2>&1; [ $? -eq 3 ]; ok $? "with no helper listening, exit 3"
 echo "1..$n"; exit $bad
