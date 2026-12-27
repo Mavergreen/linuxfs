@@ -9,6 +9,8 @@
 #            --path cli    `linuxfs mount IMAGE`, on a folder whose name has a space, an accent and Hangul
 #            --path da     the image attached as a disk, mounted by `diskutil mount` in /Volumes: the installed bundles and mount daemon
 #            --path login  the same by root with nobody at the console (tests/lib/no-login.sh)
+#          Only in a throwaway guest, LINUXFS_DISPOSABLE_GUEST=1: never set that on a Mac anyone uses. Programs that race on a macFUSE
+#          volume can hang 10.9 in the kernel. Elsewhere MODEL_PROCS=1 runs what one program can do, and says which files need more.
 #          MODEL_ONLY is one of regressions, random, full. MODEL_SEEDS is another file of seeds, MODEL_OPS operations for each
 #          (default 2000), MODEL_COMMIT the commit (default GITHUB_SHA, or HEAD), MODEL_OUT where a failing seed's operations go (default: the
 #          current folder). MODEL_ALSO, a command, runs after each seed with an empty folder of the volume as its last argument, and must exit 0.
@@ -66,6 +68,7 @@ fi
 [ "$(uname -s)" = Darwin ] || { echo "not a Mac -- skipping"; exit 77; }
 [ $# -ge 1 ] || { echo "usage: model-darwin.sh [--path cli|da|login] IN [FS...] -- skipping"; exit 77; }
 [ "$(id -u)" != 0 ] || { echo "model-darwin.sh: run it as a user" >&2; exit 1; }
+[ "${LINUXFS_DISPOSABLE_GUEST:-0}" = 1 ] || [ "${MODEL_PROCS:-}" = 1 ] || { echo "programs that race on a macFUSE volume can hang 10.9 in the kernel: runs only where LINUXFS_DISPOSABLE_GUEST=1 says this Mac is a throwaway guest, or with MODEL_PROCS=1 -- skipping"; exit 77; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 less=; [ "$1" != minimize ] || { less=$3 from=$4 to=$5; set -- "$2"; }
 IN=$(cd "$1" && pwd) || exit 1
@@ -100,12 +103,16 @@ model() { # COMMAND FS [ARGUMENT...]
 want() { case ${MODEL_ONLY:-$1} in "$1") ;; *) false ;; esac; }
 all() { # FS FOLDER [ARGUMENT...]
   f=$1 d=$2; shift 2
-  if want regressions; then for r in "$HERE"/regressions/model/*.ops; do [ ! -f "$r" ] || model replay "$f" "$@" "$d" "$r"; done; fi
+  if want regressions; then for r in "$HERE"/regressions/model/*.ops; do
+    [ -f "$r" ] || continue
+    if [ "${MODEL_PROCS:-3}" = 1 ] && ! grep -q '^{.*"procs": 1}' "$r"; then echo "# not run, as it needs two programs: ${r##*/}"; continue; fi
+    model replay "$f" --procs 1 "$@" "$d" "$r"
+  done; fi
   # spec: tests/regressions/model/deleted-while-open.ops, two-names.ops, into-itself.ops -- until those pass, the random operations go around them
   #       (MODEL_AROUND= does not)
   # shellcheck disable=SC2086 # an option and its value
   ! want random || model run "$f" ${MODEL_AROUND---around fuse-hidden,hard-links,into-itself} --seeds "${MODEL_SEEDS:-$HERE/seeds/model}" ${SHA:+--commit "$SHA"} \
-    --ops "${MODEL_OPS:-2000}" ${MODEL_ALSO:+--also "$MODEL_ALSO"} "$@" "$d"
+    --ops "${MODEL_OPS:-2000}" --procs "${MODEL_PROCS:-3}" ${MODEL_ALSO:+--also "$MODEL_ALSO"} "$@" "$d"
 }
 volumes() {
   w=mac-control; all hfs "$W/control"
@@ -114,7 +121,7 @@ volumes() {
     put "$IN/$fs.img" || { echo "not ok - $w: a volume from $IN"; continue; }
     if up; then
       all "$fs" "$mp" --remount "/bin/sh '$HERE/model-darwin.sh' --path $path remount"
-      ! want full || model full "$fs" --remount "/bin/sh '$HERE/model-darwin.sh' --path $path remount" "$mp"
+      ! want full || model full "$fs" --procs "${MODEL_PROCS:-3}" --remount "/bin/sh '$HERE/model-darwin.sh' --path $path remount" "$mp"
       if down; then echo "ok - $w: it unmounts"; else echo "not ok - $w: it unmounts"; break; fi
     else
       echo "not ok - $w: it mounts"

@@ -20,10 +20,12 @@
 #                             fuse-hidden, the .fuse_hidden files of what is deleted while open, and the folders they keep from being
 #                             deleted; hard-links, a file's second name; into-itself, a folder moved into one of its own,
 #                             or onto one that holds it
-#            --plant NAME     a fault of our own, to see it found: rename-copies write-rounds list-drops fsync-lies room-lies xattr-lies
+#            --plant NAME     a fault of our own, to see it found: rename-copies write-rounds list-drops room-lies xattr-lies
 #          Every listing must be the model's, every byte, and every error the one a program is promised. Operations that cannot affect
 #          each other run at once; what reads while another writes may see each byte old or new. A failure prints
 #            REPLAY: model FS WHERE SEED OPS PROCS
+#          On a macFUSE volume of a Mac, more than one process and --also are refused (2) but in a throwaway guest, which
+#          LINUXFS_DISPOSABLE_GUEST=1 says: two programs changing the same names there have hung 10.9 in the kernel.
 #          TAP on stdout; exit 0 all right, 1 a failure, 2 misuse, 4 a failure after which the volume may answer nothing more.
 from __future__ import print_function
 import ctypes, errno, getopt, hashlib, json, multiprocessing, os, random, shutil, signal, stat, subprocess, sys, time, unicodedata
@@ -1636,6 +1638,19 @@ def misuse(why):
     sys.exit(2)
 
 
+def on_macfuse(path):
+    if not MAC:
+        return False
+    path, best, kind = os.path.realpath(path).decode('utf-8') if PY2 else os.path.realpath(path), u'', u''
+    path = unicodedata.normalize('NFD', path)
+    for line in subprocess.check_output(['mount']).decode('utf-8', 'replace').splitlines():
+        at, _, how = line.partition(u' on ')[2].rpartition(u' (')
+        at = unicodedata.normalize('NFD', at)
+        if len(at) >= len(best) and (path + u'/').startswith(at.rstrip(u'/') + u'/'):
+            best, kind = at, how
+    return u'fuse' in kind.split(u',')[0]
+
+
 def main(argv):
     if len(argv) < 2 or argv[1] not in ('run', 'full', 'replay', 'minimize'):
         misuse('run|full|replay|minimize [OPTION...] DIR [FILE.ops...]')
@@ -1660,6 +1675,10 @@ def main(argv):
     opt.dir = args[0].decode('utf-8') if PY2 else args[0]
     if not os.path.isdir(args[0]):
         misuse(args[0] + ' is no folder')
+    several = max([opt.procs] + [ops_read(f)[0]['procs'] for f in (args[1:] if argv[1] == 'replay' else args[1:2])])
+    if (several > 1 or opt.also) and os.environ.get('LINUXFS_DISPOSABLE_GUEST') != '1' and on_macfuse(args[0]):
+        misuse('programs that race on a macFUSE volume can hang 10.9 in the kernel: several processes and --also run only where '
+               'LINUXFS_DISPOSABLE_GUEST=1 says this Mac is a throwaway guest')
     tap, label = Tap(), u'%s, %s' % (opt.fs, opt.where)
     if argv[1] == 'run':
         for seed in seeds or misuse('run needs a --seed, --seeds or --commit'):
