@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
-#include <assert.h>
+#include "check.h"
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -493,6 +493,5 @@ int main(void)
 	test_aborts_when_check_fails();
 	test_256gib_btrfs_backup_and_coalescing();
 	test_error_paths();
-	puts("wipe signature cases passed");
-	return 0;
+	return checks_done();
 }

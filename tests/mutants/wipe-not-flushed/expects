@@ -1,2 +1,2 @@
 tests/wipe-test.sh
-says: Assertion
+says: m.flush_calls == 1

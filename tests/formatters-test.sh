@@ -6,6 +6,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/linuxfs-format.XXXXXX")
 attached=
 trap '[ -z "$attached" ] || hdiutil detach -force "$attached" > /dev/null 2>&1 || :; rm -rf "$T"' EXIT
 umask 022
+n=0
+ok() { n=$((n + 1)); echo "ok $n - $(printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177-\377')"; }
 mkdir "$T/built"
 for f in lklfuse linuxfs-fs; do touch "$T/built/$f"; done
 cat > "$T/built/mke2fs" <<'EOF'
@@ -110,6 +112,7 @@ for fs in ('ext4', 'ntfs', 'btrfs', 'xfs', 'f2fs', 'apfs'):
         assert max_size > 68719476736 and max_size == 17592186044416, (fs, max_size)
     assert current == original, 'mount or unrelated metadata changed: ' + fs
 PY
+ok "each bundle names its formatter, checker, sizes and media types, and changes nothing else"
 ext="$base/macfuse_ext4.fs/Contents/Resources/newfs_linuxfs_ext4"
 ntfs="$base/macfuse_ntfs.fs/Contents/Resources/newfs_linuxfs_ntfs"
 f2fs="$base/macfuse_f2fs.fs/Contents/Resources/newfs_linuxfs_f2fs"
@@ -125,6 +128,7 @@ expect_ok() {
     [ "$rc" = "$want_rc" ] || { echo "expected rc $want_rc for $wrapper '$label' '$device', got $rc: $(cat "$T/err")" >&2; exit 1; }
     printf '%s\n' "$@" > "$T/expected"
     cmp "$T/expected" "$T/actual" || { echo "argv mismatch for $wrapper '$label' '$device'" >&2; exit 1; }
+    ok "${wrapper##*/} '$label' $device runs its formatter, with those arguments"
 }
 
 expect_bad() {
@@ -133,6 +137,7 @@ expect_bad() {
     APFSWrite=on "$wrapper" -v "$label" "$device" > "$T/actual" 2>/dev/null || rc=$?
     [ "$rc" = 2 ] || { echo "invalid ($wrapper '$label' '$device') exited $rc, want 2" >&2; exit 1; }
     [ ! -s "$T/actual" ] || { echo "invalid ($wrapper '$label' '$device') reached formatter" >&2; exit 1; }
+    ok "${wrapper##*/} '$label' $device is refused"
 }
 
 cafe=$(printf 'Caf\303\251')
@@ -197,6 +202,7 @@ for wrapper in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs" "$xfs"; do
     "$wrapper" -F SPIKETEST /dev/rdisk942s1 > "$T/actual" 2>/dev/null || rc=$?
     [ "$rc" = 2 ] || { echo 'invalid -F flag did not exit 2' >&2; exit 1; }
     [ ! -s "$T/actual" ] || { echo 'invalid -F flag reached formatter' >&2; exit 1; }
+    ok "${wrapper##*/} -F is refused"
 done
 
 expect_bad "$ext" '0123456789abcdefg' /dev/rdisk942s1
@@ -213,6 +219,7 @@ for w in "$f2fs" "$btrfs" "$apfs"; do expect_bad "$w" "$s201" /dev/rdisk942s1; e
 for w in "$ext" "$ntfs" "$f2fs" "$btrfs" "$apfs" "$xfs"; do for l in 'a:b' 'a,b' 'a=b' 'a\b' .hidden; do expect_bad "$w" "$l" /dev/rdisk942s1; done; done
 # spec: tools/fsrules.h fsrules_label_ok -- the formatters' perl and the C rules give one verdict on every name, for every format
 FSRULES_TEST_DIR=$T/fsrules sh "$ROOT/tests/fsrules-test.sh" > /dev/null || { echo 'fsrules-test failed' >&2; exit 1; }
+ok 'the C rules pass their own test'
 for pair in ext4:"$ext" ntfs:"$ntfs" f2fs:"$f2fs" btrfs:"$btrfs" apfs:"$apfs" xfs:"$xfs"; do
     fs=${pair%%:*} w=${pair#*:}
     for l in 'my data' "$cafe" "$emoji" a SPIKETEST x.y 'a b' a/b a:b a,b a=b 'a\b' .x .. "$(printf 'a\tb')" "$bad_utf8_1" "$bad_utf8_2" \
@@ -221,6 +228,7 @@ for pair in ext4:"$ext" ntfs:"$ntfs" f2fs:"$f2fs" btrfs:"$btrfs" apfs:"$apfs" xf
         c=0; "$T/fsrules/fsrules-test" --label-ok "$fs" "$l" || c=1
         p=0; APFSWrite=on "$w" -v "$l" /dev/rdisk942s1 > /dev/null 2>&1 || { r=$?; [ "$r" = 2 ] && p=1; }
         [ "$c" = "$p" ] || { echo "$fs: '$l': the C rules say $c, the formatter $p (1: refused)" >&2; exit 1; }
+        ok "$fs '$l': the C rules and the formatter agree"
     done
 done
 expect_bad "$apfs" SPIKETEST /dev/rdisk902
@@ -233,12 +241,14 @@ for file in mkapfs apfsprogs-COPYING mkfs.xfs xfsprogs-COPYING xfsprogs-COPYING.
         exit 1
     fi
     mv "$T/$name" "$T/built/$file"
+    ok "no stage without $file"
 done
 rm "$T/built/f2fs-tools-COPYING"
 if sh "$ROOT/build/stage.sh" --built "$T/built" --out "$T/incomplete" --version 1 2>/dev/null; then
     echo 'partial formatter build staged silently' >&2
     exit 1
 fi
+ok 'no stage without f2fs-tools-COPYING'
 # spec: build/fs-bundles.sh FSFormatMinimumSize -- a device under its bundle's minimum is refused with both sizes, and no
 #       formatter runs; the devices are attached image files, so only a Mac has them
 if command -v hdiutil > /dev/null 2>&1; then
@@ -263,11 +273,13 @@ if command -v hdiutil > /dev/null 2>&1; then
         [ "$rc" = 1 ] && grep -Eqx "linuxfs formatter: $message" "$T/err" ||
             { echo "too small ($wrapper $raw): want 1 and '$message', got $rc: $(cat "$T/err")" >&2; exit 1; }
         [ ! -s "$T/actual" ] || { echo "too small ($wrapper $raw) reached formatter" >&2; exit 1; }
+        ok "${wrapper##*/}: $message"
     }
     expect_reached() {
         rc=0
         APFSWrite=on "$1" -v BIG "$raw" > "$T/actual" 2> "$T/err" || rc=$?
         [ "$rc" = "$2" ] || { echo "large enough ($1 $raw): want the formatter's $2, got $rc: $(cat "$T/err")" >&2; exit 1; }
+        ok "${1##*/}: a volume just large enough reaches its formatter"
     }
     for row in "$ext:29:ext4:16777216:16:15" "$ntfs:30:NTFS:16777216:16:15" "$f2fs:31:F2FS:134217728:128:127" "$btrfs:32:Btrfs:268394496:256:254" "$xfs:34:XFS:314572800:300:299"; do
         IFS=: read -r w want name min need have <<ROW
@@ -290,6 +302,6 @@ ROW
     expect_reached "$apfs" 33
     detach
 else
-    echo 'formatters-test: no hdiutil, the too-small refusals are not tested here'
+    echo '# no hdiutil: the suites job, on 10.9, tests the too-small refusals'
 fi
-printf '%s\n' 'formatter staging and argv contract passed'
+echo "1..$n"

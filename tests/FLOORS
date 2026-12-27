@@ -1,0 +1,71 @@
+# The least each test must do, by the job it runs in; tests/lib/suite.py record refuses a run that does less. Counted from CI's own logs, never guessed:
+# the build job's from run 52070275264, the guests' and what Linux makes of them from run 52034746621, and formatters,
+# gate-record, media, media-formatter, suite and wipe, whose lines are newer, from the build container of 2026-12-27. A ? is one no log has shown yet: the
+# record refuses it, and says how many this run passed. Lowering a number is a claim that fewer checks are enough: say why in its commit.
+#
+#   TEST JOB RUNS CHECKS      RUNS, how often the job runs it, exactly; CHECKS, its "ok" lines in all those runs, at least
+
+tests/agent-test.sh                   suites          1 ?
+tests/apfs-fixtures-linux.sh          build           1 10
+tests/apfs-fixtures-race-linux.sh     build           1 4
+tests/apfs-label-linux.sh             build           1 8
+tests/apfs-unlock-test.sh             suites          1 ?
+tests/apfs-xattr-flags-linux.sh       build           1 23
+tests/boot-darwin.sh                  suites          1 ?
+tests/cli-test.sh                     build           1 533
+tests/data-integrity-coverage-test.sh build           1 28
+tests/data-integrity.sh               integrity-cli   1 151
+tests/data-integrity.sh               integrity-da    1 102
+tests/data-integrity.sh               integrity-login 1 103
+tests/derive-upstream-version-test.sh build           1 5
+tests/elf2macho-test.sh               build           1 4
+tests/erase-mavericks.sh              erase           1 221
+tests/erase-usb-detect-test.sh        build           1 16
+tests/fetch-lkl-test.sh               build           1 2
+tests/formatters-test.sh              build           1 444
+tests/formatters-test.sh              suites          1 ?
+tests/fs-test.sh                      suites          1 ?
+tests/fsrules-test.sh                 build           1 458
+tests/fstab-test.sh                   build           1 90
+tests/gate-record-test.sh             build           1 111
+tests/gate0-linux.sh                  build           1 35
+tests/gate0b-darwin.sh                suites-mounts   2 ?
+tests/gate0b-linux.sh                 build           1 123
+tests/graft-apfs-test.sh              build           1 17
+tests/helper-test.sh                  suites          1 ?
+tests/host-ops-test.sh                suites          1 ?
+tests/label-bounds-test.sh            build           1 ?
+tests/lklfuse-f2fs-big-linux.sh       build           1 10
+tests/lklfuse-gone-linux.sh           build           1 8
+tests/lklfuse-ops-darwin.sh           suites          1 ?
+tests/lklfuse-sigterm-darwin.sh       suites          1 ?
+tests/login-lock-darwin.sh            suites          1 ?
+tests/media-darwin-test.sh            suites          1 ?
+tests/media-formatter-test.sh         build           1 194
+tests/media-test.sh                   build           1 60
+tests/mip-diskutility-test.sh         suites          1 ?
+tests/mount-names.sh                  integrity-cli   1 ?
+tests/mount-names.sh                  integrity-da    1 ?
+tests/mountd-test.sh                  suites          1 ?
+tests/mutants-test.sh                 build           1 ?
+tests/ntfs-format-test.sh             suites          1 ?
+tests/p3-darwin.sh                    suites-mounts   1 ?
+tests/package-test.sh                 build           1 ?
+tests/parity-test.sh                  build           1 1262
+tests/probe-test.sh                   build           1 96
+tests/smoke-mavericks.sh              smoke           1 920
+tests/smoke-mavericks.sh              census-a        1 63
+tests/smoke-mavericks.sh              census-b        1 89
+tests/suite-test.sh                   build           1 51
+tests/volicon-test.sh                 suites          1 ?
+tests/wipe-test.sh                    build           1 81
+tests/xfs-format-test.sh              suites          1 ?
+step:pkg-is-built                     build           1 ?
+step:fat32-names                      fsck            1 2
+step:fsck                             fsck            1 135
+step:xfs-kernel-mount                 fsck            1 4
+step:integrity-read                   integrity-linux 1 20
+step:integrity-fsck                   integrity-linux 1 19
+step:linux-side                       suites-linux    1 ?
+step:gate0b-images                    suites-linux    1 ?
+step:p3-images                        suites-linux    1 ?

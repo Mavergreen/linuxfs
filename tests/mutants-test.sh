@@ -47,7 +47,7 @@ one() { "$PY" "$R/tests/lib/mutants.py" one "$1" "$T/s" > "$T/out" 2>&1; rc=$?; 
 seen() { one "$1"; [ $rc = 0 ] && grep -q "^ok - $1: .*$2" "$T/out"; _o=$?; ok $_o "$3"; [ $_o = 0 ] || sed "s/^/#   exit $rc: /" "$T/out"; }
 unseen() { one "$1"; [ $rc = 1 ] && grep -q "$2" "$T/out" && ! grep -q '^ok' "$T/out"; _o=$?; ok $_o "$3"; [ $_o = 0 ] || sed "s/^/#   exit $rc: /" "$T/out"; }
 t=tests/tap-test.sh
-mutant seen $t "one is one" one=1 one=9; seen seen 'not ok - one is one' "a mutant whose named check fails, and passes without it, is seen"
+mutant seen $t "one is one" one=1 one=9; seen seen 'red - one is one' "a mutant whose named check fails, and passes without it, is seen"
 mutant green $t "three is three" three=3 three=9; unseen green 'stayed green .*three is three' "one that stays green is not"
 mutant crash $t "three is three" two=2 two=9; unseen crash 'ended (3) without the check' "nor one whose test dies before the check"
 mutant other $t "two is two" one=1 one=9; unseen other 'stayed green' "nor one that turns only another check red"
@@ -55,7 +55,7 @@ mutant nocheck $t "nobody says this" one=1 one=9; unseen nocheck 'no passing che
 mutant skipped $t "not today" one=1 one=9; unseen skipped 'no passing check named' "nor one whose check is a skip"
 mutant stale $t "one is one" one=1 one=9; sed 's/two=2/two=22/' "$R/tests/mutants/stale/tree.patch" > "$T/p"; cat "$T/p" > "$R/tests/mutants/stale/tree.patch"
 unseen stale 'patch .*exit 1' "nor one whose patch no longer applies"
-mutant far $t "it is near" '' ''; echo 'FAR=${MUTANT}/far' > "$R/tests/mutants/far/env"; seen far 'not ok - it is near' "a mutant can be a setting"
+mutant far $t "it is near" '' ''; echo 'FAR=${MUTANT}/far' > "$R/tests/mutants/far/env"; seen far 'red - it is near' "a mutant can be a setting"
 mutant plain tests/plain-test.sh "says: one is not one" one=1 one=9; seen plain 'one is not one' "a test without ok lines is seen by its exit and what it says"
 mutant talk tests/plain-test.sh "says: four is odd" four=4 four=9; unseen talk 'stayed green' "but not when it says so and exits 0"
 mutant slow $t "seven is seven" seven=7 seven=8

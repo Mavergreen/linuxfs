@@ -1,2 +1,2 @@
 tests/media-test.sh
-says: Assertion
+says: media_mount_overlap(whole, &mounted, 1) == MEDIA_OVERLAP

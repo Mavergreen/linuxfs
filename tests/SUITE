@@ -6,7 +6,11 @@
 #     TIER   push, every push; gate, before a release too
 #     JOB    a job, by the name it gives tests/lib/evidence.sh start
 #   TEST hand REASON          only a person runs it
-#   allow RETRY NUMBER        how many a run may have; tests/lib/suite.py RETRIES knows each by its line
+#   allow RETRY NUMBER        how many a run may have, of the tests that say "# RETRIED RETRY: ...". A test says so when it tries again a step it is
+#                             testing. Waiting for a state, polling, downloads and a guest's boot are no retries
+#   crash TEST NUMBER REASON  how many programs a test's shell may report killed or crashed, and why it means them to be; none otherwise
+#
+# How often each runs in each job, and how many checks pass there: tests/FLOORS
 
 # platform: hdiutil on 10.9 -- "no mountable file systems" on HFS+ too: 0, 0, 0 and 1 of them in four full runs of 2026-12
 allow attach-stall 1
@@ -26,7 +30,7 @@ tests/elf2macho-test.sh               linux      push build
 tests/erase-mavericks.sh              guest      push erase
 tests/erase-usb-detect-test.sh        linux      push build
 tests/fetch-lkl-test.sh               linux      push build
-tests/formatters-test.sh              linux      push build
+tests/formatters-test.sh              linux      push build suites
 tests/fs-test.sh                      guest      push suites
 tests/fsrules-test.sh                 linux      push build
 tests/fstab-test.sh                   linux      push build
@@ -61,6 +65,7 @@ tests/suite-test.sh                   linux      push build
 tests/volicon-test.sh                 guest      push suites
 tests/wipe-test.sh                    linux      push build
 tests/xfs-format-test.sh              guest      push suites
+step:pkg-is-built                     linux      push build
 step:fat32-names                      linux      push fsck
 step:fsck                             linux      push fsck
 step:xfs-kernel-mount                 linux      push fsck

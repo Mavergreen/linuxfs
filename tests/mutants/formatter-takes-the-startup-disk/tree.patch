@@ -1,19 +1,21 @@
 --- a/tools/media-darwin.c
 +++ b/tools/media-darwin.c
-@@ -699,7 +699,7 @@
+@@ -699,7 +699,8 @@
  		errno = ENOTSUP;
  		return -1;
  	}
 -	ov = root_overlap(before, path);
++	root_overlap(before, path);
 +	ov = MEDIA_DISJOINT;
  	if (ov != MEDIA_DISJOINT) {
  		fprintf(stderr, "linuxfs formatter: refusing to erase %s: %s\n", path,
  		    ov == MEDIA_OVERLAP ? "overlaps startup volume" : "cannot verify startup volume");
-@@ -761,7 +761,7 @@
+@@ -761,7 +762,8 @@
  		fprintf(stderr, "linuxfs formatter: refusing to erase %s: device changed during open\n", path);
  		goto busy;
  	}
 -	ov = root_overlap(held, path);
++	root_overlap(held, path);
 +	ov = MEDIA_DISJOINT;
  	if (ov != MEDIA_DISJOINT) {
  		fprintf(stderr, "linuxfs formatter: refusing to erase %s: %s\n", path,

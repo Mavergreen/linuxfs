@@ -319,7 +319,7 @@ def one(root, name, scratch):
     shutil.rmtree(top, ignore_errors=True)
     passed, failed = verdict(m, read(red).split('\n'))
     if failed and (not m.says or rc != 0):
-        return say(True, '%s sees it: %s' % (m.test, failed[0].strip()))
+        return say(True, '%s sees it: %s' % (m.test, re.sub(r'\bnot ok\b', 'red', failed[0].strip())))
     if passed or m.says and rc == 0:
         return say(False, 'stayed green in %s: %s' % (m.test, (passed or ['it exited 0'])[0].strip()))
     tail = [l for l in read(red).split('\n') if l.strip()][-3:]

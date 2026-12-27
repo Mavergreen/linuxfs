@@ -1,4 +1,4 @@
-#include <assert.h>
+#include "check.h"
 #include <stdint.h>
 #include <stdio.h>
 
@@ -69,6 +69,5 @@ int main(void)
 	assert(!media_is_ignored_mount_type("ntfs"));
 	assert(!media_is_ignored_mount_type("macfuse_ext4"));
 	assert(!media_is_ignored_mount_type(NULL));
-	puts("media extent and gate policy helper cases passed");
-	return 0;
+	return checks_done();
 }

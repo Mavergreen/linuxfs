@@ -34,7 +34,7 @@ step() {
   n=$((n + 1)); what=$1; shift
   if "$@" > "$WORK/step-$n.log" 2>&1; then echo "ok $n - $what"
   else echo "not ok $n - $what (see $WORK/step-$n.log)"; bad=1; fi
-  grep '^# busy; retry' "$WORK/step-$n.log"
+  grep '^# RETRIED ' "$WORK/step-$n.log"
 }
 linux() { sh "$ROOT/build/linux-host.sh" "$@"; }
 fstype() { case $1 in ntfs) echo ntfs3 ;; *) echo "$1" ;; esac; }
@@ -79,7 +79,7 @@ unmount_fs() {
   i=0
   until "$@" "$MNT"; do
     i=$((i + 1)); [ $i -le 10 ] || return 1
-    echo "# busy; retry $i in 1 s"; holders; sleep 1
+    echo "# RETRIED unmount-busy: unmount, time $i, in 1 s"; holders; sleep 1
   done
   [ $i -eq 0 ] || echo "# unmounted after $i retries"
   wait "$pid"; rc=$?; pid=

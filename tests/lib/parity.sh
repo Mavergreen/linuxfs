@@ -417,7 +417,7 @@ census_detach() {
     census_holders "$1" "${3:-}"
   } | tee -a "$OUT/parity/eject-failed.txt"
   census_pause 2
-  echo "# census: retrying diskutil eject $1 (a linuxfs disk is not detached by force)"
+  echo "# RETRIED census-eject: diskutil eject $1 (a linuxfs disk is not detached by force)"
   _cd_o=$(bounded 600 diskutil eject "$1" 2>&1 </dev/null) && { echo "# census: $1 ejected on the retry" >>"$OUT/parity/eject-failed.txt"; return 0; }
   {
     echo "# census: $(date -u +%H:%M:%S) diskutil eject $1 failed again; left attached: $(printf '%s' "$_cd_o" | tr '\n' ' ')"

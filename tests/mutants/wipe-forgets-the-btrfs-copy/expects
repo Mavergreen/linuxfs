@@ -1,2 +1,2 @@
 tests/wipe-test.sh
-says: Assertion
+says: m.range_count == 3

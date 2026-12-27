@@ -191,6 +191,7 @@ jobs:
             test -f /usr/share/mip/Bundles/LinuxFSDiskUtility.bundle/Contents/MacOS/LinuxFSDiskUtility || { echo "LinuxFSDiskUtility.bundle missing from /usr/share/mip/Bundles"; exit 1; }
             # spec: tests/lib/tcc-grant.sh -- System Events needs assistive access for the Disk Utility clicks
             sh tests/lib/tcc-grant.sh "Disk Utility GUI checks will fail on AX"
+            sh tests/lib/evidence.sh guest suite-evidence || exit 1
             status=0; sh tests/lib/evidence.sh run suite-evidence tests/erase-mavericks.sh "$LINUXFS_VERSION" images-after || status=$?
             [ "$status" -eq 0 ] || { echo "tests/erase-mavericks.sh exited $status (77 is a skip, a failure here)"; exit 1; }
       - uses: actions/upload-artifact@v7
@@ -304,6 +305,7 @@ jobs:
             fi
             # spec: tests/smoke-mavericks.sh header -- over ssh, as the guest's user: the smoke goes through guest-macosx-aqua for what needs the console session, and
             #       ends with the before-login checks (it logs the console user out and does not bring the session back); LINUXFS_SMOKE_PART says which part
+            sh tests/lib/evidence.sh guest suite-evidence || exit 1
             status=0; sh tests/lib/evidence.sh run suite-evidence tests/smoke-mavericks.sh "$LINUXFS_VERSION" images images-after || status=$?
             [ "$status" -eq 0 ] || { echo "tests/smoke-mavericks.sh exited $status (77 is a skip, a failure here)"; exit 1; }
       - uses: actions/upload-artifact@v7
@@ -521,6 +523,7 @@ jobs:
             sh tests/lib/mip-install.sh deps/MIP.dmg || exit 1
             # spec: Mavergreen/mavericks-vm README.md "guest-macosx-aqua" -- as the on-mavericks job installs it
             /usr/local/bin/guest-macosx-aqua sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target /
+            sh tests/lib/evidence.sh guest suite-evidence || exit 1
             status=0; sh tests/lib/evidence.sh run suite-evidence tests/data-integrity.sh --path "$INTEGRITY_PATH" images integrity-after || status=$?
             [ "$status" -eq 0 ] || { echo "tests/data-integrity.sh exited $status (77 is a skip, a failure here)"; exit 1; }
             # spec: tests/mount-names.sh -- names the Mac spells its own way, on the CLI's mounts and on DiskArbitration's
@@ -662,6 +665,7 @@ jobs:
             sh deps/install.sh || exit 1
             [ ! -e /System/Library/Filesystems/macfuse_ext4.fs ] || { echo "linuxfs is installed, and these suites need a Mac without it"; exit 1; }
             W=$PWD E=$PWD/suite-evidence
+            sh tests/lib/evidence.sh guest "$E" || exit 1
             export SHIPYARD_SCRIPTS="$W/.shipyard-scripts" MAVERICKS_SDK_CACHE="$W/deps/mavericks-sdk" MAVERICKS_TEST_JOBS=1
             C=/usr/local/mavergreen/clang22/bin
             export LIPO=$C/llvm-lipo OTOOL=$C/llvm-otool NM=$C/llvm-nm STRINGS=$C/llvm-strings
@@ -669,7 +673,7 @@ jobs:
             export LINUXFS_FS_TEST_CHECKERS="$W/built" LINUXFS_NTFS_TEST_MKNTFS="$W/built/mkntfs" LINUXFS_XFS_TEST_MKFS="$W/built/mkfs.xfs"
             rc=0
             case $SUITE_PART in
-            suites) sh tests/lib/evidence.sh suite "$E" sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host || rc=1 ;;
+            suites) sh tests/lib/evidence.sh suite "$E" sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" || rc=1 ;;
             suites-mounts)
               for d in file rdisk; do
                 GATE0B_BUNDLE="$W/gate0b" GATE0_DEVICE=$d sh tests/lib/evidence.sh run "$E" tests/gate0b-darwin.sh || rc=1

@@ -248,7 +248,7 @@ int main(int argc, const char *argv[]) {
         fprintf(stderr, "mip-diskutility-test: %d failure(s)\n", gFails);
         return 1;
     }
-    printf("mip-diskutility-test: ok\n");
+    printf("ok - the Disk Utility bundle, loaded and asked\n");
     return 0;
 }
 OBJC
