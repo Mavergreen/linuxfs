@@ -252,9 +252,7 @@ stop
 #       and the mount table
 # spec: tools/mountd.c table_facts -- gpt2.img: two ext4 partitions on one GPT disk (tests/lib/gpt-wrap.py), for the
 #       sibling partitions
-sh "$ROOT/build/linux-host.sh" sh -c 'truncate -s 128M "$1/ext4.img" && mkfs.ext4 -q -F -L "my data" "$1/ext4.img" &&
-  truncate -s 128M "$1/btrfs.img" && mkfs.btrfs -q -f -L backup "$1/btrfs.img" > /dev/null &&
-  python3 -I "$2" "$1/ext4.img" "$1/gpt2.img" 0FC63DAF-8483-4772-8E79-3D69D8477DE4 "$1/ext4.img" 0FC63DAF-8483-4772-8E79-3D69D8477DE4' _ "$D" "$ROOT/tests/lib/gpt-wrap.py" || exit 1
+sh "$ROOT/tests/lib/linux-side.sh" make mountd-test "$D" || exit 1
 gunzip -c "$ROOT/tests/fixtures/apfs/enc.img.gz" > "$D/enc.img" || exit 1
 att() { hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage "$D/$1" | awk 'NR == 1 { print $1 }'; }
 devs=""

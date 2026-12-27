@@ -18,7 +18,7 @@ SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" 2>/dev/null) || exit 1
   -framework CoreFoundation -framework DiskArbitration || exit 1
 for n in macfuse_ext4.util macfuse_ntfs.util macfuse_btrfs.util fsck_macfuse_ext4 mount_macfuse_ext4 bogus.util; do cp "$D/linuxfs-fs" "$D/$n"; done
 # spec: tools/fs.c lock_disks -- gpt2.img: two ext4 partitions on one GPT disk (tests/lib/gpt-wrap.py), for the sibling partitions
-sh "$ROOT/build/linux-host.sh" sh -c "cd '$D' && sh '$ROOT/tests/lib/probe-images.sh' '$D' && blkid -s UUID -o value ext4.img > ext4.uuid && blkid -s UUID -o value btrfs.img > btrfs.uuid && python3 -I '$ROOT/tests/lib/gpt-wrap.py' ext4.img gpt2.img 0FC63DAF-8483-4772-8E79-3D69D8477DE4 ext4.img 0FC63DAF-8483-4772-8E79-3D69D8477DE4" || exit 1
+sh "$ROOT/tests/lib/linux-side.sh" make fs-test "$D" || exit 1
 n=0 bad=0
 # spec: tools/fs.c ask_mountd -- the console user's mount program asks root's daemon first; no case here meets a real one (the ask: cases name their own)
 LINUXFS_MOUNTD_SOCK=$D/no-mountd.sock; export LINUXFS_MOUNTD_SOCK
@@ -1294,7 +1294,7 @@ for node in "/dev/r$E" "/dev/$E"; do
   ok $? "fsck_refuses_open_device: with $node held open by another process (exec 3<), exits 8, says so and never runs the checker (rc $rc, '$(cat "$FA/out")')"
 done
 # spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Minor 1 -- a scan that fails part-way refuses
-cc -arch x86_64 -mmacosx-version-min=10.9 -Wall -Werror -dynamiclib -o "$D/io-fault.dylib" "$ROOT/tests/lib/io-fault.c" || exit 1
+"$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -Wall -Werror -fuse-ld=lld -dynamiclib -o "$D/io-fault.dylib" "$ROOT/tests/lib/io-fault.c" || exit 1
 for f in list fds fd; do
   ( DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_PROC=$f; export DYLD_INSERT_LIBRARIES IOF_PROC; fa ext4 -n "/dev/r$E" ); rc=$?
   [ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'cannot tell whether another program' "$FA/out"
@@ -1343,7 +1343,6 @@ if [ -z "$CK" ]; then
   CK=$D/checkers
   sh "$ROOT/build/linux-host.sh" sh "$ROOT/build/build-formatters.sh" "$CK" --checkers > "$D/checkers.log" 2>&1 || { tail -n 20 "$D/checkers.log"; exit 1; }
 fi
-sh "$ROOT/build/linux-host.sh" sh "$ROOT/tests/lib/first-aid-images.sh" "$D" > "$D/fa-images.log" 2>&1 || { tail -n 20 "$D/fa-images.log"; exit 1; }
 real() { # FS VERIFY|REPAIR IMAGE: the bundle's checker, with fsck_macfuse_FS's arguments and environment, on IMAGE; output in $FA/out
   img=$3
   case $1:$2 in

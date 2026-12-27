@@ -25,7 +25,7 @@ F=$(sh "$SHIPYARD_SCRIPTS/fetch_product_pkg.sh" macfuse "$(tr -d '[:space:]' < "
 cc() { "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O2 -g -Wall -fuse-ld=lld "$@"; }
 cc -o "$W/lklfuse-sigterm" "$ROOT/tests/lib/lklfuse-sigterm.c" && cc -dynamiclib -o "$W/sigmask-probe.dylib" "$ROOT/tests/lib/sigmask-probe.c"
 ok $? "build the harness and the sigprocmask probe"
-sh "$ROOT/build/linux-host.sh" sh -c 'truncate -s 64M "$1" && mkfs.ext4 -q -F "$1"' _ "$W/disk.img"
+sh "$ROOT/tests/lib/linux-side.sh" make lklfuse-sigterm-darwin "$W"
 ok $? "an ext4 disk"
 # spec: tests/smoke-mavericks.sh kill_lklfuse -- it allows 5 s after SIGTERM; 3 s is three of libfuse's 1 s slices. The 3 s settle
 #       lets LKL boot and mount the image inside, so the signal arrives with the kernel's threads running
