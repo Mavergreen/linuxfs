@@ -33,7 +33,9 @@ down() {
   while mounted && ! "$L" unmount "$M" > "$W/said" 2>&1; do i=$((i + 1)); [ $i -le 20 ] || { cat "$W/said"; return 1; }; sleep 1; done
   if mounted; then return 1; fi
 }
-trap 'down; defaults delete "$LINUXFS_DOMAIN"; exit 130' INT TERM HUP
+# platform: defaults delete on 10.9 -- it leaves an empty plist behind
+forget() { defaults delete "$LINUXFS_DOMAIN"; rm -f "$HOME/Library/Preferences/$LINUXFS_DOMAIN.plist"; }
+trap 'down; forget; exit 130' INT TERM HUP
 listing() { # LABEL FOLDER CHECKS [ARCH]: 1 is a check that failed, and has said so; anything else that is not 0 is listing.py failing
   ${4:+arch "-$4"} /usr/bin/python2.7 -B "$HERE/lib/listing.py" --label "$1" --seconds "${LISTING_SECONDS:-20}" ${3:+--only "$3"} "$2"
   [ $? -le 1 ] || echo "not ok - $1: listing.py ran"
@@ -58,6 +60,6 @@ all() {
   /^(not )?ok/ { t = $0; sub(/^(not )?ok [0-9]* *- /, "", t); bad += /^not/; print (/^not/ ? "not " : "") "ok " ++n " - " t; fflush(); next }
   { print } END { if (!end) print "not ok " ++n " - every check ran"; print "1.." n; exit (bad || !end) }'
 bad=$?
-defaults delete "$LINUXFS_DOMAIN"
+forget
 if mounted; then echo "# still mounted: $M"; else rm -rf "$W"; fi
 exit $bad
