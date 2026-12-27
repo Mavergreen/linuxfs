@@ -28,7 +28,7 @@ tests/formatters-test.sh              suites          1 457
 tests/fs-test.sh                      suites          1 455
 tests/fsrules-test.sh                 build           1 458
 tests/fstab-test.sh                   build           1 90
-tests/gate-record-test.sh             build           1 111
+tests/gate-record-test.sh             build           1 112
 tests/gate0-linux.sh                  build           1 35
 tests/gate0b-darwin.sh                suites-mounts   2 82
 tests/gate0b-linux.sh                 build           1 123
@@ -43,7 +43,7 @@ tests/login-lock-darwin.sh            suites          1 3
 tests/media-darwin-test.sh            suites          1 ?
 tests/media-formatter-test.sh         build           1 194
 tests/media-test.sh                   build           1 60
-tests/mip-diskutility-test.sh         suites          1 1
+tests/mip-diskutility-test.sh         suites          1 ?
 tests/mount-names.sh                  integrity-cli   1 98
 tests/mount-names.sh                  integrity-da    1 18
 tests/mountd-test.sh                  suites          1 237

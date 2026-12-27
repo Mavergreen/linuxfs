@@ -37,13 +37,14 @@ localizedUserVisibleCoreStorageEncryptionName:(NSString *)csName
 - (BOOL)isValidName:(NSString *)name correctedName:(NSString **)corrected;
 @end
 
-static int gFails = 0;
+static int gFails = 0, gMade = 0;
 
 static void expect(BOOL cond, NSString *msg) {
-    if (!cond) {
-        fprintf(stderr, "FAIL: %s\n", [msg UTF8String]);
-        gFails++;
-    }
+    const char *p = [msg UTF8String];
+    printf("%sok %d - ", cond ? "" : "not ", ++gMade);
+    for (; *p; p++) putchar(*p == '\n' ? ' ' : *p);
+    putchar('\n');
+    if (!cond) gFails++;
 }
 
 static void checkCase(DMFilesystem *fs, NSString *pers, NSString *input, BOOL wantValid, NSString *wantCorrected, NSString *label) {
@@ -89,7 +90,7 @@ int main(int argc, const char *argv[]) {
     }
     NSString *bundlePath = [NSString stringWithUTF8String:argv[1]];
     Class dmClass = NSClassFromString(@"DMFilesystem");
-    expect(dmClass != Nil, @"DMFilesystem class not loaded");
+    expect(dmClass != Nil, @"DiskManagement has the class DMFilesystem");
     if (dmClass == Nil) return 1;
 
     DMFilesystem *ext4 = makeFS(dmClass, @"ext4", @"macfuse_ext4");
@@ -102,11 +103,11 @@ int main(int argc, const char *argv[]) {
 
     DMFilesystem *jhfs = [dmClass filesystemForPersonality:@"Journaled HFS+"];
     DMFilesystem *msdos = [dmClass filesystemForPersonality:@"MS-DOS"];
-    expect(jhfs != nil, @"Journaled HFS+ missing");
-    expect(msdos != nil, @"MS-DOS missing");
+    expect(jhfs != nil, @"it knows Journaled HFS+");
+    expect(msdos != nil, @"it knows MS-DOS");
 
     /* Confirm unmodified DiskManagement rejects lowercase/spaced names before bundle load. */
-    expect([ext4 isValidName:@"my backup"] == NO, @"precondition: unmodified ext4 unexpectedly accepted 'my backup'");
+    expect([ext4 isValidName:@"my backup"] == NO, @"before the bundle is loaded, ext4 refuses 'my backup'");
 
     /* Snapshot Apple's original behavior for built-in personalities. */
     NSArray *samples = [NSArray arrayWithObjects:@"my drive", @"My Backup Drive", @"Caf\u00e9", @"TEST", @"MY DRIVE", @"a:b", @"a/b", @".hidden", @"", nil];
@@ -126,22 +127,22 @@ int main(int argc, const char *argv[]) {
 
     /* Inspect Info.plist metadata and load MIP bundle. */
     NSBundle *bundle = [NSBundle bundleWithPath:bundlePath];
-    expect(bundle != nil, @"NSBundle bundleWithPath: returned nil");
+    expect(bundle != nil, @"NSBundle bundleWithPath: finds the bundle");
     NSDictionary *info = [bundle infoDictionary];
     expect([[info objectForKey:@"CFBundleIdentifier"] isEqualToString:@"dev.mavergreen.linuxfs.mip.diskutility"],
-          @"CFBundleIdentifier mismatch");
+          @"CFBundleIdentifier is as it should be");
     expect([[info objectForKey:@"CFBundlePackageType"] isEqualToString:@"BNDL"],
-          @"CFBundlePackageType mismatch");
+          @"CFBundlePackageType is as it should be");
     expect([[info objectForKey:@"NSPrincipalClass"] isEqualToString:@"LinuxFSDiskUtility"],
-          @"NSPrincipalClass mismatch");
+          @"NSPrincipalClass is as it should be");
     NSArray *targets = [info objectForKey:@"MIPBundleNames"];
     expect([targets isKindOfClass:[NSArray class]] && [targets containsObject:@"com.apple.DiskUtility"],
-          @"MIPBundleNames missing com.apple.DiskUtility");
+          @"MIPBundleNames names com.apple.DiskUtility");
 
     NSError *err = nil;
     BOOL loaded = [bundle loadAndReturnError:&err];
-    expect(loaded, [NSString stringWithFormat:@"bundle load failed: %@", err]);
-    expect([bundle principalClass] != Nil, @"principalClass is Nil");
+    expect(loaded, [NSString stringWithFormat:@"the bundle loads (error: %@)", err]);
+    expect([bundle principalClass] != Nil, @"it has its principal class");
     if (!loaded) {
         [pool drain];
         return 1;
@@ -240,15 +241,15 @@ int main(int argc, const char *argv[]) {
     NSString *cafeOut = nil;
     (void)[ext4 isValidName:@"Caf\u00e9Caf\u00e9Caf\u00e9Caf\u00e9" correctedName:&cafeOut];
     expect(cafeOut != nil && [cafeOut lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 16,
-          @"ext4 cafe corrected UTF-8 length > 16");
-    expect(cafeOut != nil && [cafeOut UTF8String] != NULL, @"ext4 cafe corrected not valid UTF-8");
+          @"ext4: a corrected name of two-byte letters is at most 16 bytes");
+    expect(cafeOut != nil && [cafeOut UTF8String] != NULL, @"ext4: and is valid UTF-8");
 
     [pool drain];
     if (gFails > 0) {
         fprintf(stderr, "mip-diskutility-test: %d failure(s)\n", gFails);
         return 1;
     }
-    printf("ok - the Disk Utility bundle, loaded and asked\n");
+    printf("1..%d\n", gMade);
     return 0;
 }
 OBJC

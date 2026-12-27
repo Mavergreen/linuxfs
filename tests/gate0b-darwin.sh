@@ -72,10 +72,11 @@ mount_fs() {
   done
   ls "$MNT" > /dev/null && kill -0 "$pid"
 }
-# platform: Spotlight's mdworker, Time Machine's TMHelperAgent and the like open every new volume
-holders() { echo "# holders of $MNT:"; lsof -n 2>/dev/null | grep -F " $MNT" || echo "# (none visible to this user)"; }
+# platform: Spotlight's mdworker, Time Machine's TMHelperAgent and the like open every new volume, and Finder reads each new folder in it: in CI run
+#           52076768169 it held mnt/d at two of 16 unmounts, which the Mac then refused, "Resource busy"
+holders() { echo "# holders of $MNT:"; lsof -n 2>/dev/null | grep -F " $MNT" || { echo "# (none visible to this user)"; return 1; }; }
 unmount_fs() {
-  holders
+  i=0; while holders && [ $i -lt 20 ]; do i=$((i + 1)); sleep 0.5; done
   i=0
   until "$@" "$MNT"; do
     i=$((i + 1)); [ $i -le 10 ] || return 1
