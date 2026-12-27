@@ -1,0 +1,7 @@
+# A folder or a file moved onto a folder that holds it is refused. Fails through macFUSE as into-itself.ops does.
+{"fs": "any", "procs": 1}
+[0, "mkdir", "a"]
+[0, "mkdir", "a/b"]
+[0, "mkdir", "a/b/c"]
+[0, "remount"]
+[0, "rename", "a/b/c", "a"]

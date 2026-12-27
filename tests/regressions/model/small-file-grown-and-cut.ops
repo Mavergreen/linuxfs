@@ -1,0 +1,8 @@
+# A file of a few bytes, made longer and cut again before either is on the disk, still starts with its bytes. ntfs3 gives what their new cluster held, on the disk
+# too: they were in the MFT record, and the page that should take them along to their new cluster is never written.
+{"fs": "any", "procs": 1}
+[0, "put", "f", 10, 9473]
+[0, "trunc", "f", 8193]
+[0, "trunc", "f", 279]
+[0, "slurp", "f"]
+[0, "remount"]
