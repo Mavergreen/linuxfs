@@ -561,7 +561,7 @@ cmd_mount() {
   case " $flags " in *" nocase "*) opts="$opts,nocase" ;; esac
   if [ -z "$fusefd" ]; then
     [ -n "$fsn" ] || fsn=linuxfs@$(safe_name "$(basename "$src")")
-    opts="$opts,local,volname=$name,fsname=$fsn,noappledouble"
+    opts="$opts,local,volname=$name,fsname=$fsn"
     ft=$(fstype_opts "$type"); [ -z "$ft" ] || opts="$opts,$ft"
     # root's fseventsd and mds reach the volume only if macFUSE lets this user share (an admin, or allow_other on)
     case ,$extra, in *,allow_other,*|*,allow_root,*) ;; *)  # the user's own -o says it already: macFUSE refuses both

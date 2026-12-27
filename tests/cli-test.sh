@@ -197,9 +197,11 @@ last() { tail -n 1 "$T/calls"; }
 out=$(sh "$L" mount "$T/img" 2>&1); rc=$?
 [ $rc -eq 0 ] && [ "$out" = "$T/Volumes/my data" ]; ok $? "mounts an image at /Volumes/<label> (got '$out')"
 c=$(last)
-for o in type=ext4 "uid=$(id -u)" "gid=$(id -g)" owner=root local "volname=my data" noappledouble "lock=$T/locks/linuxfs-image-"; do
+for o in type=ext4 "uid=$(id -u)" "gid=$(id -g)" owner=root local "volname=my data" "lock=$T/locks/linuxfs-image-"; do
   case $c in *"$o"*) r=0 ;; *) r=1 ;; esac; ok $r "lklfuse gets $o"
 done
+# spec: docs/DETAILS.md "Resource forks and other Mac metadata" -- 10.9 keeps a resource fork in a ._ file, which noappledouble refuses
+case $c in *noappledouble*) r=1 ;; *) r=0 ;; esac; ok $r "lklfuse is not told noappledouble (got '$c')"
 case $c in *" $T/img $T/Volumes/my data") r=0 ;; *) r=1 ;; esac; ok $r "lklfuse gets the image's absolute path and the mount point last"
 case $c in -f\ *) r=0 ;; *) r=1 ;; esac; ok $r "lklfuse runs in the foreground (-f), since macFUSE does not fork"
 sh "$L" status | grep -q "	$T/img	$T/Volumes/my data	ext4	rw\$"; ok $? "status lists the mount"
@@ -818,8 +820,8 @@ s0=$(date +%s)
 c=$(last)
 [ $rc -eq 0 ] && case $c in *" /dev/fd/3 /dev/fd/4") true ;; *) false ;; esac; ok $? "with LINUXFS_FUSE_FD=4, lklfuse's mount point is /dev/fd/4 (got $rc: '$c')"
 grep -qx 'fd 4 open' "$T/fdcalls"; ok $? "and lklfuse holds fd 4 ($(cat "$T/fdcalls"))"
-case $c in *uid=99,gid=99*) r=0 ;; *) r=1 ;; esac; case $c in *allow_other*|*volname=*|*noappledouble*) r=1 ;; esac
-ok $r "lklfuse gets uid=99,gid=99 and none of the mount's own options (allow_other, volname, noappledouble): root gave them to mount_macfuse"
+case $c in *uid=99,gid=99*) r=0 ;; *) r=1 ;; esac; case $c in *allow_other*|*volname=*) r=1 ;; esac
+ok $r "lklfuse gets uid=99,gid=99 and none of the mount's own options (allow_other, volname): root gave them to mount_macfuse"
 sh "$L" unmount "$T/dam" > /dev/null 2>&1
 : > "$T/calls"
 (LINUXFS_FUSE_FD=4; export LINUXFS_FUSE_FD; DA /dev/disk903s1 "$T/dam" 4</dev/null > "$T/out" 2>&1); rc=$?

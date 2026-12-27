@@ -1,0 +1,1 @@
+As on FAT disks, Macs now keep view settings, resource forks and large attributes in hidden dot files on linuxfs volumes; Linux hides them too, but Windows shows them.
