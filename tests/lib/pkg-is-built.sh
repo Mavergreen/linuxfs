@@ -13,7 +13,7 @@ if [ -d "$P" ]; then R=$P
 else
   R=$T/root; mkdir "$R"
   "$(sh "$SHIPYARD_SCRIPTS/fetch_stevedore.sh")" expand "$P" "$T/x" > /dev/null
-  for c in "$T"/x/*/Payload; do gzip -dc < "$c" > "$T/cpio"; (cd "$R" && cpio -id --quiet < "$T/cpio"); done
+  for c in "$T"/x/*/Payload; do gzip -dc < "$c" > "$T/cpio"; (cd "$R" && cpio -id --quiet < "$T/cpio") || exit 1; done
 fi
 sums() { while IFS= read -r f; do cksum < "$f" | tr '\n' ' '; echo "$f"; done; }
 macho() { while IFS= read -r f; do case $(od -An -tx1 -N4 "$f" | tr -d ' \n') in cffaedfe|cafebabe) echo "$f" ;; esac; done; }
