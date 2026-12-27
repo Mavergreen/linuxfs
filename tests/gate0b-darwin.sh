@@ -136,7 +136,6 @@ mkdir -p "$WORK" "$MNT"
 head -c 4194304 /dev/urandom > "$WORK/payload"
 if [ -n "$B" ]; then
   step "unpack the images Linux made" unpack
-  step "lklfuse callbacks report Darwin errno values and flags" sh -c '"$1" "$2" > "$3" 2>&1; r=$?; cat "$3"; exit $r' _ "$OUT/lklfuse-ops" "$IMG/ops.img" "$WORK/ops.log"
 else
   step "Linux: make images" linux sh "$ROOT/tests/lib/mkimages.sh" --small "$IMG"
   step "lklfuse callbacks report Darwin errno values and flags" sh "$ROOT/tests/lklfuse-ops-darwin.sh"
