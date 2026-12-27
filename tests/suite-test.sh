@@ -45,5 +45,16 @@ tree; edit 's/\(tests.a-test.sh .*\) build/\1/'; says 'tests/a-test.sh: .*job' "
 tree; edit 's/attach-stall 1/attach-stall/'; says 'SUITE:2: ' "an allowance without its number is named"
 tree; : > "$T/r/tests/SUITE"; says '^tests/a-test.sh: .*not in tests/SUITE' "an empty manifest fails"
 tree; rm "${T:?}/r/tests/SUITE"; says 'no tests/SUITE' "no manifest at all fails"
+
+M=tests/mutants/bad-a
+mutant_tree; check "$T/r"; ok $? "a tree whose every mutant names a listed test and has a job passes"
+mutant_tree; echo linux-fuse > "$T/r/$M/layer"; says "^$M: layer linux-fuse, but tests/SUITE has linux" "a mutant in another layer than its test is named"
+mutant_tree; echo tests/a-test.sh > "$T/r/$M/expects"; says "^$M: expects names no test and check" "a mutant that names no check is named"
+mutant_tree; sed 's/a-test/z-test/' "$T/r/$M/expects" > "$T/s"; cp "$T/s" "$T/r/$M/expects"; says "^$M: tests/z-test.sh: not a test in tests/SUITE" "a mutant whose test is not listed is named"
+mutant_tree; : > "$T/r/tests/mutants/JOBS"; says "^$M: tests/a-test.sh is in 0 of the lines" "a mutant no job runs is named"
+mutant_tree; echo 'mac-one tests/a-test.sh' >> "$T/r/tests/mutants/JOBS"; says "^$M: tests/a-test.sh is in 2 of the lines" "a mutant two jobs run is named"
+mutant_tree; echo 'moon tests/a-test.sh' > "$T/r/tests/mutants/JOBS"; says "^$M: .*moon: no workflow has this job" "a mutant whose job no workflow has is named"
+mutant_tree; rm "${T:?}/r/$M/env"; says "^$M: holds no fault" "a mutant without a fault is named"
+mutant_tree; : > "$T/r/$M/tree.ptach"; says "^$M: tree.ptach: not a file a mutant has" "a file a mutant has no use for is named"
 echo "1..$n"
 exit $bad

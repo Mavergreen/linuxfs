@@ -1,0 +1,2 @@
+tests/label-bounds-test.sh
+btrfs/format.c: a label that ends in 1 of 3 bytes

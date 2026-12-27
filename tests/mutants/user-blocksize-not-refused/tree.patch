@@ -1,0 +1,11 @@
+--- a/cli/linuxfs
++++ b/cli/linuxfs
+@@ -371,7 +371,7 @@
+         if (c == "\\") { if (substr(s, i + 1, 1) == "," && o ~ /^opts=/) { c = "\\,"; i++ } else esc = 1 }
+         o = o c }
+       opt()
+-      if (words && !(words == 1 && nb == 1 && (b == "512" || b == "1024" || b == "2048" || b == "4096"))) { print "blocksize"; exit }
++      if (0 && !(words == 1 && nb == 1 && (b == "512" || b == "1024" || b == "2048" || b == "4096"))) { print "blocksize"; exit }
+       if (esc) { print "escape"; exit }
+       print "ok"; print substr(x, 2); print substr(k, 2); print nb ? b : 4096 }')
+   case $_o in

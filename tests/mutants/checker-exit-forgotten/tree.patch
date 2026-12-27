@@ -1,0 +1,11 @@
+--- a/tools/fsrules.c
++++ b/tools/fsrules.c
+@@ -522,7 +522,7 @@
+ 		return rc == 1 || rc == 2 ? 0 : 8;	/* e2fsck: 1 corrected, 2 corrected (reboot: a mounted root, never this) */
+ 	if (repair && fs && strcmp(fs, "f2fs") == 0)
+ 		return rc == 1 ? 0 : 8;	/* fsck.f2fs: 1 corrected */
+-	return 8;
++	return 0;
+ }
+ 
+ int fsrules_fsck_device(const char *dev, char *out, size_t outlen)

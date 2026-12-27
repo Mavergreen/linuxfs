@@ -1,0 +1,11 @@
+--- a/cli/linuxfs
++++ b/cli/linuxfs
+@@ -292,7 +292,7 @@
+   done
+   wait "$pid" 2>/dev/null; _rc=$?
+   trap - HUP INT TERM
+-  case $_rc in 0) return 0 ;; 10) return 1 ;; esac
++  case $_rc in 0|10) return 0 ;; esac
+   ! grep -q 'unable to exclusively lock' "$log" || return 3
+   return 2
+ }

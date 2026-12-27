@@ -1,0 +1,11 @@
+--- a/tools/probe.c
++++ b/tools/probe.c
+@@ -477,7 +477,7 @@
+ 	if (one == LOG_EMPTY && two == LOG_EMPTY)
+ 		goto done;
+ 	if ((one == LOG_V2 && (two != LOG_V1 || lsn >= lsn2)) || (two == LOG_V2 && (one != LOG_V1 || lsn2 >= lsn)))
+-		add_flag("inuse");
++		;
+ 	else if ((one != LOG_V1 && one != LOG_V2) || (two != LOG_V1 && two != LOG_V2))
+ 		goto bad;
+ done:

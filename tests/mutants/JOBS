@@ -1,0 +1,4 @@
+# Which job runs which tests' mutants (tests/lib/mutants.py): JOB TEST..., and JOB K/N TEST for one of N shares
+mutants-cli-1 1/2 tests/cli-test.sh
+mutants-cli-2 2/2 tests/cli-test.sh
+mutants-tools tests/fsrules-test.sh tests/probe-test.sh tests/label-bounds-test.sh tests/media-formatter-test.sh tests/media-test.sh tests/wipe-test.sh tests/fstab-test.sh

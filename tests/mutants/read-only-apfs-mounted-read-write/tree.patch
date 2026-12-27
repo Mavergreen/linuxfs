@@ -1,0 +1,11 @@
+--- a/tools/fsrules.c
++++ b/tools/fsrules.c
+@@ -148,8 +148,6 @@
+ 		w = "fusion";
+ 	else if (strcmp(probed_type, "apfs") == 0 && !p->apfs_write)
+ 		w = "apfs";
+-	else if (strcmp(probed_type, "apfs") == 0 && (flags & FSF_RDONLY))
+-		w = "rdonly";
+ 	else if (strcmp(probed_type, "ntfs3") == 0 && (flags & FSF_INUSE))
+ 		w = "inuse";
+ 	else if (strcmp(probed_type, "ntfs3") == 0 && (flags & FSF_DIRTY))

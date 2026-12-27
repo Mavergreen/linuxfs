@@ -38,6 +38,7 @@ tests/gate0b-linux.sh                 linux-fuse push build
 tests/graft-apfs-test.sh              linux      push build
 tests/helper-test.sh                  guest      push suites
 tests/host-ops-test.sh                guest      push suites
+tests/label-bounds-test.sh            linux      push build
 tests/lklfuse-f2fs-big-linux.sh       linux-fuse push build
 tests/lklfuse-gone-linux.sh           linux-fuse push build
 tests/lklfuse-ops-darwin.sh           guest      push suites
@@ -49,6 +50,7 @@ tests/media-test.sh                   linux      push build
 tests/mip-diskutility-test.sh         guest      push suites
 tests/mount-names.sh                  guest      push integrity-cli integrity-da
 tests/mountd-test.sh                  guest      push suites
+tests/mutants-test.sh                 linux      push build
 tests/ntfs-format-test.sh             guest      push suites
 tests/p3-darwin.sh                    guest      push suites-mounts
 tests/package-test.sh                 linux      push build

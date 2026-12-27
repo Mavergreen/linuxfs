@@ -7,7 +7,8 @@
   list JOB [ROOT]   the tests JOB runs, one a line
   record --root ROOT --evidence DIR --out FILE --sha SHA --shipyard V --macfuse V [--tier TIER]... [--needs FILE] [--attempts DIR]
                     the gate record, from DIR/suite-evidence-JOB-aN: passed only when every test of the tiers (push) ran in each of
-                    its jobs with nothing failed, skipped, left to do or tried again. FILE of --needs is GitHub's toJSON(needs);
+                    its jobs with nothing failed, skipped, left to do or tried again, and every mutant of tests/mutants that does
+                    not wait for its fix (tests/lib/mutants.py) turned its test red in its job. FILE of --needs is GitHub's toJSON(needs);
                     DIR of --attempts has jobs.json, every job of every attempt of the run, and ID.log. Prints each refusal; exit 1
   verify --record FILE --sha SHA --shipyard V --macfuse V
                     exit 0 only for a passed record of this commit, shipyard and macFUSE
@@ -19,6 +20,10 @@ import json
 import os
 import re
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mutants
 
 LAYERS = ('linux', 'linux-fuse', 'guest')
 TIERS = ('push', 'gate')
@@ -79,6 +84,11 @@ class Suite(object):
                 if not e['jobs']:
                     self.wrong.append(at + '%s: names no job' % name)
             self.entries.append(e)
+        self.mutants, by_job = mutants.mutants(root), mutants.job_of(root)
+        for m in self.mutants:
+            if not m.waits:
+                self.entries.append(dict(name='mutant:' + m.name, layer=m.layer, tier='push', jobs=by_job.get(m.name, []), why='',
+                                         at='tests/mutants/%s: ' % m.name))
 
     def of(self, job):
         return [e['name'] for e in self.entries if job in e['jobs']]
@@ -119,6 +129,7 @@ def check(root):
     if not os.path.isfile(os.path.join(root, 'tests', 'SUITE')):
         return wrong
     listed = dict((e['name'], e) for e in s.entries)
+    wrong += mutants.check(root, listed)
     rel = lambda p: os.path.relpath(p, root)
     files = sorted(rel(p) for p in glob.glob(os.path.join(root, 'tests', '*'))
                    if os.path.isfile(p) and os.path.basename(p) != 'SUITE')
@@ -132,7 +143,9 @@ def check(root):
             wrong.append('%s: a step in %s, not in tests/SUITE' % (name, steps[name]))
     for e in s.entries:
         name, at = e['name'], e['at']
-        if name.startswith('step:'):
+        if name.startswith('mutant:'):
+            pass
+        elif name.startswith('step:'):
             if name not in steps:
                 wrong.append(at + '%s: no workflow has this step (tests/lib/evidence.sh run DIR %s)' % (name, name))
         else:
@@ -285,10 +298,18 @@ def record(o):
         if needs[job]['result'] != 'success':
             refused.append('%s: this job ended %s' % (job, needs[job]['result']))
     again = reruns(o['attempts'], refused) if o['attempts'] else []
+    saw = {}
+    for m in s.mutants:
+        logs = [r['log'] for j in last.values() for r in j['runs'] if r['name'] == 'mutant:' + m.name]
+        line = [l for l in ''.join(logs[-1:]).split('\n') if l.startswith('ok - %s: ' % m.name)]
+        if line:
+            saw[m.name] = dict(test=m.test, check=m.check, rows=m.rows, seen=line[0].split(': ', 1)[1])
+        elif logs and not m.waits:
+            refused.append('mutant:%s: nothing shows %s went red' % (m.name, m.test))
     rec = dict(schema=1, passed=not refused, sha=o['sha'], shipyard=o['shipyard'], macfuse=o['macfuse'], tiers=tiers, tests=tests,
                allowed=dict((k, dict(allowed=s.allow[k], used=len(used.get(k, [])), by=used.get(k, []))) for k in s.allow),
                by_hand=dict((e['name'], e['why']) for e in s.entries if e['layer'] == 'hand'),
-               reruns=again, refused=refused)
+               mutants=saw, mutants_waiting=dict((m.name, m.waits) for m in s.mutants if m.waits), reruns=again, refused=refused)
     with io.open(o['out'], 'w', encoding='utf-8') as f:
         text = json.dumps(rec, indent=1, sort_keys=True, separators=(',', ': '))
         f.write(text if isinstance(text, type(u'')) else text.decode('utf-8'))

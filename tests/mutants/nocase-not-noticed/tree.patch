@@ -1,0 +1,11 @@
+--- a/tools/probe.c
++++ b/tools/probe.c
+@@ -674,7 +674,7 @@
+ 			goto done;
+ 		if (level == 0) {
+ 			if (read_block(b, bs, best) == 0 && memcmp(b + 32, "APSB", 4) == 0 && apfs_object(b, bs, 0xd)) {
+-				int enc = !(b[264] & 1), nocase = b[56] & 1;
++				int enc = !(b[264] & 1), nocase = 0;
+ 				/* spec: linux-apfs-rw super.c apfs_check_vol_features, apfs_check_nx_features -- what it refuses to
+ 				 *       mount read-write: dataless snapshots (0x2), a sealed volume (0x20), and any read-only-compatible
+ 				 *       feature of the volume (offset 48) or of the container (56), of which it knows none */

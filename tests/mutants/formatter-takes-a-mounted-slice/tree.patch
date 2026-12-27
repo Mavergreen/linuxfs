@@ -1,0 +1,29 @@
+--- a/tools/media-darwin.c
++++ b/tools/media-darwin.c
+@@ -727,7 +727,7 @@
+ 		errno = err;
+ 		return -1;
+ 	}
+-	ov = mount_overlap(fd, path, 0);
++	ov = MEDIA_DISJOINT;
+ 	if (ov != MEDIA_DISJOINT) {
+ 		fprintf(stderr, "linuxfs formatter: refusing to erase %s: %s\n", path,
+ 		    ov == MEDIA_OVERLAP ? "device or backing extent is mounted" : "cannot verify mounted volumes");
+@@ -772,7 +772,7 @@
+ 		    path);
+ 		goto busy;
+ 	}
+-	ov = mount_overlap(fd, path, 0);
++	ov = MEDIA_DISJOINT;
+ 	if (ov != MEDIA_DISJOINT) {
+ 		fprintf(stderr, "linuxfs formatter: refusing to erase %s: %s\n", path,
+ 		    ov == MEDIA_OVERLAP ? "device or backing extent is mounted" : "cannot verify mounted volumes");
+@@ -973,7 +973,7 @@
+ 		return "unsupported sector size";
+ 	*err = EBUSY;
+ 	if (slice_layout(fd, path, n) != MEDIA_DISJOINT) return "partition overlaps a sibling or layout is unreadable";
+-	ov = mount_overlap(fd, path, 0);
++	ov = MEDIA_DISJOINT;
+ 	if (ov != MEDIA_DISJOINT)
+ 		return ov == MEDIA_OVERLAP ? "device or backing extent is mounted" : "cannot verify mounted volumes";
+ 	if (n->is_gpt && !usable_gpt_slice(*n)) {

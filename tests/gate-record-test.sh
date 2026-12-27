@@ -23,7 +23,7 @@ ran() {  # NAME RC LINE...: NAME ran in the job begun last, printed the LINEs an
   _n=$1 _r=$2; shift 2
   mkdir -p "$T/stub/tests"; : > "$T/stub/says"; for _l; do printf '%s\n' "$_l" >> "$T/stub/says"; done
   printf 'cat says; exit %s\n' "$_r" > "$T/stub/tests/stub.sh"
-  case $_n in step:*) set -- sh tests/stub.sh ;; *) cp "$T/stub/tests/stub.sh" "$T/stub/$_n"; set -- ;; esac
+  case $_n in step:*|mutant:*) set -- sh tests/stub.sh ;; *) cp "$T/stub/tests/stub.sh" "$T/stub/$_n"; set -- ;; esac
   (cd "$T/stub" && sh "$ROOT/tests/lib/evidence.sh" run "$E" "$_n" "$@") > "$T/ran" 2>&1
 }
 green() {  # a run in which everything passed; the build job is the last begun
@@ -133,11 +133,23 @@ rm -rf "${T:?}/ev/suite-evidence-mac-one-a1" "${T:?}/ev/suite-evidence-mac-two-a
 passes "the push tier does not wait for a test of the gate tier"
 record --tier push --tier gate; [ $? = 1 ] && grep -q '^tests/b-test.sh (mac-one): did not run' "$T/out"; ok $? "the gate tier does"
 
+mutated() { green; mutant_tree; mkdir -p "$T/r/components/macfuse"; echo 5.5.0-m.1 > "$T/r/components/macfuse/version"; }
+mutated; ran mutant:bad-a 0 'ok - bad-a: tests/a-test.sh sees it: not ok 3 - the a check'
+passes "a run whose every mutant turned its test red"
+holds 'r["mutants"] == {"bad-a": {"test": "tests/a-test.sh", "check": "the a check", "rows": ["7"], "seen": "tests/a-test.sh sees it: not ok 3 - the a check"}}'
+ok $? "its record says which line went red for each mutant"
+holds 'r["mutants_waiting"] == {"later": "the fix on another branch"}'; ok $? "and which mutants wait, and for what"
+mutated; refused '^mutant:bad-a (build): did not run' "a mutant nobody ran is refused"
+mutated; ran mutant:bad-a 1 'not ok - bad-a: stayed green in tests/a-test.sh: ok 3 - the a check'
+refused '^mutant:bad-a (build): 1 not ok: .*stayed green' "one that stayed green is refused"
+mutated; ran mutant:bad-a 0 'ok 1 - all is well'
+refused '^mutant:bad-a: nothing shows tests/a-test.sh went red' "and one whose log does not show its test going red"
+
 # spec: tests/lib/evidence.sh suite -- a job's tests go through shipyard's runner, each log kept, passed or not
 . "$ROOT/build/msc.sh"
 whole() {  # RC: a job of three tests, two of them passing and one that exits RC
   tree; mkdir -p "$T/r/components/macfuse"; echo 1 > "$T/r/components/macfuse/version"
-  cp "$ROOT/tests/lib/evidence.sh" "$ROOT/tests/lib/suite.py" "$T/r/tests/lib/"
+  cp "$ROOT/tests/lib/evidence.sh" "$ROOT/tests/lib/suite.py" "$ROOT/tests/lib/mutants.py" "$T/r/tests/lib/"
   for w in p q; do printf '#!/bin/sh\n# platform: host-agnostic\necho "ok 1 - %s"; pwd\n' $w > "$T/r/tests/$w-test.sh"; echo "tests/$w-test.sh linux push build" >> "$T/r/tests/SUITE"; done
   printf '#!/bin/sh\n# platform: host-agnostic\necho "ok 1 - a"; exit %s\n' "$1" > "$T/r/tests/a-test.sh"
   begin build

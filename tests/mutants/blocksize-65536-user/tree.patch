@@ -1,0 +1,11 @@
+--- a/cli/linuxfs
++++ b/cli/linuxfs
+@@ -373,7 +373,7 @@
+       opt()
+       if (words && !(words == 1 && nb == 1 && (b == "512" || b == "1024" || b == "2048" || b == "4096"))) { print "blocksize"; exit }
+       if (esc) { print "escape"; exit }
+-      print "ok"; print substr(x, 2); print substr(k, 2); print nb ? b : 4096 }')
++      print "ok"; print substr(x, 2); print substr(k, 2); print nb ? b : 65536 }')
+   case $_o in
+     ok*) ;;
+     blocksize) echo "linuxfs: -o blocksize can only be 512, 1024, 2048 or 4096: with a larger one macFUSE corrupts files; leave it out" >&2; exit 2 ;;

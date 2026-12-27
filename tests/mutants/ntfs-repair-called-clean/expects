@@ -1,0 +1,2 @@
+tests/fsrules-test.sh
+ntfs -y: checker exit 0 is fsck exit 8

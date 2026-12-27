@@ -29,3 +29,12 @@ step:look-again  linux  push  build
 tests/c-round.sh hand   a person has to press the button
 SUITE
 }
+mutant_tree() {  # and two mutants: one the build job must see, and one that waits for its fix
+  tree
+  for m in bad-a later; do
+    mkdir -p "$T/r/tests/mutants/$m"; printf 'tests/a-test.sh\nthe a check\n' > "$T/r/tests/mutants/$m/expects"; echo linux > "$T/r/tests/mutants/$m/layer"
+    echo A=1 > "$T/r/tests/mutants/$m/env"
+  done
+  echo 7 > "$T/r/tests/mutants/bad-a/row"; printf 'patches/fix\nthe fix on another branch\n' > "$T/r/tests/mutants/later/waits"
+  echo 'build tests/a-test.sh' > "$T/r/tests/mutants/JOBS"
+}
