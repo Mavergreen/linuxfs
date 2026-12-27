@@ -1,8 +1,9 @@
 # The least each test must do, by the job it runs in; tests/lib/suite.py record refuses a run that does less. Counted from CI's own logs, never guessed:
 # the build job's from run 52070275264, the guests' and what Linux makes of them from run 52034746621, the suites' (suites, suites-mounts and
 # suites-linux), mount-names, package-test and step:pkg-is-built from run 52076768169, their first, only where it was green, and formatters (build),
-# gate-record, media, media-formatter, suite and wipe, whose lines are newer, from the build container of 2026-12-27. A ? is one no log has shown yet: the
-# record refuses it, and says how many this run passed. Lowering a number is a claim that fewer checks are enough: say why in its commit.
+# gate-record, media, media-formatter, suite and wipe, whose lines are newer, from the build container of 2026-12-27.
+# Run 52084871488 supplied media-darwin, mip-diskutility, p3-darwin and step:p3-images.
+# Lowering a number is a claim that fewer checks are enough: say why in its commit.
 #
 #   TEST JOB RUNS CHECKS      RUNS, how often the job runs it, exactly; CHECKS, its "ok" lines in all those runs, at least
 
@@ -40,15 +41,15 @@ tests/lklfuse-gone-linux.sh           build           1 8
 tests/lklfuse-ops-darwin.sh           suites          1 941
 tests/lklfuse-sigterm-darwin.sh       suites          1 5
 tests/login-lock-darwin.sh            suites          1 3
-tests/media-darwin-test.sh            suites          1 ?
+tests/media-darwin-test.sh            suites          1 8
 tests/media-formatter-test.sh         build           1 194
 tests/media-test.sh                   build           1 60
-tests/mip-diskutility-test.sh         suites          1 ?
+tests/mip-diskutility-test.sh         suites          1 329
 tests/mount-names.sh                  integrity-cli   1 98
 tests/mount-names.sh                  integrity-da    1 18
 tests/mountd-test.sh                  suites          1 237
 tests/ntfs-format-test.sh             suites          1 13
-tests/p3-darwin.sh                    suites-mounts   1 ?
+tests/p3-darwin.sh                    suites-mounts   1 98
 tests/package-test.sh                 build           1 280
 tests/parity-test.sh                  build           1 1262
 tests/probe-test.sh                   build           1 96
@@ -67,4 +68,4 @@ step:integrity-read                   integrity-linux 1 20
 step:integrity-fsck                   integrity-linux 1 19
 step:linux-side                       suites-linux    1 34
 step:gate0b-images                    suites-linux    1 20
-step:p3-images                        suites-linux    1 ?
+step:p3-images                        suites-linux    1 9
