@@ -256,7 +256,7 @@ sh "$ROOT/tests/lib/linux-side.sh" make mountd-test "$D" || exit 1
 gunzip -c "$ROOT/tests/fixtures/apfs/enc.img.gz" > "$D/enc.img" || exit 1
 att() { hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage "$D/$1" | awk 'NR == 1 { print $1 }'; }
 devs=""
-trap 'kill $dp 2>/dev/null; for d in $devs; do hdiutil detach -quiet -force "$d" 2>/dev/null; done' EXIT
+trap 'kill $dp 2>/dev/null; for d in $devs; do hdiutil detach -quiet -force "$d" 2>/dev/null; done; if test -n "${passed:-}"; then sh "$ROOT/tests/lib/drop-work.sh" "$D"; else sh "$ROOT/tests/lib/drop-work.sh" "$D" enc.img; fi' EXIT
 E=$(att ext4.img); devs="$E"; B=$(att btrfs.img); devs="$devs $B"; A=$(att enc.img); devs="$devs $A"; Q=$(att gpt2.img); devs="$devs $Q"
 E=${E#/dev/} B=${B#/dev/} A=${A#/dev/} Q=${Q#/dev/}
 P=$D/prog V=$D/vol; mkdir -p "$P" "$V"; G=$(stat -f %g "$V")	# a mount point's group, as made in $V
@@ -559,5 +559,6 @@ for h in $hooks; do
 done
 test -z "$found"; ok $? "mountd_shipped: none of the test build's options or hooks${found:+ (found:$found)}"
 test -z "$missing"; ok $? "mountd_shipped: (control) the test build has each of them${missing:+ (missing:$missing)}"
+[ $bad != 0 ] || passed=1
 echo "1..$n"
 exit $bad

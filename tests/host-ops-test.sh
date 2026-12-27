@@ -28,3 +28,4 @@ SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")
   -Wl,-undefined,dynamic_lookup  # no kernel (lkl.o) here: its entry points stay unbound and unreached
 sh "$SHIPYARD_SCRIPTS/assert_binary_compatible.sh" "$W/host-ops-test"
 "$W/host-ops-test"
+rm -rf "${W:?}"

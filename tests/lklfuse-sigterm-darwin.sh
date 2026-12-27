@@ -42,4 +42,5 @@ ok $? "lklfuse ends with status 0 (the loop ended, LKL halted)"
 ok $? "no sigprocmask in lklfuse leaves SIGTERM blocked"
 echo "1..$n"
 [ "$bad" = 0 ] || sed 's/^/# stderr: /' "$W/stderr" | grep -v '^# stderr: \[' | head -10
+[ "$bad" != 0 ] || rm -rf "${W:?}"
 exit $bad

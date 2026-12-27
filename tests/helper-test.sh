@@ -194,7 +194,7 @@ LINUXFS_FSTAB=$D/link-fstab "$D/helper" --noauto-remove-all 2> "$D/rmall.err"; r
 #       (-DLINUXFS_HELPER_TEST) reads LINUXFS_HELPER_TEST_NODE_UID for the node's owner, since a test cannot chown
 th() { LINUXFS_HELPER_TEST_NODE_UID=$1 "$D/helper-t" --socket "$D/t$1.sock" --test-files --timeout 3 & thp="$thp $!"; }
 thp=; th 502; th "$(id -u)"; th 0
-trap 'kill $hp $thp 2>/dev/null; for d in $devs; do hdiutil detach -quiet -force "$d" 2>/dev/null; done' EXIT
+trap 'kill $hp $thp 2>/dev/null; for d in $devs; do hdiutil detach -quiet -force "$d" 2>/dev/null; done; test -z "${passed:-}" || sh "$ROOT/tests/lib/drop-work.sh" "$D"' EXIT
 i=0; while { test ! -S "$D/t502.sock" || test ! -S "$D/t$(id -u).sock" || test ! -S "$D/t0.sock"; } && test $i -lt 50; do sleep 0.1; i=$((i + 1)); done
 tor() { LINUXFS_HELPER_SOCKET=$D/t$1.sock; shift; LINUXFS_HELPER_SOCKET=$LINUXFS_HELPER_SOCKET "$D/open" "$@" 2>&1; }
 out=$(tor 502 "$D/ext4.img" /bin/echo ran); rc=$?
@@ -218,4 +218,5 @@ kill $thp 2>/dev/null; wait $thp 2>/dev/null; thp=
 "$CL/bin/llvm-strings" "$D/helper-t" | grep -q LINUXFS_HELPER_TEST_NODE_UID; ok $? "the test build does (so the check above can fail)"
 kill $hp; wait $hp 2>/dev/null
 "$D/open" --probe "$D/ext4.img" > /dev/null 2>&1; [ $? -eq 3 ]; ok $? "with no helper listening, exit 3"
+[ $bad != 0 ] || passed=1
 echo "1..$n"; exit $bad
