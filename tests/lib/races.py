@@ -21,12 +21,14 @@ kernel, and whoever looked into that folder after them, until a reboot.
   --table          print what each call was told, not checks
 """
 from __future__ import print_function
-import errno, json, mmap, os, random, shutil, subprocess, sys, tempfile, time, traceback
+import collections, ctypes, errno, json, mmap, os, random, shutil, subprocess, sys, tempfile, time, traceback
 
 FILE_CALLS = ['unlink', 'stat', 'open', 'append', 'create', 'exclusive', 'rename', 'link', 'chmod', 'utime', 'truncate', 'access', 'list']
 FOLDER_CALLS = ['rmdir', 'stat', 'listdir', 'rename', 'inside', 'chmod', 'list']
 MAC = sys.platform == 'darwin'
 STUCK = 60
+access = ctypes.CDLL(None, use_errno=True).access
+access.argtypes = [ctypes.c_char_p, ctypes.c_int]
 PAIRS = (['unlink-' + c for c in FILE_CALLS] + ['move-' + c for c in FILE_CALLS if c != 'exclusive'] +
          ['rmdir-' + c for c in FOLDER_CALLS] + ['replace-' + c for c in ('stat', 'open', 'append', 'access', 'chmod', 'utime', 'list')])
 
@@ -79,21 +81,25 @@ def call(what, d, n):
         with open(p, 'r+') as f:
             f.truncate(0)
     elif what == 'access':
-        if not os.access(p, os.R_OK):
-            raise OSError(errno.ENOENT, 'access')
+        if access(p.encode() if not isinstance(p, bytes) else p, os.R_OK):
+            raise OSError(ctypes.get_errno(), 'access')
     elif what == 'listdir':
         os.listdir(p)
     elif what == 'inside':
         touch(os.path.join(p, 'x'))
     elif what == 'list':
-        os.lstat(os.path.join(d, [x for x in os.listdir(d) if x == n][0]))
+        if n not in os.listdir(d):
+            raise OSError(errno.ENOENT, 'list')
+        os.lstat(p)
+    else:
+        raise ValueError(what)
 
 
 def run(d, what, meet, me, count, seed):
     """Make the call WHAT on each name, meeting the other program (whose number is 1 - ME) before each."""
     with open(meet, 'r+b') as f:
         m = mmap.mmap(f.fileno(), 32)
-    rng, said = random.Random(seed), {}
+    rng, said = random.Random(seed), []
     for i in range(count):
         m[me * 16:me * 16 + 8] = ('%08d' % (i + 1)).encode()
         end = time.time() + 60
@@ -107,15 +113,13 @@ def run(d, what, meet, me, count, seed):
             k = 'ok'
         except (OSError, IOError) as e:
             k = errno.errorcode.get(e.errno, str(e.errno))
-        except IndexError:
-            k = 'ENOENT'
-        said[k] = said.get(k, 0) + 1
+        said.append(k)
     m[me * 16:me * 16 + 8] = b'99999999'
     print(json.dumps(said))
 
 
 def pair(top, name, count):
-    """What each of the two programs was told: ({errno name or ok: times}, the same)."""
+    """What each of the two programs was told: one outcome each per name."""
     taker, what = name.split('-')
     d = os.path.join(top, name)
     os.mkdir(d)
@@ -157,37 +161,41 @@ def pair(top, name, count):
 
 def wrong(name, count, takers, calls):
     """Why what the two programs were told is not what a filesystem may say, or None."""
+    if name not in PAIRS or count <= 0:
+        return 'invalid pair or count'
+    if any(not isinstance(results, list) or len(results) != count for results in (takers, calls)):
+        return 'missing per-name outcomes'
     taker, what = name.split('-')
-    may = {'ok'} if taker == 'replace' else {'ok', 'ENOENT'}
-    if what == 'exclusive':
-        may.add('EEXIST')
-    bad = dict((k, v) for k, v in calls.items() if k not in may)
-    if bad:
-        return '%s was told %s' % (what, bad)
-    may = {'ok'}
-    if what in ('rename', 'unlink', 'rmdir'):
-        may.add('ENOENT')
-    if what == 'inside':
-        may.add('ENOTEMPTY')
-    bad = dict((k, v) for k, v in takers.items() if k not in may)
-    if bad:
-        return '%s was told %s' % (taker, bad)
-    if what in ('unlink', 'rmdir', 'rename') and taker != 'replace' and takers.get('ok', 0) + calls.get('ok', 0) != count:
-        return 'of %d names, %d were taken by one and %d by the other' % (count, takers.get('ok', 0), calls.get('ok', 0))
-    if what == 'inside' and takers.get('ok', 0) + calls.get('ok', 0) != count:
-        return 'of %d folders, %d were removed and %d were given a file' % (count, takers.get('ok', 0), calls.get('ok', 0))
+    allowed = {('ok', 'ok'), ('ok', 'ENOENT')}
+    if what in ('unlink', 'rmdir', 'rename'):
+        allowed = {('ok', 'ENOENT'), ('ENOENT', 'ok')}
+    elif what == 'inside':
+        allowed = {('ok', 'ENOENT'), ('ENOTEMPTY', 'ok')}
+    elif what == 'exclusive':
+        allowed = {('ok', 'ok'), ('ok', 'EEXIST')}
+    elif taker == 'replace' or what == 'create':
+        allowed = {('ok', 'ok')}
+    for i, result in enumerate(zip(takers, calls)):
+        if result not in allowed:
+            return 'n%d: %s got %s and %s got %s' % (i, taker, result[0], what, result[1])
     return None
 
 
 def main(argv):
     guest_only('races.py')
     if argv[:1] == ['--run']:
+        if len(argv) != 6 or argv[4] not in ('0', '1') or not 0 < int(argv[5]) < 99999999:
+            return 2
         run(argv[1], argv[2], argv[3], int(argv[4]), int(argv[5]), int(argv[4]))
         return 0
     o = {'label': '', 'rounds': '1500', 'only': ','.join(PAIRS), 'table': False}
     while argv and argv[0].startswith('--'):
         k = argv.pop(0)[2:]
+        if k not in o:
+            return 2
         o[k] = True if k == 'table' else argv.pop(0)
+    if len(argv) != 1 or not 0 < int(o['rounds']) < 99999999 or set(o['only'].split(',')) - set(PAIRS):
+        return 2
     top = os.path.abspath(argv[0])
     if not os.path.isdir(top):
         os.makedirs(top)
@@ -201,11 +209,11 @@ def main(argv):
             sys.stdout.flush()
             os._exit(1)
         if o['table']:
-            print('%-18s taker %-42s call %s' % (name, json.dumps(a, sort_keys=True), json.dumps(b, sort_keys=True)))
+            print('%-18s taker %-42s call %s' % (name, json.dumps(collections.Counter(a), sort_keys=True), json.dumps(collections.Counter(b), sort_keys=True)))
         else:
             n += 1
             why = wrong(name, int(o['rounds']), a, b)
-            print('%sok %d - %s%s: each call works or says the name is not there' % ('not ' if why else '', n, o['label'] and o['label'] + ': ', name))
+            print('%sok %d - %s%s: both outcomes agree for each name' % ('not ' if why else '', n, o['label'] and o['label'] + ': ', name))
             if why:
                 bad = 1
                 print('#   %s (of %s rounds)' % (why, o['rounds']))
