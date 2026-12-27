@@ -1661,7 +1661,7 @@ static void be32(char *p, unsigned int v)
 
 static void plant_ad(const char *path, const char *fi, const char *attr, const char *fork, unsigned int forklen)
 {
-	static char b[8192];
+	static char b[80000];
 	size_t n = strlen(attr) + 1;
 	long fd = lkl_sys_open(path, LKL_O_WRONLY | LKL_O_CREAT | LKL_O_TRUNC, 0644);
 
@@ -1674,11 +1674,41 @@ static void plant_ad(const char *path, const char *fi, const char *attr, const c
 	be32(b + 84, 0x41545452);
 	b[119] = 1;
 	be32(b + 120, 1024), be32(b + 124, 1);
+	b[1024] = 'v';
 	b[130] = n;
 	memcpy(b + 131, attr, n);
 	memcpy(b + 4096, fork, forklen);
 	lkl_sys_write(fd, b, 4096 + forklen);
 	lkl_sys_close(fd);
+}
+
+/* how macFUSE's uid= and gid= reach lklfuse (cli/linuxfs: 99 for all users, none with --linux-ids) */
+static void shown_as(int id)
+{
+	struct fuse_conn_info conn;
+	struct fuse_config cfg;
+	int ro = lklfuse.ro;
+
+	memset(&conn, 0, sizeof(conn));
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.set_uid = cfg.set_gid = !!id;
+	cfg.uid = cfg.gid = id;
+	lklfuse.ro = 1;
+	lklfuse_init(&conn, &cfg);
+	lklfuse.ro = ro;
+}
+
+/* what 10.9 does of a set answered ENOTSUP: opens ._NAME, writes it (WRITE 0: it finds it cannot), and closes it */
+static void ad_kernel(const char *path, const char *attr, const char *fork, unsigned int forklen, int write)
+{
+	struct fuse_file_info f = { .flags = O_RDWR };
+
+	if (lklfuse_create(path, 0644, &f))
+		return;
+	if (write)
+		plant_ad(path, fi_zero, attr, fork, forklen);
+	lklfuse_flush(path, &f);
+	lklfuse_release(path, &f);
 }
 
 static void metadata_tests(void)
@@ -1697,7 +1727,9 @@ static void metadata_tests(void)
 	is(raw_has("/md", "user.k"), 0, "metadata: and not its target's");
 
 	/* 0046: a fork already here, read and written at a position; a new one is ._NAME's */
-	is(lklfuse_setxattr("/md", XRSRC, "f", 1, 0), -ENOTSUP, "metadata: a new fork: ENOTSUP, for ._NAME");
+	is(lklfuse_setxattr("/md", XRSRC, big, 286, 0), -ENOTSUP, "metadata: a new fork: ENOTSUP, for ._NAME");
+	is(lklfuse_setxattr("/md", XRSRC, big, 285, 0), -EINVAL, "metadata: one too small to be a fork, which 10.9 would pad: EINVAL");
+	is(lklfuse_setxattr("/md", XRSRC, "", 0, 0), 0, "metadata: an empty one is none, as on HFS+");
 	lkl_sys_setxattr("/md", "user." XRSRC, "abcdef", 6, 0);
 	is(lklfuse_getxattr_at("/md", XRSRC, b, 3, 2) == 3 && !memcmp(b, "cde", 3), 1, "metadata: a stored fork is read at its position");
 	is(lklfuse_getxattr_at("/md", XRSRC, b, 3, 9), 0, "metadata: past its end, nothing");
@@ -1707,18 +1739,27 @@ static void metadata_tests(void)
 	is(lklfuse_setxattr_at("/md", XRSRC, big, 70000, 0, 7), -ENOSPC, "metadata: one that outgrows Linux by a part: ENOSPC");
 	is(raw_is("/md", "user." XRSRC, "abcdeXY", 7), 1, "metadata: and what was there stays");
 	is(lklfuse_setxattr_at("/md", XRSRC, big, 70000, 0, 0), -ENOTSUP, "metadata: written whole, it moves to ._NAME");
-	is(raw_has("/md", "user." XRSRC), 0, "metadata: and is here no more");
+	is(raw_is("/md", "user." XRSRC, "abcdeXY", 7), 1, "metadata: and stays here until it is there");
+	ad_kernel("/._md", "far", big, 70000, 1);
+	is(raw_has("/md", "user." XRSRC), 0, "metadata: and is here no more then");
+	lkl_sys_unlink("/._md");
 	is(lklfuse_setxattr("/md", "k", "v", 1, 0), 0, "metadata: a small attribute is stored");
 	is(lklfuse_setxattr("/md", "k", "w", 1, XATTR_CREATE), -EEXIST, "metadata: XATTR_CREATE over it: EEXIST");
 	is(lklfuse_setxattr("/md", "k", big, 70000, 0), -ENOTSUP, "metadata: grown past Linux's limit it moves to ._NAME");
-	is(raw_has("/md", "user.k"), 0, "metadata: and is here no more either");
+	is(raw_is("/md", "user.k", "v", 1), 1, "metadata: and the old value stays until it is there");
+	ad_kernel("/._md", "k", "fork", 4, 1);
+	is(raw_is("/md", "user.k", "v", 1), 1, "metadata: another value there is not it");
+	is(lklfuse_getxattr("/md", "k", b, sizeof(b)), -ENOTSUP, "metadata: with a value in both, ._NAME's is read");
+	lkl_sys_unlink("/._md");
 
 	/* 0046: what ._NAME has */
 	plant_ad("/._md", fi_zero, "far", "fork", 4);
 	is(listed("/md", "far", 0) + listed("/md", XRSRC, 0), 2, "metadata: ._NAME's attribute and fork are listed");
 	is(listed("/md", XFI, 0), 0, "metadata: its all-zero Finder Info is not");
 	is(lklfuse_getxattr("/md", "far", b, sizeof(b)), -ENOTSUP, "metadata: get of one: ENOTSUP, for ._NAME");
+	is(lklfuse_setxattr("/md", "far", "v", 1, XATTR_CREATE), -EEXIST, "metadata: XATTR_CREATE over one: EEXIST");
 	is(lklfuse_setxattr("/md", "far", "v", 1, 0), -ENOTSUP, "metadata: set of one: the same");
+	is(raw_is("/md", "user.far", "v", 1), 1, "metadata: and, as it fits, it is kept here too, for when ._NAME goes (dot_clean)");
 	is(lklfuse_removexattr("/md", "far"), -ENOTSUP, "metadata: remove of one: the same");
 	is(lklfuse_getxattr("/md", "none", b, sizeof(b)), -HOST_ENOATTR, "metadata: get of one neither has: ENOATTR");
 	lkl_sys_setxattr("/md", "user." XRSRC, "old", 3, 0);
@@ -1729,11 +1770,12 @@ static void metadata_tests(void)
 	plant_ad("/._md", fi_new, "far", fork, sizeof(fork));
 	is(listed("/md", XRSRC, 0), 0, "metadata: the blank fork 10.9 puts in a new ._NAME is none");
 	is(listed("/md", XFI, 0), 1, "metadata: a Finder Info in ._NAME is listed");
+	lkl_sys_removexattr("/md", "user.far"), lkl_sys_removexattr("/md", "user.k");
 	plant("/._md", "no AppleDouble file at all, whatever its name says");
 	is(listed("/md", "", 1), 0, "metadata: a ._ file that is no AppleDouble file lists nothing");
 	plant("/._md", "\x00");
 	is(listed("/md", "", 1), 0, "metadata: nor does an empty one");
-	is(lklfuse_setxattr("/._md", XRSRC, "f", 1, 0), -ENOSPC, "metadata: a ._ file has no ._ file of its own");
+	is(lklfuse_setxattr("/._md", XRSRC, big, 286, 0), -ENOSPC, "metadata: a ._ file has no ._ file of its own");
 	lkl_sys_unlink("/._md");
 
 	/* 0047: a file open for writing whose attribute found no room says so at close */
@@ -1742,12 +1784,81 @@ static void metadata_tests(void)
 	lkl_sys_setxattr("/md-w", "user." XRSRC, "abc", 3, 0);
 	is(lklfuse_setxattr_at("/md-w", XRSRC, big, 70000, 0, 1), -ENOSPC, "metadata: with a fork refused for want of room");
 	is(lklfuse_flush("/md-w", &w), -ENOSPC, "metadata: its close fails");
-	is(lklfuse_flush("/md-w", &w), 0, "metadata: once");
+	is(lklfuse_flush("/md-w", &w), -ENOSPC, "metadata: and every close of it, whoever's comes first");
+	is(lklfuse_removexattr("/md-w", XRSRC), 0, "metadata: the fork given up");
+	is(lklfuse_flush("/md-w", &w), 0, "metadata: its close is good again");
 	is(lklfuse_setxattr("/md-w", "k", "v", 1, XATTR_REPLACE), -HOST_ENOATTR, "metadata: a refusal by flags");
 	is(lklfuse_flush("/md-w", &w), 0, "metadata: is no reason to fail");
+	is(lklfuse_setxattr("/md-w", XRSRC, big, 400, 0), -ENOTSUP, "metadata: a fork for ._NAME");
+	is(lklfuse_flush("/md-w", &w), -EIO, "metadata: that never came there: close fails, whatever went wrong");
+	ad_kernel("/._md-w", "far", "", 0, 0);
+	is(lklfuse_flush("/md-w", &w), -EIO, "metadata: nor by a ._NAME opened and not written");
+	ad_kernel("/._md-w", "far", big, 399, 1);
+	is(lklfuse_flush("/md-w", &w), -EIO, "metadata: nor by one cut short");
+	ad_kernel("/._md-w", "far", big, 400, 1);
+	is(lklfuse_flush("/md-w", &w), 0, "metadata: but by one that has it");
+	lkl_sys_unlink("/._md-w");
+	is(lklfuse_flush("/md-w", &w), 0, "metadata: which was enough");
+	lkl_sys_mkdir("/._md-w", 0755);
+	is(lklfuse_setxattr("/md-w", XRSRC, big, 400, 0), -EISDIR, "metadata: a fork where ._NAME is a folder: EISDIR");
+	is(lklfuse_flush("/md-w", &w), -EISDIR, "metadata: and at close");
+	is(lklfuse_unlink("/md-w"), 0, "metadata: a file deleted while open");
+	is(lklfuse_flush("/md-w", &w), 0, "metadata: has nothing to lose");
+	lkl_sys_rmdir("/._md-w");
 	is(lklfuse_release("/md-w", &w), 0, "metadata: released");
 	is(lklfuse_wn, 0, "metadata: and forgotten");
+	plant("/md-w", "x");
 	is(lklfuse_open("/md", &r) == 0 && lklfuse_wn == 0 && lklfuse_release("/md", &r) == 0, 1, "metadata: a file read is not kept count of");
+
+	{	/* two files in turn; each hears of its own */
+		struct fuse_file_info x = { .flags = O_WRONLY }, y = { .flags = O_WRONLY };
+
+		is(lklfuse_create("/md-w", 0644, &x) + lklfuse_create("/md-v", 0644, &y), 0, "metadata: two files being written");
+		lklfuse_setxattr("/md-w", XRSRC, big, 400, 0);
+		lklfuse_setxattr("/md-v", XRSRC, big, 300, 0);
+		ad_kernel("/._md-v", "far", big, 300, 1);
+		is(lklfuse_flush("/md-w", &x) == -EIO && lklfuse_flush("/md-v", &y) == 0, 1, "metadata: the one whose fork is missing fails");
+		ad_kernel("/._md-w", "far", big, 400, 1);
+		is(lklfuse_flush("/md-w", &x), 0, "metadata: until it is there");
+		lklfuse_release("/md-w", &x), lklfuse_release("/md-v", &y);
+	}
+	/* a folder has no close: cp -p, which mv runs, hears of it when it sets the folder's times */
+	test_ctx.pid = 77;
+	test_ctx_set = 1;
+	lkl_sys_mkdir("/md-d", 0755);
+	lkl_sys_mkdir("/._md-d", 0755);
+	is(lklfuse_setxattr("/md-d", "k", big, 70000, 0), -EISDIR, "metadata: a folder's attribute without a place");
+	{
+		struct timespec t[2] = { { 1, 0 }, { 1, 0 } };
+
+		test_ctx.pid = 78;
+		is(lklfuse_utimens("/md-d", t, NULL), 0, "metadata: another program sets the folder's times");
+		test_ctx.pid = 77;
+		is(lklfuse_utimens("/md-d", t, NULL), -EISDIR, "metadata: the one that set the attribute hears of it");
+		is(lklfuse_utimens("/md-d", t, NULL), 0, "metadata: once");
+	}
+	lkl_sys_rmdir("/._md-d"), lkl_sys_rmdir("/md-d");
+	test_ctx.pid = 0;
+	test_ctx_set = 0;
+
+	/* 0046: rename and link take ._NAME along, or are refused */
+	{
+		static char l[257];
+
+		memset(l, 'n', 255);
+		l[0] = '/';
+		is(lklfuse_rename("/md-w", l, 0), -ENAMETOOLONG, "metadata: a forked file to a name of 254 bytes: ENAMETOOLONG");
+		is(lkl_sys_access("/md-w", 0) || lkl_sys_access("/._md-w", 0), 0, "metadata: and both stay");
+		lkl_sys_mkdir("/._md-x", 0755);
+		is(lklfuse_rename("/md-w", "/md-x", 0), -EISDIR, "metadata: where a folder is at the new ._NAME: EISDIR");
+		is(lklfuse_link("/md-w", "/md-x"), -EISDIR, "metadata: a link there too");
+		is(lkl_sys_access("/md-x", 0), -LKL_ENOENT, "metadata: and nothing is left of it");
+		lkl_sys_rmdir("/._md-x");
+		is(lklfuse_link("/md-w", "/md-x"), 0, "metadata: a forked file linked");
+		is(listed("/md-x", XRSRC, 0), 1, "metadata: the fork has both names");
+		is(lklfuse_unlink("/md-w") == 0 && lklfuse_unlink("/._md-w") == 0 && listed("/md-x", XRSRC, 0), 1, "metadata: and stays when one goes");
+		lkl_sys_unlink("/md-x"), lkl_sys_unlink("/._md-x"), lkl_sys_unlink("/md-v"), lkl_sys_unlink("/._md-v");
+	}
 
 	/* 0048: flags stored, and the lock */
 	is(lklfuse_chflags("/md", NULL, UF_IMMUTABLE | UF_NODUMP), 0, "metadata: chflags uchg,nodump");
@@ -1758,6 +1869,7 @@ static void metadata_tests(void)
 	is(lklfuse_truncate("/md", 0, NULL), -EPERM, "metadata: locked: truncate: EPERM");
 	is(lklfuse_unlink("/md"), -EPERM, "metadata: locked: unlink: EPERM");
 	is(lklfuse_rename("/md", "/md2", 0), -EPERM, "metadata: locked: rename: EPERM");
+	plant("/md-w", "x");
 	is(lklfuse_rename("/md-w", "/md", 0), -EPERM, "metadata: locked: rename over it: EPERM");
 	is(lklfuse_link("/md", "/md2"), -EPERM, "metadata: locked: link: EPERM");
 	is(lklfuse_chmod("/md", 0600, NULL), -EPERM, "metadata: locked: chmod: EPERM");
@@ -1767,6 +1879,13 @@ static void metadata_tests(void)
 	is(lklfuse_chflags("/md", NULL, UF_APPEND), -ENOTSUP, "metadata: an append-only flag: ENOTSUP");
 	is(lklfuse_chflags("/md", NULL, 0), 0, "metadata: unlocked");
 	is(raw_has("/md", "user.org.mavergreen.linuxfs.flags"), 0, "metadata: and its attribute gone");
+	lkl_sys_setxattr("/md", "user.org.mavergreen.linuxfs.flags", "0x20022", 7, 0);
+	is(lklfuse_darwin_getattr("/md", &a, NULL) == 0 && a.flags == UF_IMMUTABLE, 1, "metadata: of flags Linux wrote, those a user can clear");
+	is(lklfuse_chflags("/md", NULL, 0), 0, "metadata: and does");
+	is(lklfuse_chflags("/md", NULL, SF_IMMUTABLE), -ENOTSUP, "metadata: root's schg has no place");
+	lkl_sys_mknod("/md-p", LKL_S_IFIFO | 0644, 0);
+	is(lklfuse_setxattr("/md-p", "k", "v", 1, 0), -ENOTSUP, "metadata: a fifo's attribute: ENOTSUP, for ._NAME");
+	lkl_sys_unlink("/md-p");
 	lkl_sys_mkdir("/md-d", 0755);
 	plant("/md-d/f", "x");
 	is(lklfuse_chflags("/md-d", NULL, UF_IMMUTABLE), 0, "metadata: a folder locked");
@@ -1779,8 +1898,48 @@ static void metadata_tests(void)
 	   "metadata: hidden sets the Finder Info's invisible bit");
 	is(lklfuse_setxattr("/md", XFI, fi_new, 32, 0) == 0 && lklfuse_flags_of("/md", 0) == 0, 1, "metadata: and a Finder Info without it unhides");
 
-	/* 0049: ownership ignored */
+	/* 0049: ownership ignored: as DiskArbitration mounts a disk, for all users, with no owner= */
 	lkl_sys_chown("/", 0, 0);
+	test_ctx.uid = 501;
+	test_ctx.gid = 20;
+	test_ctx_set = 1;
+	lklfuse.owner = NULL;
+	lklfuse_set_owner();
+	shown_as(99);
+	lkl_sys_chown("/md", 0, 0);
+	is(lklfuse_chmod("/md", 04711, NULL), -EACCES, "metadata: for all users: a user's chmod 4711 of root's file: EACCES");
+	is(mode_of("/md") & 07777, 0711, "metadata: for all users: with the rest of the mode stored");
+	is(lklfuse_chown("/md", 0, -1, NULL), -EPERM, "metadata: for all users: chown to root: EPERM");
+	is(lklfuse_chown("/md", 501, 20, NULL) + lklfuse_chown("/md", 99, 99, NULL), 0, "metadata: for all users: to himself, as shown already");
+	owner_of("/md", &u, &g);
+	is(u == 0 && g == 0, 1, "metadata: for all users: stores nothing");
+	lkl_sys_chown("/md", 1000, 1000);
+	is(lklfuse_chmod("/md", 04711, NULL) == 0 && (mode_of("/md") & 07777) == 04711, 1, "metadata: for all users: a Linux user's own program may be setuid");
+	is(lklfuse_chmod("/md", 02711, NULL), -EACCES, "metadata: for all users: but not setgid to a group the Mac's user has not");
+	w.flags = O_RDONLY;
+	is(lklfuse_create("/md-s", 04755, &w) == 0 && lklfuse_release("/md-s", &w) == 0 && (mode_of("/md-s") & 07777) == 0755, 1,
+	   "metadata: for all users: none is made setuid");
+	lkl_sys_unlink("/md-s");
+	is(lklfuse_mknod("/md-s", S_IFREG | 06755, 0) == 0 && (mode_of("/md-s") & 07777) == 0755, 1, "metadata: for all users: nor by mknod");
+	w.flags = O_WRONLY;
+	is(lklfuse_open("/md-s", &w), 0, "metadata: for all users: a file being written");
+	lkl_sys_chmod("/md-s", 04755);
+	is(lklfuse_write("/md-s", "x", 1, 0, &w) == 1 && (mode_of("/md-s") & 07777) == 0755, 1, "metadata: for all users: that root makes setuid meanwhile is not once written");
+	lklfuse_release("/md-s", &w);
+	shown_as(0);
+	is(lklfuse_chmod("/md-s", 04755, NULL), -EACCES, "metadata: --linux-ids: chmod 4755 of root's file: EACCES");
+	is(lklfuse_chown("/md-s", 0, 0, NULL), 0, "metadata: --linux-ids: chown to the owner it has");
+	is(lklfuse_chown("/md-s", 1000, -1, NULL), -EPERM, "metadata: --linux-ids: to another user: EPERM");
+	is(lklfuse_chown("/md-s", 501, 20, NULL), 0, "metadata: --linux-ids: to himself");
+	owner_of("/md-s", &u, &g);
+	is(u == 501 && g == 20, 1, "metadata: --linux-ids: is stored, as it is shown");
+	is(lklfuse_chown("/md-s", 0, -1, NULL), -EPERM, "metadata: --linux-ids: and back to root: EPERM");
+	lkl_sys_unlink("/md-s");
+	lkl_sys_chown("/md", 0, 0);
+	lkl_sys_chmod("/md", 0644);
+
+	/* the user's own mount (owner=root) */
+	shown_as(501);
 	lklfuse.owner = "root";
 	lklfuse_set_owner();
 	test_ctx.uid = 501;
@@ -1810,6 +1969,7 @@ static void metadata_tests(void)
 	test_ctx_set = 0;
 	lklfuse.owner = NULL;
 	lklfuse_set_owner();
+	shown_as(0);
 	lkl_sys_unlink("/md"), lkl_sys_unlink("/md-l"), lkl_sys_unlink("/md-w"), lkl_sys_unlink("/md-d/f"), lkl_sys_rmdir("/md-d");
 	free(big);
 }
