@@ -2341,24 +2341,7 @@ expect smoke_log_pos_backslash test "$(lpfn log_pos)" = "2|$(head -n 1 "$lp_l")"
 r=$( (PARITY_SYSLOG=$lp_l; lpfn eval 'p=$(log_pos); echo two >> "$PARITY_SYSLOG"; log_since "$p"') )
 expect smoke_log_since_backslash test "$r" = two
 rm -f "$lp_l"
-# spec: cli/linuxfs image_lock -- the before-login held-lock case holds the lock the CLI takes for $dev (cli/linuxfs image_lock: a disk hdiutil
-#   attached from an image takes the image file's lock, -sN for a partition), never the first file in _linuxfs's lock
-#   directory, which every root mount since login now fills
-ll_d=/private/var/db/linuxfs/Library/Caches/dev.mavergreen.linuxfs/locks
-if test "$(uname -s)" = Darwin; then   # platform: stat -f %d is BSD stat's device number
-  : > "$T/ll.img"
-  # spec: cli/linuxfs image_lock -- the CLI's own lines name the expected lock: image_lock, and cmd_mount's whole-disk and -sN derivation
-  #   (cli/linuxfs: whole=${blk%s[0-9]*}, then lockname=...-s${blk##*s} for a partition), image_of standing in for hdiutil
-  cli_lock() { (blk=$1; eval "$(grep '^image_lock()' "$here/../cli/linuxfs")"; image_of() { echo "$T/ll.img"; }
-    eval "$(grep -E '^ *whole=\$\{blk%s\[0-9\]\*\}; img=\$\(image_of "\$whole"\)$' "$here/../cli/linuxfs")"
-    eval "$(grep -E '^ *lockname=\$\(image_lock "\$img"\); \[ "\$whole" = "\$blk" \] \|\| lockname=' "$here/../cli/linuxfs")"
-    echo "$lockname"); }
-  ll() { (eval "$(smoke_fn login_lock)"; login_lock "$@"); }
-  expect smoke_login_lock_cli_lines test "$(cli_lock /dev/disk2s1)" != "$(cli_lock /dev/disk2)" -a -n "$(cli_lock /dev/disk2)"
-  expect smoke_login_lock_whole test "$(ll "$T/ll.img" /dev/disk2)" = "$ll_d/linuxfs-$(cli_lock /dev/disk2).lock"
-  expect smoke_login_lock_partition test "$(ll "$T/ll.img" /dev/disk2s1)" = "$ll_d/linuxfs-$(cli_lock /dev/disk2s1).lock"
-  rm -f "$T/ll.img"
-else for t in smoke_login_lock_cli_lines smoke_login_lock_whole smoke_login_lock_partition; do echo "ok - $t # SKIP not a Mac"; done; fi
+# spec: tests/login-lock-darwin.sh -- that login_lock names the lock the CLI takes
 expect smoke_login_lock_used test -n "$(grep 'lk=$(login_lock "$W/img/login-ext4.img" "$dev")' "$sm")"
 expect smoke_login_lock_not_first test -z "$(grep -e '/\*\.lock' "$sm")"
 
