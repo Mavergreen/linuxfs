@@ -15,7 +15,7 @@ checked_listing() {
     /^#/ { print "# " $0; next }
     /^(not )?ok [0-9]+ - / {
       ++n
-      if (plan || /^not/ || ($1 == "ok" ? $2 : $3) != n) bad = 1
+      if (plan || /^not/ || tolower($0) ~ /#[[:space:]]*(skip|todo)([[:space:]]|$)/ || ($1 == "ok" ? $2 : $3) != n) bad = 1
       print; next
     }
     /^1\.\.[1-9][0-9]*$/ { if (plan || substr($0,4) != n) bad = 1; plan = 1; next }

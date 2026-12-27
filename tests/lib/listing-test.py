@@ -52,8 +52,8 @@ class Listings(unittest.TestCase):
         self.assertTrue(listing.worker_error({'list': [result]}, 1, 2, 0))
 
     def test_missing_or_idle_workers(self):
-        good = {'threads': [4, 3], 'bad': 0}
-        changes = {'delete': 50, 'create': 100, 'rename': 50}
+        good = {'threads': [4, 3], 'bad': 0, 'intervals': [[1, 4], [2, 5]]}
+        changes = {'interval': [2, 4], 'delete': 50, 'create': 100, 'rename': 50}
         said = {'list': [good, good], 'churn': [changes, changes]}
         self.assertFalse(listing.worker_error(said, 2, 2, 2))
         self.assertTrue(listing.worker_error(said, 3, 2, 2))
@@ -62,6 +62,83 @@ class Listings(unittest.TestCase):
         said['list'][1] = good
         said['churn'][1] = dict(changes, rename=1)
         self.assertTrue(listing.worker_error(said, 2, 2, 2))
+
+
+class Window(unittest.TestCase):
+    def test_no_time_no_credit(self):
+        original = listing.ready, listing.touch, os.rename, os.unlink
+        listing.ready = listing.touch = os.rename = os.unlink = lambda *args: None
+        try:
+            reader = listing.role_list(os.path.dirname(__file__), __file__,
+                                      dict(one=False, k=0, keep=[], threads=1, timed=True))
+            changer = listing.role_churn('D', __file__, dict(seed=1, most=10, timed=True))
+        finally:
+            listing.ready, listing.touch, os.rename, os.unlink = original
+        self.assertEqual((reader['lists'], changer['create']), (0, 0))
+
+    def test_nonoverlap(self):
+        reader = dict(threads=[3], intervals=[[1, 2]])
+        changer = dict(create=40, rename=20, delete=20, interval=[3, 4])
+        said = {'list': [reader], 'churn': [changer]}
+        self.assertTrue(listing.worker_error(said, 1, 1, 1))
+        reader['intervals'] = [[2, 5]]
+        self.assertFalse(listing.worker_error(said, 1, 1, 1))
+
+    def test_empty_deletion(self):
+        for workers in ([], [dict(deleted=0, overlap=True)], [dict(deleted=3, overlap=False)]):
+            self.assertTrue(listing.worker_error({'delete': workers}, 0, 1, 0, 1))
+        self.assertFalse(listing.worker_error({'delete': [dict(deleted=1, overlap=True)]}, 0, 1, 0, 1))
+
+    def test_find_must_be_alive_when_deletion_reported(self):
+        class Workers(object):
+            stopfile = 'S'
+            def begin(self):
+                events.append('start')
+        class Find(object):
+            def __init__(self, *args, **kwargs):
+                events.append('launch')
+                self.returncode = 0
+            def poll(self):
+                return polls.pop(0) if polls else 0
+        saved = listing.subprocess.Popen, listing.touch, os.path.exists
+        listing.subprocess.Popen, listing.touch = Find, lambda path: None
+        os.path.exists = lambda path: path == 'S.deleted'
+        try:
+            for polls, expected in [([None, 0], False), ([None, None, 0], True)]:
+                events = []
+                workers = Workers()
+                listing.command(['find'], workers)
+                self.assertEqual(events, ['launch', 'start'])
+                self.assertEqual(workers.overlap, expected)
+        finally:
+            listing.subprocess.Popen, listing.touch, os.path.exists = saved
+
+    def test_io_error_during_delete(self):
+        def fail(path):
+            raise OSError(errno.EIO, 'unlink')
+        original = listing.await_start, os.listdir, os.unlink
+        listing.await_start, os.listdir, os.unlink = lambda path: None, lambda path: ['0000-churn-12345678'], fail
+        try:
+            with self.assertRaises(OSError):
+                listing.role_delete('D', 'S', {'seed': 2})
+        finally:
+            listing.await_start, os.listdir, os.unlink = original
+
+    def test_copy_source_stays_present(self):
+        calls = []
+        class Workers(object):
+            def start(self, role, d, **arg):
+                calls.append((role, arg.get('goes')))
+                raise RuntimeError('stop before commands')
+        checks = listing.Checks({'dir': 'D', 'files': 1, 'rounds': 1, 'listers': 1, 'one-handle': False})
+        checks.scratch = lambda *args: ('D', [], [])
+        original, listing.Others = listing.Others, Workers
+        try:
+            with self.assertRaises(RuntimeError):
+                checks.commands()
+        finally:
+            listing.Others = original
+        self.assertEqual(calls, [('list', False)])
 
 
 class Outcomes(unittest.TestCase):

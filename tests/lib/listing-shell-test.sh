@@ -37,6 +37,7 @@ rm() {
 }
 child() {
   case "$FAULT" in
+    skip|todo) printf 'ok 1 - only one # %s reason\n1..1\n' "$FAULT" ;;
     silent) return 1 ;;
     partial) printf 'ok 1 - only one\n1..2\n' ;;
     *) printf 'ok 1 - complete\n1..1\n' ;;
@@ -47,7 +48,7 @@ SH2
 sed -e '/^set -u$/r '"$T/stubs" -e 's|\[ -c /dev/fuse \]|true|' "$HERE/listing-linux.sh" > "$T/tests/linux"
 sed -e '/^set -u$/r '"$T/stubs" -e 's|\${4:+arch "-$4"} /usr/bin/python2.7|child|' -e 's|/usr/bin/python2.7|child|' -e 's|\${LINUXFS_DISPOSABLE_GUEST:-0}|1|' "$HERE/listing-darwin.sh" > "$T/tests/darwin"
 bad=0
-for FAULT in W M C chmod mount image silent partial good; do
+for FAULT in W M C chmod mount image silent partial skip todo good; do
   export FAULT
   : > "$LOG"
   rm -f "$T/up"

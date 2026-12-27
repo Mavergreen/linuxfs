@@ -229,16 +229,40 @@ def ready(stop):
     touch('%s.ready%d' % (stop, os.getpid()))
 
 
+clock = getattr(time, 'monotonic', time.time)
+
+
+def await_start(stop):
+    ready(stop)
+    deadline = clock() + 180
+    while not os.path.exists(stop + '.start'):
+        if os.path.exists(stop):
+            return
+        if clock() >= deadline:
+            raise RuntimeError('no start signal')
+        time.sleep(0.001)
+
+
+def record(interval):
+    now = clock()
+    interval[0] = interval[0] or now
+    interval[1] = now
+
+
 def role_list(d, stop, arg):
     """List D over and over until STOP exists, and twice at least, by the ways programs do; ARG has the names, and how."""
     keep = arg['keep']
     counts = [0] * arg['threads']
     out = {'lists': 0, 'threads': counts, 'bad': 0, 'first': ''}
+    out['intervals'] = [[None, None] for _ in counts]
+    timed = arg.get('timed')
+    if timed:
+        await_start(stop)
     guard = threading.Lock()
 
     def loop(i):
         try:
-            while counts[i] < 2 or not os.path.exists(stop):
+            while (not timed and counts[i] < 2) or not os.path.exists(stop):
                 try:
                     dots = bool(arg['one'] or (arg['k'] + i) % 2)
                     names = whole(Shared if arg['one'] else Stream, d) if dots else os.listdir(d)
@@ -248,12 +272,15 @@ def role_list(d, stop, arg):
                         return
                     raise
                 with guard:
-                    counts[i] += 1
-                    out['lists'] += 1
                     if w and not arg.get('goes'):
                         out['bad'] += 1
                         out['first'] = out['first'] or w
-                    if counts[i] == 2 and min(counts) == 2:
+                    if timed and os.path.exists(stop):
+                        return
+                    record(out['intervals'][i])
+                    counts[i] += 1
+                    out['lists'] += 1
+                    if not timed and counts[i] == 2 and min(counts) == 2:
                         ready(stop)
         except BaseException as e:
             with guard:
@@ -266,11 +293,12 @@ def role_list(d, stop, arg):
 
 
 def role_churn(d, stop, arg):
-    """Create, delete and rename files in D until STOP exists, and 20 times each at least."""
+    """Create, delete and rename files in D between the start and stop signals."""
     rng, live, did = random.Random(arg['seed']), [], {'create': 0, 'delete': 0, 'rename': 0}
     first = None
-    ready(stop)
-    while not os.path.exists(stop) or (min(did.values()) < 20 and not first):
+    await_start(stop)
+    did['interval'] = [None, None]
+    while not os.path.exists(stop):
         grow = rng.random() < (0.7 if len(live) < arg['most'] // 2 else 0.3)
         for _ in range(rng.randrange(1, 60)):
             try:
@@ -278,15 +306,19 @@ def role_churn(d, stop, arg):
                     n = churnname(rng)
                     touch(os.path.join(d, n))
                     live.append(n)
-                    did['create'] += 1
+                    operation = 'create'
                 elif rng.random() < 0.3:
                     i, n = rng.randrange(len(live)), churnname(rng)
                     os.rename(os.path.join(d, live[i]), os.path.join(d, n))
                     live[i] = n
-                    did['rename'] += 1
+                    operation = 'rename'
                 else:
                     os.unlink(os.path.join(d, live.pop(rng.randrange(len(live)))))
-                    did['delete'] += 1
+                    operation = 'delete'
+                if os.path.exists(stop):
+                    break
+                record(did['interval'])
+                did[operation] += 1
             except (OSError, IOError) as e:
                 first = first or str(e)
     for n in live:
@@ -300,13 +332,18 @@ def role_delete(d, stop, arg):
     names = [n for n in os.listdir(d) if churned(n)]
     random.Random(arg['seed']).shuffle(names)
     n = 0
-    ready(stop)
+    await_start(stop)
     for x in names:
+        if os.path.exists(stop):
+            break
         try:
             os.unlink(os.path.join(d, x))
             n += 1
-        except OSError:
-            pass
+            if n == 1:
+                touch(stop + '.deleted')
+        except OSError as e:
+            if e.errno != errno.ENOENT:
+                raise
     return {'deleted': n}
 
 
@@ -315,20 +352,25 @@ class Stuck(BaseException):
 
 
 def wait_for_worker(p, seconds, ready_file=None):
-    now = getattr(time, 'monotonic', time.time)
-    deadline = now() + seconds
+    deadline = clock() + seconds
     while p.poll() is None:
         if ready_file and os.path.exists(ready_file):
             return
-        if now() >= deadline:
+        if clock() >= deadline:
             raise Stuck('worker did not answer in %d seconds, discard the guest' % seconds)
-        time.sleep(0.01)
+        time.sleep(0.001 if ready_file else 0.01)
 
 
-def command(argv):
+def command(argv, workers):
     with tempfile.TemporaryFile() as err:
         p = subprocess.Popen(argv, stderr=err)
+        workers.begin()
+        if argv[0] == 'find':
+            marker = workers.stopfile + '.deleted'
+            wait_for_worker(p, 1200, marker)
+            workers.overlap = os.path.exists(marker) and p.poll() is None
         wait_for_worker(p, 1200)
+        touch(workers.stopfile)
         err.seek(0)
         return p.returncode, err.read(200).decode('utf-8', 'replace')
 
@@ -341,7 +383,7 @@ class Others(object):
 
     def start(self, role, d, **arg):
         """Start a program, and wait until it is at work."""
-        stop = self.stopfile + ('.changers' if role == 'churn' else '')
+        stop = self.stopfile
         f = os.path.join(self.tmp, 'arg%d' % len(self.kids))
         with open(f, 'w') as h:
             json.dump(arg, h)
@@ -350,37 +392,51 @@ class Others(object):
         self.kids.append((role, p, output))
         wait_for_worker(p, 180, '%s.ready%d' % (stop, p.pid))
 
+    def begin(self):
+        touch(self.stopfile + '.start')
+
     def stop(self):
-        """The listers first: whatever they list, the changers change until they are done."""
         said = {}
         touch(self.stopfile)
-        for role, p, output in sorted(self.kids, key=lambda k: k[0] == 'churn'):
-            if role == 'churn':
-                touch(self.stopfile + '.changers')
+        for role, p, output in self.kids:
             wait_for_worker(p, 300)
             output.seek(0)
             out = output.read()
             output.close()
             said.setdefault(role, []).append(json.loads(out.decode()) if p.returncode == 0 else {'died': p.returncode})
         shutil.rmtree(self.tmp)
+        for deletion in said.get('delete', []):
+            deletion['overlap'] = self.overlap
         return said
 
 
-def worker_error(said, listers, each, churners):
+def worker_error(said, listers, each, churners, deleters=0):
     readers, changers = said.get('list', []), said.get('churn', [])
-    if len(readers) != listers or len(changers) != churners:
+    if len(readers) != listers or len(changers) != churners or len(said.get('delete', [])) != deleters:
         return 'missing workers'
     for role in said:
         for worker in said[role]:
             if 'died' in worker or worker.get('error'):
                 return '%s failed: %r' % (role, worker)
+    for deletion in said.get('delete', []):
+        if not deletion.get('deleted') or not deletion.get('overlap'):
+            return 'no deletion observed during find'
+    intervals = []
     for reader in readers:
         counts = reader.get('threads', [])
         if reader.get('bad') or len(counts) != each or min(counts) < 2:
             return 'reader: %r' % reader
+        if len(reader.get('intervals', [])) != each:
+            return 'no reader times'
+        intervals.extend(reader['intervals'])
     for changer in changers:
+        if not changer.get('interval'):
+            return 'no changer times'
+        intervals.append(changer['interval'])
         if any(changer.get(k, 0) < 20 for k in ('create', 'delete', 'rename')):
             return 'too few changes: %r' % changer
+    if intervals and max(t[0] for t in intervals) >= min(t[1] for t in intervals):
+        return 'workers did not overlap: %r' % intervals
     return ''
 
 
@@ -464,9 +520,10 @@ class Checks(object):
             o = Others()
             each = 2 if self.o['one-handle'] else 1
             for k in range(self.o['listers']):
-                o.start('list', self.d, keep=self.keep, one=self.o['one-handle'], threads=each, k=k, changing=bool(churners))
+                o.start('list', self.d, keep=self.keep, one=self.o['one-handle'], threads=each, k=k, timed=True, changing=bool(churners))
             for c in range(churners):
                 o.start('churn', self.d, seed=self.o['seed'] + c, most=self.o['files'] // 4)
+            o.begin()
             time.sleep(self.o['seconds'] if churners else self.o['seconds'] / 4.0)
             said = o.stop()
             lists = sum(s.get('lists', 0) for s in said['list'])
@@ -574,24 +631,24 @@ class Checks(object):
             def others(where, role, **arg):
                 o = Others()
                 for k in range(self.o['listers']):
-                    o.start('list', where, keep=keep, one=False, threads=1, k=k, goes=1, changing=True)
+                    o.start('list', where, keep=keep, one=False, threads=1, k=k, goes=role != 'churn', changing=True)
                 if role:
                     o.start(role, where, seed=r, **arg)
                 return o
             o = others(d, 'churn', most=600)
             # a file the changer deletes under cp makes cp complain and go on: what counts is the untouched ones
-            command(['cp', '-R', d, to])
+            command(['cp', '-R', d, to], o)
             said = o.stop()
             lists += sum(s.get('lists', 0) for s in said['list'])
             copy = copy or wrong(os.listdir(to), keep, dots=False, changing=True) or worker_error(said, self.o['listers'], 1, 1)
             for gone, role, cmd in ((d, None, ['rm', '-rf', d]), (to, 'delete', ['find', to, '-delete'])):
                 o = others(gone, role)
-                status, err = command(cmd)
+                status, err = command(cmd, o)
                 said = o.stop()
                 lists += sum(s.get('lists', 0) for s in said['list'])
                 left = os.listdir(gone) if os.path.isdir(gone) else []
                 kept = [n for n in left if n in set(keep)]
-                why = worker_error(said, self.o['listers'], 1, 0)
+                why = worker_error(said, self.o['listers'], 1, 0, int(role == 'delete'))
                 if cmd[0] == 'rm':
                     if status or os.path.isdir(gone):
                         why = why or 'exit %d, %d files left: %s' % (status, len(left), err[:200])
