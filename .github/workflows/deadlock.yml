@@ -1,0 +1,88 @@
+name: deadlock
+on:
+  push:
+    branches: [debug/deadlock]
+permissions: { contents: read }
+concurrency: { group: debug-deadlock, cancel-in-progress: true }
+jobs:
+  guest:
+    name: ${{ matrix.what }} (${{ matrix.kext }}) ${{ matrix.args }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.minutes }}
+    # contents: this checkout. actions: another run's artifacts. packages: read is the cached 10.9 guest; nothing here can write one
+    permissions: { contents: read, actions: read, packages: read }
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - { what: trace, kext: ours, args: '', minutes: 35 }
+          - { what: cases-racefs, kext: ours, args: 1000, minutes: 60 }
+          - { what: cases-racefs, kext: swapped, args: 1000, minutes: 60 }
+          - { what: cases-racefs, kext: upstream-405, args: 1000, minutes: 60 }
+          - { what: cases-ext4, kext: ours, args: 500, minutes: 75 }
+          - { what: cases-ext4, kext: swapped, args: 500, minutes: 75 }
+          - { what: rate, kext: ours, args: '', minutes: 50 }
+          - { what: firstaid, kext: ours, args: '', minutes: 60 }
+          - { what: forced-umount, kext: ours, args: '', minutes: 50 }
+          - { what: forced-diskutil, kext: ours, args: '', minutes: 50 }
+          - { what: calls, kext: swapped, args: '', minutes: 45 }
+          - { what: listing, kext: swapped, args: ext4, minutes: 75 }
+          - { what: listing, kext: swapped, args: vfat, minutes: 75 }
+    env:
+      # feature/volume-rename at b591288: the pkg and the test images that run built. Its macFUSE is components/macfuse/version's, as here
+      FROM_RUN: '52034746621'
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with: { name: linuxfs, path: dist, run-id: "${{ env.FROM_RUN }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v8
+        with: { name: linuxfs-images-before, path: images, run-id: "${{ env.FROM_RUN }}", github-token: "${{ github.token }}" }
+      - name: macFUSE and its Recaulk, or upstream's own 4.0.5, and MIP
+        run: |
+          set -eu
+          . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+          if [ "${{ matrix.kext }}" = upstream-405 ]; then
+            # Mavergreen/macfuse components/upstream-405/pin
+            shipyard_fetch_verified https://github.com/macfuse/macfuse/releases/download/macfuse-4.0.5/macfuse-4.0.5.dmg \
+              6365d10c9e388ac7a91fe1e65d54694faad69149f421125eaddfff07d48763ea deps macfuse-4.0.5.dmg
+          else
+            mf="$(tr -d '[:space:]' < components/macfuse/version)"
+            shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
+            rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
+            sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
+            sh tests/lib/mip-fetch.sh deps/MIP.dmg
+          fi
+      - uses: Mavergreen/mavericks-vm@v1
+        env:
+          LINUXFS_DISPOSABLE_GUEST: '1'
+          DL_WHAT: ${{ matrix.what }}
+          DL_KEXT: ${{ matrix.kext }}
+          DL_ARGS: ${{ matrix.args }}
+        with:
+          # the one secret: the cached guest is encrypted with it, and no 10.9 guest boots without it
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          cpu: '4'
+          aqua-session: 'true'
+          copyback: 'false'
+          watch-processes: 'false'
+          envs: 'LINUXFS_DISPOSABLE_GUEST DL_WHAT DL_KEXT DL_ARGS'
+          run: |
+            X=/usr/local/mavergreen/macfuse/fs/Contents/Extensions/10/macfuse.kext/Contents/MacOS/macfuse
+            if [ "$DL_KEXT" = upstream-405 ]; then
+              hdiutil attach -nobrowse -readonly -mountpoint /private/tmp/macfuse-405 deps/macfuse-4.0.5.dmg
+              set -- /private/tmp/macfuse-405/*.pkg
+              sudo installer -pkg "$1" -target /
+              hdiutil detach /private/tmp/macfuse-405
+            else
+              sh deps/install.sh || exit 1
+              sh tests/lib/mip-install.sh deps/MIP.dmg || exit 1
+              /usr/local/bin/guest-macosx-aqua sudo installer -pkg "$(ls dist/linuxfs-*.pkg)" -target /
+            fi
+            if [ "$DL_KEXT" = swapped ]; then
+              if kextstat | grep -i macfuse; then echo "the kext is loaded already: the change would not be seen"; exit 1; fi
+              sudo /usr/bin/python2.7 tests/deadlock/swap-link.py "$X" || exit 1
+            fi
+            sh tests/deadlock/guest.sh "$DL_WHAT" "$DL_KEXT" $DL_ARGS
