@@ -10,6 +10,10 @@ macOS and Linux, and prints TAP; exit 1 if any check fails, 2 if it could not ch
 only if nobody touched that file while it was listed: missing, shown twice, or never made at all. "." and ".." are
 shown once each.
 
+On a Mac it runs only in a throwaway guest (LINUXFS_DISPOSABLE_GUEST=1; exit 77 anywhere else). Never set that on a Mac
+anyone uses: on 10.9.5, link and unlink of one file on a macFUSE volume at the same moment hung both programs in the
+kernel, and whoever looked into that folder after them, until a reboot.
+
   --label NAME     put before every check's name (default: none)
   --seconds N      how long the listers and the changers run against each other (default 20)
   --files N        untouched files in the big folder (default 4000)
@@ -27,6 +31,16 @@ from __future__ import print_function
 import ctypes, ctypes.util, errno, json, os, random, shutil, stat, struct, subprocess, sys, tempfile, threading, time, traceback
 
 MAC = sys.platform == 'darwin'
+
+
+def guest_only(name):
+    """On a Mac, only where nothing is lost if the kernel hangs."""
+    if MAC and os.environ.get('LINUXFS_DISPOSABLE_GUEST') != '1':
+        print('%s: programs that change the same names at once can hang 10.9 in the kernel on a macFUSE volume, until a reboot: on a Mac it '
+              'runs only where LINUXFS_DISPOSABLE_GUEST=1 says this one is a throwaway guest -- skipping' % name)
+        sys.exit(77)
+
+
 libc = ctypes.CDLL(None, use_errno=True)
 
 
@@ -581,6 +595,7 @@ def main(argv):
             arg['keep'] = [str(n) for n in arg['keep']]
         print(json.dumps(globals()['role_' + argv[1]](argv[2], argv[3], arg)))
         return 0
+    guest_only('listing.py')
     opt = {'label': '', 'seconds': 20, 'files': 4000, 'listers': 3, 'rounds': 4, 'seed': 1, 'one-handle': False, 'only': None}
     while argv and argv[0].startswith('--'):
         k = argv.pop(0)[2:]

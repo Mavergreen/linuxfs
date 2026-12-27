@@ -8,8 +8,11 @@
 #          other each time (default 20); a run cut short, with no "# end" to its output, fails. LISTING_ONLY
 #          names some of listing.py's checks. LINUXFS_PREFIX, an unpacked package's usr/local/mavergreen/linuxfs, tests that one,
 #          not the installed one; LINUXFS_LKLFUSE that lklfuse. Exit 77 with no arguments or where it cannot run.
+#          Only in a throwaway guest, LINUXFS_DISPOSABLE_GUEST=1 (77 anywhere else): never set that on a Mac anyone uses. Programs that
+#          change the same names at once on a macFUSE volume can hang in 10.9's kernel, and all who look there after them, until a reboot.
 set -u
 [ "$(uname -s)" = Darwin ] || { echo "not a Mac -- skipping"; exit 77; }
+[ "${LINUXFS_DISPOSABLE_GUEST:-0}" = 1 ] || { echo "programs that race on a macFUSE volume can hang 10.9 in the kernel: runs only where LINUXFS_DISPOSABLE_GUEST=1 says this Mac is a throwaway guest -- skipping"; exit 77; }
 [ $# -ge 1 ] || { echo "usage: listing-darwin.sh IN [FS...] -- skipping"; exit 77; }
 [ "$(id -u)" != 0 ] || { echo "listing-darwin.sh: run it as a user" >&2; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
