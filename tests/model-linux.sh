@@ -1,0 +1,147 @@
+#!/bin/sh
+# platform: host-agnostic -- on the Linux host (build/linux-host.sh, LINUX_HOST_FUSE=1)
+#   usage: model-linux.sh [FS...]
+#          Several programs at once, against a model (tests/lib/fsmodel.py), on each FS through lklfuse and Linux's FUSE: every
+#          operation in tests/regressions/model, then random ones from tests/seeds/model and one seed from the commit, then a volume
+#          filled to the brim, worked on, emptied and reused; each with remounts; last the filesystem's own checker. FS may name a
+#          variant: ext4-1k (blocks), vfat-12, vfat-16, exfat-32k (clusters), ntfs-4k (sectors). Default: all.
+#          The control, first, is a folder of this machine's own disk (MODEL_CONTROL, default TMPDIR).
+#          MODEL_ONLY is one of regressions, random, full. MODEL_SEEDS is another file of seeds, MODEL_OPS operations for each
+#          (default 2000), MODEL_COMMIT the commit (default GITHUB_SHA, or HEAD), MODEL_JOBS filesystems at a time (default 2),
+#          MODEL_OUT where a failing seed's operations go (default: a folder that is named). MODEL_ALSO, a command, runs after each seed with an
+#          empty folder of the volume as its last argument, and must exit 0. Skips (77) off Linux or without /dev/fuse.
+#          model-linux.sh minimize FS FILE.ops NEW.ops   the fewest of FILE.ops's operations that still fail so, on a new volume each time
+#          MODEL_SIZE is a volume's size (default 256M).
+#          LKLFUSE is the program, default /work/gate0-linux/out/lklfuse, built when it is missing.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+LKLFUSE=${LKLFUSE:-/work/gate0-linux/out/lklfuse}
+FUSE_UP_SECONDS=${FUSE_UP_SECONDS:-120}
+. "$ROOT/tests/lib/fuse-answers.sh"
+up() { # NAME: mounts $W/NAME.img on its mount point
+  type=${1%%-*} opts=; case $type in ntfs) type=ntfs3 ;; apfs) opts=,opts=readwrite ;; esac
+  rm -f "$W/pid.$1" "$W/rc.$1"
+  ( "$LKLFUSE" -f -o "type=$type$opts" "$W/$1.img" "$(at "$1")" >> "$W/said.$1" 2>&1 < /dev/null & echo $! > "$W/pid.$1"; wait $!; echo $? > "$W/rc.$1" ) > /dev/null 2>&1 &
+  until [ -s "$W/pid.$1" ]; do sleep 0.1; done; p=$(cat "$W/pid.$1")
+  fuse_up "$(at "$1")" $p || { tail -20 "$W/said.$1"; return 1; }
+}
+down() { # NAME: unmounts it, and waits for its lklfuse to have written all
+  p=$(cat "$W/pid.$1"); fusermount3 -u "$(at "$1")" || return 1
+  i=0; while kill -0 "$p" 2>/dev/null; do i=$((i + 1)); [ $i -le 1200 ] || { echo "its lklfuse still runs after 2 minutes"; return 1; }; sleep 0.1; done
+  i=0; until [ -s "$W/rc.$1" ] || [ $i -gt 50 ]; do i=$((i + 1)); sleep 0.1; done
+  rm -f "$W/pid.$1"; [ "$(cat "$W/rc.$1")" = 0 ] || { echo "its lklfuse ended with status $(cat "$W/rc.$1"):"; tail -40 "$W/said.$1"; return 1; }
+}
+at() { printf '%s/%s Café 한글\n' "$M" "$1"; }
+end() { # NAME: a volume that will not unmount is let go, its lklfuse killed
+  [ ! -f "$W/pid.$1" ] || kill -9 "$(cat "$W/pid.$1")" 2>/dev/null; fusermount3 -uz "$(at "$1")" 2>/dev/null; rm -f "$W/pid.$1"
+}
+new() { # NAME IMAGE
+  size=${MODEL_SIZE:-256M}; case $1 in xfs) size=320M ;; vfat-12) size=100M ;; esac
+  truncate -s "$size" "$2"
+  case $1 in
+    ext4) mkfs.ext4 -q -F "$2" ;;
+    ext4-1k) mkfs.ext4 -q -F -b 1024 "$2" ;;
+    ntfs) mkntfs -q -F -Q "$2" ;;
+    ntfs-4k) mkntfs -q -F -Q -s 4096 "$2" ;;
+    xfs|btrfs) "mkfs.$1" -q -f "$2" ;;
+    f2fs) mkfs.f2fs -q "$2" ;;
+    exfat) mkfs.exfat "$2" ;;
+    exfat-32k) mkfs.exfat -c 32K "$2" ;;
+    vfat) mkfs.vfat -F 32 "$2" ;;
+    vfat-12) mkfs.vfat -F 12 -s 64 "$2" ;;
+    vfat-16) mkfs.vfat -F 16 "$2" ;;
+    apfs) mkapfs "$2" ;;
+    *) echo "no such filesystem: $1"; false ;;
+  esac
+}
+checked() { # NAME IMAGE: the filesystem's own checker, which changes nothing
+  case ${1%%-*} in
+    ext4) e2fsck -fn "$2" ;;
+    btrfs) btrfs check --readonly "$2" ;;
+    xfs) xfs_repair -n "$2" ;;
+    f2fs) fsck.f2fs --dry-run "$2" ;;
+    ntfs) ntfsfix -n "$2" ;;
+    exfat) fsck.exfat -n "$2" ;;
+    vfat) fsck.vfat -n "$2" ;;
+    apfs) apfsck "$2" ;;
+  esac
+}
+case ${1:-} in
+  remount) W=$3 M=$4; down "$2" && up "$2"; exit ;;
+  renew) W=$3 M=$4; end "$2"; rm -f "$W/$2.img"; new "$2" "$W/$2.img" > "$W/said.$2" 2>&1 && up "$2"; exit ;;
+esac
+[ "$(uname -s)" = Linux ] || { echo "model-linux.sh: Linux host only" >&2; exit 77; }
+[ -c /dev/fuse ] || { echo "model-linux.sh: no /dev/fuse (LINUX_HOST_FUSE=1?)" >&2; exit 77; }
+if [ ! -x "$LKLFUSE" ]; then
+  log=${TMPDIR:-/tmp}/model-build.log
+  sh "$ROOT/build/build-lkl-linux.sh" "$(dirname "$LKLFUSE")" > "$log" 2>&1 && [ -x "$LKLFUSE" ] ||
+    { echo "model-linux.sh: building lklfuse failed:" >&2; tail -20 "$log" >&2; exit 1; }
+fi
+export LKLFUSE FUSE_UP_SECONDS
+[ $# -gt 0 ] || set -- ext4 btrfs xfs f2fs ntfs exfat vfat apfs ext4-1k vfat-12 vfat-16 exfat-32k ntfs-4k
+W=$(mktemp -d "${TMPDIR:-/tmp}/model.XXXXXX")
+# platform: GitHub's runner's AppArmor keeps fusermount3 out of a mount point only its owner may search (lklfuse-gone-linux.sh)
+M=$(mktemp -d /tmp/model-mnt.XXXXXX); chmod 755 "$M"
+C=$(mktemp -d "${MODEL_CONTROL:-${TMPDIR:-/tmp}}/model-own.XXXXXX")
+OUT=${MODEL_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/model-out.XXXXXX")}; mkdir -p "$OUT"
+SHA=${MODEL_COMMIT:-${GITHUB_SHA:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)}}
+stop() {
+  for m in "$M"/*; do [ ! -d "$m" ] || fusermount3 -uz "$m" 2>/dev/null; done
+  for p in "$W"/pid.*; do [ ! -f "$p" ] || kill -9 "$(cat "$p")" 2>/dev/null; done
+  rm -rf "${W:?}" "${C:?}"; rmdir "$M"/* "$M" "$OUT" 2>/dev/null
+}
+trap stop EXIT
+# spec: tests/lib/fsmodel.py -- 1 is a check that failed, and has said so; 4 too, but the volume may be past use, and what follows gets a new one;
+#       anything else that is not 0 is fsmodel.py itself failing
+model() { # COMMAND FS WHERE [ARGUMENT...]
+  c=$1 f=$2 w=$3; shift 3
+  python3 -B "$ROOT/tests/lib/fsmodel.py" "$c" --fs "$f" --where "$w" --out "$OUT" --limit "${MODEL_LIMIT:-300}" "$@"
+  case $? in
+    0|1) ;;
+    4) [ "$w" = control ] || sh "$ROOT/tests/model-linux.sh" renew "${w#linux-}" "$W" "$M" || echo "not ok - $f, $w: a new volume" ;;
+    *) echo "not ok - $f, $w: fsmodel.py $c ran" ;;
+  esac
+}
+want() { case ${MODEL_ONLY:-$1} in "$1") ;; *) false ;; esac; }
+all() { # FS WHERE FOLDER [ARGUMENT...]
+  f=$1 w=$2 d=$3; shift 3
+  if want regressions; then for r in "$ROOT"/tests/regressions/model/*.ops; do [ ! -f "$r" ] || model replay "$f" "$w" "$@" "$d" "$r"; done; fi
+  # spec: tests/regressions/model/deleted-while-open.ops, two-names.ops (NTFS and APFS) -- until those pass, the random operations go around
+  #       them (MODEL_AROUND= does not)
+  known=fuse-hidden; case $f in ntfs|apfs) known=$known,hard-links ;; esac
+  ! want random || model run "$f" "$w" ${MODEL_AROUND---around $known} --seeds "${MODEL_SEEDS:-$ROOT/tests/seeds/model}" ${SHA:+--commit "$SHA"} --ops "${MODEL_OPS:-2000}" \
+    ${MODEL_ALSO:+--also "$MODEL_ALSO"} "$@" "$d"
+}
+one() { # NAME: its own volume, from nothing
+  fs=$1
+  new "$fs" "$W/$fs.img" > "$W/said.$fs" 2>&1 || { cat "$W/said.$fs"; echo "not ok - $fs: an image"; return; }
+  : > "$W/said.$fs"; mkdir "$(at "$fs")"
+  up "$fs" || { echo "not ok - $fs: mounted"; return; }
+  set -- --remount "sh '$ROOT/tests/model-linux.sh' remount '$fs' '$W' '$M'"
+  all "${fs%%-*}" "linux-$fs" "$(at "$fs")" "$@"
+  ! want full || model full "${fs%%-*}" "linux-$fs" "$@" "$(at "$fs")"
+  # platform: lklfuse prints LKL's console, so what the kernel said of the volume is there
+  if grep -E 'BUG:|WARNING:|Kernel panic|corrupt|EXT4-fs error|BTRFS error|XFS .*(Internal|Metadata)' "$W/said.$fs"; then echo "not ok - $fs: the kernel had nothing to say against it"; fi
+  if down "$fs"; then echo "ok - $fs: it unmounts"; else echo "not ok - $fs: it unmounts"; end "$fs"; fi
+  if checked "$fs" "$W/$fs.img" > "$W/check.$fs" 2>&1; then echo "ok - $fs: its checker finds nothing"; else tail -30 "$W/check.$fs"; echo "not ok - $fs: its checker finds nothing"; fi
+  rm -f "$W/$fs.img"
+}
+if [ "$1" = minimize ]; then
+  mkdir "$(at "$2")"
+  python3 -B "$ROOT/tests/lib/fsmodel.py" minimize --fs "${2%%-*}" --where "linux-$2" --limit "${MODEL_LIMIT:-60}" --remount "sh '$ROOT/tests/model-linux.sh' remount '$2' '$W' '$M'" \
+    --renew "sh '$ROOT/tests/model-linux.sh' renew '$2' '$W' '$M'" "$(at "$2")" "$3" "$4"; exit
+fi
+{ all ext4 control "$C"; echo "# end"; } > "$W/out.0" 2>&1
+i=0 out="$W/out.0" jobs=
+for fs in "$@"; do
+  { one "$fs"; echo "# end"; } > "$W/out.$fs" 2>&1 &
+  out="$out $W/out.$fs" jobs="$jobs $!" i=$((i + 1))
+  # shellcheck disable=SC2086 # $jobs is split into process IDs on purpose
+  [ $((i % ${MODEL_JOBS:-2})) != 0 ] || { wait $jobs; jobs=; }
+done
+# shellcheck disable=SC2086
+[ -z "$jobs" ] || wait $jobs
+# shellcheck disable=SC2086 # $out is split into file names on purpose
+cat $out | awk -v want=$((i + 1)) '/^# end$/ { end++; next } /^1\.\./ { next }
+  /^(not )?ok/ { t = $0; sub(/^(not )?ok [0-9]* *- /, "", t); bad += /^not/; print (/^not/ ? "not " : "") "ok " ++n " - " t; next }
+  { print } END { if (end != want) print "not ok " ++n " - every check ran"; print "1.." n; exit (bad || end != want) }'
