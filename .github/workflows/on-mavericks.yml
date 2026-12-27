@@ -15,6 +15,9 @@ name: on-mavericks
 #       checks what all four returned. The on-mavericks-integrity job (tests/data-integrity.sh) is three more guests, one a mount path (the CLI's
 #       image mount, DiskArbitration's, and root's before login): what programs wrote is what is on the disk after a remount; the
 #       integrity-linux job reads the same files back with no macFUSE in between (tests/lib/integrity-linux.sh).
+#       The on-mavericks-suites job is two guests with no linuxfs installed: suites runs every macOS suite tests/SUITE lists for it, strictly, and
+#       suites-mounts Gate 0b and P3; the suites-linux job checks what they wrote. Every job keeps its evidence (tests/lib/evidence.sh) for
+#       release.yml's gate-record job.
 #       release.yml calls it, and its publish job needs it.
 on:
   workflow_call:
