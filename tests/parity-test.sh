@@ -1055,7 +1055,7 @@ expect census_busy_force_unmount_fs grep -q '^diskutil unmount force .*/vols/bus
 uaa_stopped() { awk '/osascript .*eject disk/ { e = 1; k = 0 } /^guest-macosx-aqua killall UnmountAssistantAgent$/ { if (e) k = 1 }
   e && /TextEdit.*quit saving no/ { f = 1; ok = k; exit } END { exit !(f && ok) }' "$S/calls"; }
 expect census_busy_unmount_assistant_stopped uaa_stopped
-expect census_busy_eject_retried grep -q '^# census: retrying diskutil eject /dev/disk' "$P/busy.ext4.cycles.txt"
+expect census_busy_eject_retried grep -q '^# RETRIED census-eject: diskutil eject /dev/disk' "$P/busy.ext4.cycles.txt"
 expect census_busy_eject_lsof grep -q '^#   COMMAND PID USER (stub lsof lsof .*/vols/busy-ext4)' "$P/busy.ext4.cycles.txt"
 # spec: tests/lib/parity.sh census_busy_bar -- (a)'s bar: ext4 busy once (the stub's busy-ext4), HFS+ never: not ok, and why; the only not ok
 expect census_busy_bar_notok has "$r" "^not ok - parity busy.ext4.cycles (hfs 0 of 20, ext4 1 of 20)$"
@@ -2482,15 +2482,15 @@ echo ar > "$W/img/retry-once.img"; echo ar > "$W/img/retry-always.img"; echo ar 
 rm -f "$P/attach-retries.txt"
 r=$(da_attach_retry "$W/img/plain-ar.img" 2>&1); rc=$?
 expect attach_retry_none_rc test "$rc" -eq 0
-expect attach_retry_none_quiet hasnt "$r" "retrying"
+expect attach_retry_none_quiet hasnt "$r" "RETRIED"
 expect attach_retry_none_unrecorded test ! -e "$P/attach-retries.txt"
 r=$(da_attach_retry "$W/img/retry-once.img" 2>&1); rc=$?
 expect attach_retry_once_rc test "$rc" -eq 0
-expect attach_retry_once_said has "$r" "^# retrying hdiutil attach: hdiutil: attach failed - no mountable file systems$"
+expect attach_retry_once_said has "$r" "^# RETRIED attach-stall: hdiutil attach: hdiutil: attach failed - no mountable file systems$"
 expect attach_retry_once_recorded grep -q "retry-once.img: no mountable file systems$" "$P/attach-retries.txt"
 r=$(da_attach_retry "$W/img/retry-always.img" 2>&1); rc=$?
 expect attach_retry_always_fails test "$rc" -ne 0
-expect attach_retry_always_once test "$(printf '%s\n' "$r" | grep -c '^# retrying hdiutil attach')" -eq 1
+expect attach_retry_always_once test "$(printf '%s\n' "$r" | grep -c '^# RETRIED attach-stall: ')" -eq 1
 expect attach_retry_always_recorded test "$(grep -c "retry-always.img" "$P/attach-retries.txt")" -eq 1
 expect attach_retry_counted test "$(attach_retries)" -eq 2
 # spec: tests/lib/attach-retry.sh da_attach_retry -- any other failure is not retried: no retry line, no record
@@ -2498,7 +2498,7 @@ echo ar > "$W/img/other-fail.img"
 mkdir -p "$T/bin2"; printf '#!/bin/sh\necho "hdiutil: attach failed - Resource temporarily unavailable" >&2; exit 1\n' > "$T/bin2/hdiutil"; chmod +x "$T/bin2/hdiutil"
 r=$(PATH=$T/bin2:$PATH; da_attach_retry "$W/img/other-fail.img" 2>&1); rc=$?
 expect attach_retry_other_fails test "$rc" -ne 0
-expect attach_retry_other_quiet hasnt "$r" "retrying"
+expect attach_retry_other_quiet hasnt "$r" "RETRIED"
 expect attach_retry_other_unrecorded test "$(attach_retries)" -eq 2
 rm -f "$W/img/other-fail.img"; rm -rf "$T/bin2"
 # spec: tests/lib/attach-retry.sh da_attach_retry -- the census counts stalls, so it never retries one; the smoke's finish says the count
