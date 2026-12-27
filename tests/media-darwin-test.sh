@@ -26,7 +26,7 @@ mkdir "$D/files"
 "$D/media-darwin-file-test" "$D/files" > "$D/out" 2>&1; rc=$?
 ok $rc "a formatter's regular file: made, cut short, never through a link, never a device (exit $rc: $(tail -n 1 "$D/out"))"
 
-# gpt IMAGE FIRST-LAST...: a 4 MiB GPT disk with a Linux partition at each range of sectors
+# spec: tests/lib/gpt-wrap.py -- gpt IMAGE FIRST-LAST...: the same for the 10.9 python: a 4 MiB GPT disk with a Linux partition at each range of sectors
 gpt() {
   /usr/bin/python - "$@" <<'PY'
 import struct, sys, uuid, zlib

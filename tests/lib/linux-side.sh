@@ -88,7 +88,7 @@ check:3)
     echo "# kept for Linux to check later: $2"
   else sh "$ROOT/build/linux-host.sh" sh "$ROOT/tests/lib/linux-side.sh" check "$2" "$d"; fi ;;
 pack:2)
-  t=$(mktemp -d) || exit 1
+  t=$(mktemp -d "${TMPDIR:-/tmp}/linux-side.XXXXXX") || exit 1
   trap 'rm -rf "${t:?}"' EXIT
   for name in $MADE; do
     mkdir -p "$t/$name" "$2/$name" && sh "$ROOT/tests/lib/linux-side.sh" make "$name" "$t/$name" || { echo "linux-side.sh: $name's files were not made" >&2; exit 1; }
@@ -96,7 +96,7 @@ pack:2)
     rm -rf "${t:?}/$name"
   done ;;
 later:2)
-  t=$(mktemp -d) || exit 1
+  t=$(mktemp -d "${TMPDIR:-/tmp}/linux-side.XXXXXX") || exit 1
   trap 'rm -rf "${t:?}"' EXIT
   bad=0
   for name in $CHECKED; do

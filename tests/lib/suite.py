@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# platform: host-agnostic -- python 2.7 and 3
 """tests/SUITE, the list of every test: suite.py COMMAND ... (python 2.7 and 3)
 
   check [ROOT]      every test file has one line, every line has a file, every job named has a workflow job that keeps its

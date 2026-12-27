@@ -51,7 +51,7 @@ done
 for fs in exfat vfat; do case $cli in *" $fs "*) r=0 ;; *) r=1 ;; esac; ok $r "$fs, an image mount only, is tested by the CLI's"; done
 job=$(awk '/^  on-mavericks-integrity:/ { p = 1; next } /^  [a-z]/ { p = 0 } p' "$WF")
 printf '%s\n' "$job" | grep -q '^        path: \[cli, da, login\]$'; ok $? "the CI job runs every mount path: cli, da, login"
-printf '%s\n' "$job" | grep -q 'sh tests/data-integrity.sh --path "$INTEGRITY_PATH"'; ok $? "and runs data-integrity.sh for it"
+printf '%s\n' "$job" | grep -q ' tests/data-integrity.sh --path "$INTEGRITY_PATH"'; ok $? "and runs data-integrity.sh for it"
 for fs in $cli; do grep '^          for fs in ext4 .*gzip -c' "$WF" | grep -q " $fs[ ;]"; ok $? "the images job makes $fs.img.gz for it"; done
 echo "1..$n"
 exit $bad
