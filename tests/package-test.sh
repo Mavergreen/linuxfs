@@ -237,6 +237,13 @@ if LINUXFS_TEST_EXTRA_FSTYPENAME=ext2 sh "$REPO_ROOT/build/package.sh" --stage "
 else
   grep -q LINUXFS_TEST_EXTRA_FSTYPENAME "$T/hook.out" && pass || fail "package.sh's refusal does not name LINUXFS_TEST_EXTRA_FSTYPENAME: $(cat "$T/hook.out")"
 fi
+# spec: tests/lib/mutants.py -- a build with a fault put in carries the string LINUXFS_MUTANT, in a program or a script, and is never packaged
+for f in libexec/lklfuse bin/linuxfs; do
+  rm -rf "$T/stage-mutant"; cp -Rp "$T/stage" "$T/stage-mutant"; printf '\317\372\355\376\0LINUXFS_MUTANT some-fault\0' >> "$T/stage-mutant$LINUXFS_PREFIX/$f"
+  if sh "$REPO_ROOT/build/package.sh" --stage "$T/stage-mutant" --version "$V" --out "$T/dist-mutant" > "$T/mutant.out" 2>&1; then fail "package.sh packages a mutant's $f"
+  else grep -q "LINUXFS_MUTANT.*$f" "$T/mutant.out" && pass || fail "package.sh does not say that $f is a mutant's: $(cat "$T/mutant.out")"; fi
+done
+rm -rf "$T/stage-mutant"
 for prog in lklfuse linuxfs linuxfs-probe linuxfs-open linuxfs-volicon; do
   grep -qxF "$D/$prog	100755	0/0" "$T/list" && pass || fail "the payload lacks $D/$prog (0755)"
 done
