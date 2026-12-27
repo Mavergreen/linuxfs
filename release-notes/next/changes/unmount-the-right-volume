@@ -1,0 +1,1 @@
+`linuxfs unmount` never unmounts another volume mounted in the same place, and no longer hangs when a disk stops answering.

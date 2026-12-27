@@ -205,6 +205,14 @@ if [ "$(uname -s)" = Darwin ]; then
     [ "$nm" != Café ] || { out2=$("$D/probe" --mount-at "$V/$nfd" 2>&1); [ -n "$out" ] && [ "$out2" = "$out" ]; t $? "and by the decomposed name, the same mount"; }
     ln -s "$V/$nm" "$D/ln"; out2=$("$D/probe" --mount-at "$D/ln" 2>&1); rm -f "$D/ln"; [ -n "$out" ] && [ "$out2" = "$out" ]; t $? "$nm: and through a symlink"
     mkdir -p "$V/$nm/sub"; out2=$("$D/probe" --mount-at "$V/$nm/sub" 2>&1); rc=$?; [ $rc -eq 1 ] && [ -z "$out2" ]; t $? "$nm: a folder inside is no mount's root (rc $rc)"
+    [ "$nm" != Café ] || {   # spec: tools/probe.c mount_of -- the table keeps the name it was mounted by, when a folder above it is moved
+      mv "$V" "$V.moved"; out2=$("$D/probe" --mount-at "$V.moved/$nm" 2>&1); [ -n "$out" ] && [ "$out2" = "$out" ]; t $? "a folder above it moved: found where it is now ($out2)"
+      out2=$("$D/probe" --mount-at "$V/$nm" 2>&1); rc=$?; [ $rc -eq 1 ] && [ -z "$out2" ]; t $? "and not where it was (rc $rc: $out2)"
+      mv "$V.moved" "$V"; id=${out%%"$tb"*}
+      out2=$("$D/probe" --unmount "$id" / 2>&1); rc=$?; [ $rc -eq 1 ] && "$D/probe" --mounts | grep -q "^$id$tb"; t $? "--unmount ID at a path that leads to another mount refuses (rc $rc: $out2)"
+      out2=$("$D/probe" --unmount "$id" "$V/$nm/sub" 2>&1); rc=$?; [ $rc -eq 1 ] && "$D/probe" --mounts | grep -q "^$id$tb"; t $? "and at a folder inside it (rc $rc: $out2)"
+      out2=$("$D/probe" --unmount "$id" "$V/$nm" 2>&1); rc=$?; [ $rc -eq 0 ] && ! "$D/probe" --mounts | grep -q "^$id$tb"; t $? "and at its own mount point unmounts it (rc $rc: $out2)"
+    }
     # platform: guarded macOS-only call -- only where uname says Darwin, above
     hdiutil detach -quiet "$dk"; out2=$("$D/probe" --mount-at "$V/$nm" 2>&1); rc=$?; [ $rc -eq 1 ] && [ -z "$out2" ]; t $? "$nm: and unmounted, nothing (rc $rc: $out2)"
     rmdir "${V:?}/${nm:?}" 2>/dev/null
@@ -213,9 +221,10 @@ if [ "$(uname -s)" = Darwin ]; then
   # spec: tools/probe.c mount_at -- where stat says nothing (the filesystem denies this user, or does not answer within 2 s), the table's own exact name does
   "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O2 -Wall -Werror -fuse-ld=lld -DLINUXFS_PROBE_TEST_STAT -o "$D/probe-stat" "$ROOT/tools/probe.c" "$ROOT/tools/fsrules.c" || exit 1
   for how in deny hang; do
+    case $how in deny) want=0 none=1 ;; hang) want=3 none=3 ;; esac   # 3: it did not answer
     s0=$(date +%s); out=$(PROBE_TEST_STAT=$how "$D/probe-stat" --mount-at / 2>&1); rc=$?; s1=$(date +%s)
-    [ $rc -eq 0 ] && [ "$out" = "$one" ] && [ $((s1 - s0)) -le 4 ]; t $? "stat that would $how: the table's exact name (rc $rc, $((s1 - s0)) s)"
-    out=$(PROBE_TEST_STAT=$how "$D/probe-stat" --mount-at /usr 2>&1); rc=$?; [ $rc -eq 1 ] && [ -z "$out" ]; t $? "stat that would $how: and no other name (rc $rc)"
+    [ $rc -eq $want ] && [ "$out" = "$one" ] && [ $((s1 - s0)) -le 4 ]; t $? "stat that would $how: the table's exact name (rc $rc, $((s1 - s0)) s)"
+    out=$(PROBE_TEST_STAT=$how "$D/probe-stat" --mount-at /usr 2>&1); rc=$?; [ $rc -eq $none ] && [ -z "$out" ]; t $? "stat that would $how: and no other name (rc $rc)"
   done
 fi
 # spec: tools/probe.h linuxfs_probe_stop -- a read the probe's caller's SIGTERM interrupts (EINTR) gives up only

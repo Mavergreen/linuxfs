@@ -1,0 +1,1 @@
+Disk images whose volume name has an accent, or is in Korean or Japanese, now mount, and unmount by that name.

@@ -76,10 +76,19 @@ lockfile=   # the lock lklfuse takes, set by cmd_mount
 # spec: tools/probe.c mount_of -- the mounts, a line each: ID<TAB>SOURCE<TAB>MOUNTPOINT<TAB>TYPE<TAB>rw|ro<TAB>UID; and the one whose mount point
 #   PATH is, or status 1. platform: 10.9 -- names say neither: HFS+ keeps `Café` decomposed, by rules of its own, so the table has a mount point
 #   spelled as nobody typed it, and after a rename by DiskArbitration it has the other spelling. A filesystem's ID, which stat gives as a file's device, is one mount's alone, and stays through a rename.
+# platform: MEASURED on 10.9 -- a stat on a volume whose lklfuse is stopped or stuck blocks whoever makes it, and not even SIGKILL ends that, until
+#   macFUSE gives the volume up, 2 minutes (121 s) after the first request nobody answered; then it fails at once (ENOTCONN, ENXIO). So this shell
+#   touches no path a user gives, nor one in VOLUMES, before mount_at, whose child asks for it, has had an answer (status 3: none came)
 mounts() { "$PROBE" --mounts < /dev/null; }
-mount_at() { "$PROBE" --mount-at "$1" < /dev/null; }
+mount_at() { "$PROBE" --mount-at "$1" "${2:-2}" < /dev/null; }   # PATH [SECONDS]
 mount_of() { mounts | awk -F"$tab" -v i="$1" '$1 == i { print; exit }'; }   # ID
-is_mounted() { mount_at "$1" > /dev/null; }
+# Whether a volume is mounted at PATH, or may be: its filesystem does not answer, or the table cannot be read.
+is_mounted() { mount_at "$1" > /dev/null 2>&1; [ $? -ne 1 ]; }
+SLOW=10   # seconds a path the user gives may take to answer: a slow disk being written is not a stuck one
+answers() { mount_at "$1" "${2:-$SLOW}" > /dev/null 2>&1; [ $? -ne 3 ]; }   # PATH [SECONDS]
+must_answer() { answers "$1" || die "$1: the volume it is on does not answer (its disk may be slow or gone); see linuxfs status"; }
+same_file() { [ "$1" = "$2" ] || { answers "$1" 2 && [ "$1" -ef "$2" ]; }; }   # RECORDED GIVEN (which has answered)
+has_ctl() { [ "$(printf '%s.' "$1" | tr -d '\001-\037\177')" != "$1." ]; }
 # The mount table as SOURCE<TAB>MOUNTPOINT<TAB>TYPE lines (the type: what follows " (" up to its first comma).
 mount_lines() {
   mount | awk '{ o = index($0, " on "); if (!o) next; r = substr($0, o + 4)
@@ -105,11 +114,12 @@ ours_from() { # DEV
   done
 }
 field() { printf '%s\n' "$2" | cut -f "$1"; }   # N LINE
-# The mount points of linuxfs's mounts (the six types) from the partitions of whole disk DISK (/dev/diskN: /dev/diskNsM exactly).
+# The IDs of linuxfs's mounts (the six types) from the partitions of whole disk DISK (/dev/diskN: /dev/diskNsM exactly).
 ours_parts() { # DISK
-  mount_lines | while IFS="$tab" read -r _s _m _t; do
+  mounts | while IFS= read -r _l; do
+    _s=$(field 2 "$_l")
     case ${_s#"$1s"} in "$_s"|''|*[!0-9]*) continue ;; esac
-    ! ours_type "$_t" || printf '%s\n' "$_m"
+    ! ours_type "$(field 4 "$_l")" || field 1 "$_l"
   done
 }
 # Whether a mount (its line in mounts) is linuxfs's: one of the six types, or an exFAT/FAT image mount, which has no fstypename
@@ -123,25 +133,37 @@ ours() { # LINE
 }
 
 # When process PID started, which with its pid is that process and no other: after a reboot, or a crash, the pid may be some other
-# process's, another lklfuse on the same mount point too. platform: ps says it in the caller's language and time zone, to the second.
+# process's. platform: ps says it in the caller's language and time zone, to the second.
 started() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null | sed 's/ *$//'; }
 
-# STATE holds one file per running lklfuse, named by its pid: source, mount point, type, mode (rw|ro), the mount's ID and when the
-# lklfuse started. A record counts only while that lklfuse runs. Prints PID and all but the last.
+# STATE holds one file per mount this user made, named by its lklfuse's pid: source, mount point, type, mode (rw|ro), the mount's ID, when the
+# lklfuse started (- when ps did not say), the source the mount table has, and whether linuxfs made the mount point (1 or -).
+# A record goes only when the mount table, read after it, has no mount with its ID and source: never because a program could not run (each
+# read below is the shell's own), nor because the lklfuse is gone. platform: MEASURED on 10.9 -- the mount of a lklfuse that was killed stays.
+# Prints PID and the first six.
 records() {
   [ -d "$STATE" ] || return 0
+  _known=1; _all=$(mounts 2>/dev/null) || _known=
   for f in "$STATE"/*; do
-    [ -f "$f" ] || continue
-    pid=${f##*/} r=$(cat "$f")
-    m=$(field 2 "$r") st=$(field 6 "$r")
-    if [ -n "$st" ] && [ "$st" = "$(started "$pid")" ]; then printf '%s\t%s\n' "$pid" "${r%"$tab"*}"
-    else
-      # gone (a pulled disk: lklfuse took its mount down and exited): the folder linuxfs made in VOLUMES goes too,
-      # if nothing is mounted there and it is empty (rmdir); never a mount point the user named
-      rm -f "$f"
-      ! [ "$(dirname "$m")" -ef "$VOLUMES" ] || is_mounted "$m" || rmdir "$m" 2>/dev/null || :
+    [ -f "$f" ] && IFS="$tab" read -r _s _m _t _mo _id _st _ts _made < "$f" || continue
+    if [ -n "$_known" ]; then
+      case $nl$_all in *"$nl$_id$tab$_ts$tab"*) ;; *)   # (a mount made since the table was read is in the next one)
+        _now=$(mounts 2>/dev/null) || _now=$_id$tab$_ts$tab
+        case $nl$_now in *"$nl$_id$tab$_ts$tab"*) ;; *)
+          rm -f "$f"
+          # (a pulled disk: lklfuse took its mount down and exited)
+          mount_at "$_m" > /dev/null 2>&1; [ $? -ne 1 ] || tidy "$_m" "$_made"
+          continue ;;
+        esac ;;
+      esac
     fi
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${f##*/}" "$_s" "$_m" "$_t" "$_mo" "$_id" "$_st"
   done
+}
+# The folder a mount was on, once nothing is mounted there: one linuxfs made, or one in VOLUMES, goes if it is empty; no other the user named.
+tidy() { # MOUNTPOINT MADE(1 or -)
+  case $2,$1 in 1,*) ;; *,"$VOLUMES"/*/*) return 0 ;; *,"$VOLUMES"/*) ;; *) return 0 ;; esac
+  rmdir "$1" 2>/dev/null || :
 }
 
 # A device argument as its block node (/dev/diskNsM) and raw node (/dev/rdiskNsM).
@@ -156,7 +178,7 @@ attached_as() { # FILE
     /^=+$/ { img = ""; next }
     img != "" && /^\/dev\/disk[0-9]+[ \t]/ { print img "\t" $1; img = "" }' |
   while IFS="$tab" read -r _p _d; do
-    if [ "$_p" -ef "$1" ]; then echo "$_d"; break; fi
+    if same_file "$_p" "$1"; then echo "$_d"; break; fi
   done
 }
 
@@ -184,7 +206,8 @@ safe_name() {
 }
 free_mountpoint() {
   base=$VOLUMES/$1; p=$base; i=1
-  while [ -e "$p" ] || is_mounted "$p"; do p="$base $i"; i=$((i + 1)); done
+  mounts > /dev/null || die "cannot read the mount table"
+  while is_mounted "$p" || [ -e "$p" ]; do p="$base $i"; i=$((i + 1)); done
   printf '%s\n' "$p"
 }
 
@@ -235,7 +258,7 @@ run_lklfuse() { # SOURCE MOUNTPOINT OPTIONS [OPENER-DEVICE [SECOND-OPENER-DEVICE
   # can have a device (a retry would find fd 4 shut)
   if [ -n "$fusechan" ]; then eval "exec $fusechan<&-"; chanused=1; fusechan=; fi
   deadline=$(( $(date +%s) + (WAIT + 9) / 10 ))
-  until up=$(mount_at "$2"); do
+  until up=$(mount_at "$2"); [ -n "$up" ]; do
     # ended before its mount appeared: a failure, whatever its status (macFUSE's libfuse mounts asynchronously, and a refused mount
     # can end lklfuse with 0: the phantom mounts CI saw)
     if ! kill -0 "$pid" 2>/dev/null; then
@@ -398,14 +421,16 @@ cmd_mount() {
     # a disk hdiutil attached from an image is that image, so it takes the image file's lock
     # (with the partition's number), and mounting the file and the device at once is refused
     whole=${blk%s[0-9]*}; img=$(image_of "$whole")
-    if [ -n "$img" ] && [ -f "$img" ]; then
+    if [ -n "$img" ] && answers "$img" && [ -f "$img" ]; then
       lockname=$(image_lock "$img"); [ "$whole" = "$blk" ] || lockname=$lockname-s${blk##*s}
     fi
     if [ "${LINUXFS_OPEN_INHERITED:-}" = 1 ]; then open_dev=$raw   # fd 3 is the device already
     else [ -r "$raw" ] && [ -w "$raw" ] || { [ -x "$OPENER" ] && open_dev=$raw; } ||
       die "cannot open $raw: the linuxfs helper is not installed, so mount it with sudo"; fi
   else
+    must_answer "$target"
     [ -f "$target" ] || die "$target: no such image or device"
+    ! has_ctl "$target" || die "an image's name cannot have a newline, a tab or another control character"
     src=$(cd "$(dirname "$target")" && pwd)/$(basename "$target")
     lockname=$(image_lock "$src")
     # an image hdiutil attached is its disk, which root mounts (served by _linuxfs, whose locks are not this
@@ -440,7 +465,7 @@ cmd_mount() {
         if [ -n "$open_dev" ] || ! [ -r "$t2raw" ]; then open_dev=$src also=$t2raw tier2opt=tier2file=/dev/fd/4
         else tier2opt=tier2file=$t2raw; fi
       else
-        [ -f "$tier2" ] || die "$tier2: no such image"
+        must_answer "$tier2"; [ -f "$tier2" ] || die "$tier2: no such image"
         tier2opt=$(cd "$(dirname "$tier2")" && pwd)/$(basename "$tier2")
         opt_path "$tier2opt"; tier2opt=tier2file=$tier2opt
       fi ;;
@@ -511,17 +536,18 @@ cmd_mount() {
   name=$(safe_name "$label"); [ -n "$name" ] || name=$(safe_name "$(basename "$target")")
   [ -n "$name" ] || name=Linux
   if [ -z "$mnt" ]; then
-    mnt=$(free_mountpoint "$name")
+    mnt=$(free_mountpoint "$name") || exit 1
     if ! mkdir "$mnt" 2>/dev/null; then   # a name the Mac's filesystem refuses: the image's or device's instead
       name=$(safe_name "$(basename "$target")"); [ -n "$name" ] || name=Linux
-      mnt=$(free_mountpoint "$name"); mkdir "$mnt" || die "cannot make $mnt"
+      mnt=$(free_mountpoint "$name") || exit 1; mkdir "$mnt" || die "cannot make $mnt"
     fi
     made=1
   else
-    made=; [ -d "$mnt" ] || die "$mnt: no such directory"
+    made=; must_answer "$mnt"
+    [ -d "$mnt" ] || die "$mnt: no such directory"
     # its physical path (one this user may not enter keeps its name; the "." keeps a newline that ends the name)
     is_mounted "$mnt" || { d=$(cd "$mnt" 2>/dev/null && /bin/pwd -P && echo .) && mnt=${d%"$nl".}; }
-    case $mnt in *"$nl"*) die "a mount point's name cannot have a newline" ;; esac
+    ! has_ctl "$mnt" || die "a mount point's name cannot have a newline, a tab or another control character"
     ! is_mounted "$mnt" || die "$mnt already has a volume mounted"
   fi
   # the mount's own options (the kernel's): root gave them to mount_macfuse when it made the mount lklfuse serves
@@ -610,64 +636,129 @@ cmd_mount() {
     die "cannot mount $target"
   done
   mnt=$(field 3 "$up")   # as the mount table spells it
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$src" "$mnt" "$type" "$mode" "$(field 1 "$up")" "$(started "$pid")" > "$STATE/$pid"
+  id=$(field 1 "$up") st=$(started "$pid")
+  # an ID is given once while the Mac is up, so another record with this one is from before a restart
+  for f in "$STATE"/*; do
+    if [ -f "$f" ] && IFS="$tab" read -r _s _m _t _mo _id _rest < "$f" && [ "$_id" = "$id" ]; then rm -f "$f"; fi
+  done
+  # (written whole, then named: another linuxfs never reads half a record)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$src" "$mnt" "$type" "$mode" "$id" "${st:--}" "$(field 2 "$up")" "${made:--}" > "$STATE/.$pid" &&
+    mv -f "$STATE/.$pid" "$STATE/$pid"
   echo "$mnt"
 }
 
 # PATH without the slashes that end it: with one, a symlink's own name means the directory it leads to.
 no_slash() { _p=$1; while case $_p in ?*/) ;; *) false ;; esac; do _p=${_p%/}; done; printf '%s\n' "$_p"; }
 
+# Who has files open on the volume at MOUNTPOINT, a line each. platform: MEASURED on 10.9 -- lsof, with -b too, blocks on any volume whose lklfuse is
+# stopped, beyond SIGKILL, so it has 15 s, and writes to a file: one still blocked holds nothing of this shell's open, and ends when
+# macFUSE gives that volume up.
+holders() { # MOUNTPOINT
+  mkdir -p "$LOGS"; _f=$LOGS/holders.$$
+  lsof -n < /dev/null > "$_f" 2>/dev/null & _p=$!
+  _end=$(( $(date +%s) + 15 )); while kill -0 $_p 2>/dev/null && [ "$(date +%s)" -le $_end ]; do sleep 0.1; done
+  if kill -0 $_p 2>/dev/null; then echo "  (cannot tell: another volume does not answer, and until it does the Mac may refuse to unmount this one; try again in 2 minutes)"
+  else
+    M=$1 awk '{ m = " " ENVIRON["M"]; for (l = $0; i = index(l, m); l = substr(l, i + 1)) { c = substr(l, i + length(m), 1)
+      if (c == "" || c == "/") { print "  " $1 " (pid " $2 ")"; next } } }' "$_f" | sort -u
+  fi
+  rm -f "$_f"
+}
+
+# Sets pid to the lklfuse of a record (a line of records), or "" when ps does not say it is the one that made the mount.
+server() { # RECORD
+  pid=${1%%"$tab"*}; st=$(started "$pid"); [ -n "$st" ] && [ "$st" = "$(field 7 "$1")" ] || pid=
+}
+
+# Unmounts the mount with ID, linuxfs's, and nothing else. platform: MEASURED on 10.9 -- only root may unmount by ID, so the last step goes by a path; and
+#   the name in the mount table may lead to another mount by now (a volume mounted on top; a folder above it moved, and the old path used again).
+#   So the path must lead to the mount with ID just before, and that mount be gone from the table after. TYPED is the user's own path for it,
+#   which still leads to a mount whose folder was moved. diskutil, which has Finder and Spotlight let go first, wants the table's name.
+unmount_id() { # ID [TYPED]
+  line=$(mount_of "$1") rec=$(records | awk -F"$tab" -v i="$1" '$6 == i { print; exit }')
+  [ -n "$line" ] && { [ -n "$rec" ] || ours "$line"; } || die "${2:-that volume} is not mounted by linuxfs"
+  src=$(field 2 "$line") mnt=$(field 3 "$line") by=$(field 6 "$line") pid=
+  [ -z "$rec" ] || { src=$(field 2 "$rec"); server "$rec"; }
+  at= way=
+  for p in "$mnt" ${2:+"$2"}; do
+    there=$(mount_at "$p" "$SLOW"); r=$?
+    case $r in
+      0) [ "$(field 1 "$there")" != "$1" ] || { at=$p; break; } ;;
+      1) ;;
+      3) [ "$(field 1 "$there")" != "$1" ] && [ -n "$there" ] || no_answer "$mnt" ;;
+      4) die "$mnt: several volumes are mounted there, and it cannot be told which is $src; unmount the others first" ;;
+      *) die "cannot read the mount table" ;;
+    esac
+    [ -n "$way" ] || way=$there
+  done
+  if [ -z "$at" ]; then
+    [ -z "$way" ] || die "$src was mounted at $mnt, but another volume is there now: $(field 2 "$way"). Unmount that one first, or give the folder $src is in now; nothing was unmounted"
+    die "$src was mounted at $mnt, which has been moved; give the folder it is in now (linuxfs unmount FOLDER), or move it back"
+  fi
+  # forced (a yank or an eject): not diskutil, which DiskArbitration holds up while an eject waits on the agent (P3-3: 9 s, past what
+  # DiskArbitration waits, for a 0.7 s unmount). Only this user's own mount: the kernel lets no one else force it; any other (root's) through
+  # diskutil's force, which DiskArbitration lets the console user do
+  if [ -n "$force" ] && { [ "$by" = 0 ] || [ "$by" != "$(id -u)" ]; }; then diskutil unmount force "$at" > /dev/null 2>&1
+  elif [ -n "$force" ] || [ "$at" != "$mnt" ]; then "$PROBE" --unmount "$1" "$at" ${force:+force} < /dev/null > /dev/null 2>&1
+  else diskutil unmount "$at" > /dev/null 2>&1; fi
+  r=$?
+  now=$(mounts) || die "cannot read the mount table to see that $at is unmounted"
+  case $nl$now in *"$nl$1$tab"*)
+    [ $r -ne 0 ] || die "$src is still mounted at $mnt"
+    echo "linuxfs: $at is busy; these programs have files open on it:" >&2
+    holders "$at" >&2
+    exit 1 ;;
+  esac
+  made=-
+  if [ -n "$rec" ]; then
+    f=$STATE/${rec%%"$tab"*}
+    [ ! -f "$f" ] || IFS="$tab" read -r _s _m _t _mo _id _st _ts made < "$f" || made=-
+    i=0; while [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ $i -lt "$WAIT" ]; do sleep 0.1; i=$((i + 1)); done
+    [ $i -lt "$WAIT" ] || echo "linuxfs: $src is unmounted, but its lklfuse (pid $pid) has not finished with it; leave the disk or the image alone until it ends" >&2
+    rm -f "$f"
+  fi
+  mount_at "$at" > /dev/null 2>&1; [ $? -ne 1 ] || tidy "$at" "$made"
+}
+# platform: MEASURED on 10.9 -- while a lklfuse does not answer, unmount(2) blocks, forced or not, and diskutil too, all beyond SIGKILL. Once macFUSE
+#   has given the volume up (see mount_at), or the lklfuse is ended, the volume unmounts
+no_answer() { # MOUNTPOINT   (pid: its lklfuse, or "")
+  die "$1 does not answer, so it cannot be unmounted now: its disk may be slow or gone. Try again in 2 minutes: macFUSE gives up on a volume that is silent that long, and it then unmounts${pid:+; or end its lklfuse now (kill -9 $pid) and unmount again}. What was not yet written may be lost"
+}
+
 cmd_unmount() {
   force=
   [ "${1:-}" != --force ] || { force=force; shift; }
   [ $# -eq 1 ] || usage
-  t=$(no_slash "$1")
-  rec= line=   # its record, and its mount, a line of mounts
+  t=$(no_slash "$1") pid=
   if device_nodes "$t"; then
-    rec=$(records | awk -F"$tab" -v t="$raw" '$2 == t { print; exit }')
-    if [ -z "$rec" ]; then
+    id=$(records | awk -F"$tab" -v t="$raw" '$2 == t { print $6; exit }')
+    # a device with no record: linuxfs's mount of it that this user did not make (root's, before login)
+    [ -n "$id" ] || id=$(field 1 "$(ours_from "$blk")")
+    if [ -z "$id" ]; then
       # a whole disk (being ejected): the volumes linuxfs mounted from its partitions, this user's (records) and any other's
       # (root's, before login: the mount table's six types from /dev/diskNsM), as diskutil unmountDisk does
-      parts=$( { records | awk -F"$tab" -v p="${raw}s" 'index($2, p) == 1 && substr($2, length(p) + 1) ~ /^[0-9]+$/ { print $3 }'
+      parts=$( { records | awk -F"$tab" -v p="${raw}s" 'index($2, p) == 1 && substr($2, length(p) + 1) ~ /^[0-9]+$/ { print $6 }'
         ours_parts "$blk"; } | awk '!seen[$0]++')
-      if [ -n "$parts" ]; then
-        r=0
-        while IFS= read -r m; do ( cmd_unmount ${force:+--force} "$m" ) || r=1; done <<EOF
-$parts
-EOF
-        exit $r
-      fi
-      # a device with no record: linuxfs's mount of it that this user did not make (root's, before login)
-      line=$(ours_from "$blk")
+      [ -n "$parts" ] || die "$1 is not mounted by linuxfs"
+      r=0; for id in $parts; do ( unmount_id "$id" ) || r=1; done
+      exit $r
     fi
-  elif [ -f "$t" ]; then
-    rec=$(records | while IFS= read -r r; do if [ "$(field 2 "$r")" -ef "$t" ]; then printf '%s\n' "$r"; break; fi; done)
-  elif line=$(mount_at "$t"); then
-    rec=$(records | awk -F"$tab" -v i="$(field 1 "$line")" '$6 == i { print; exit }')
+    unmount_id "$id"; return
   fi
-  pid=${rec%%"$tab"*}
-  # spec: patches/lkl/0024-lklfuse-setvolname.patch -- a rename (Finder, diskutil rename) moves a disk's mount point after
-  #       the record was written: the mount table says where it is now
-  if [ -n "$rec" ]; then line=$(mount_of "$(field 6 "$rec")"); elif [ -n "$line" ]; then ours "$line" || line=; fi
-  [ -n "$line" ] || die "$1 is not mounted by linuxfs"
-  mnt=$(field 3 "$line")
-  # forced (a yank or an eject): umount -f, not diskutil, which DiskArbitration holds up while
-  # an eject waits on the agent (P3-3: 9 s, past what DiskArbitration waits, for a 0.7 s unmount). umount -f only on this user's
-  # own mount: the kernel lets no one else force it; any other (root's) through diskutil's force,
-  # which DiskArbitration lets the console user do
-  if [ -n "$force" ]; then
-    if [ "$(field 6 "$line")" != 0 ] && [ "$(field 6 "$line")" = "$(id -u)" ]; then unmount_it() { umount -f "$1"; }; else unmount_it() { diskutil unmount force "$1"; }; fi
-  else unmount_it() { diskutil unmount "$1"; }; fi
-  if ! unmount_it "$mnt" > /dev/null 2>&1; then
-    echo "linuxfs: $mnt is busy; these programs have files open on it:" >&2
-    lsof -n 2>/dev/null | grep -F " $mnt" | awk '{ print "  " $1 " (pid " $2 ")" }' | sort -u >&2
-    exit 1
-  fi
-  if [ -n "$pid" ]; then
-    i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt "$WAIT" ]; do sleep 0.1; i=$((i + 1)); done
-    rm -f "$STATE/$pid"
-  fi
-  ! [ "$(dirname "$mnt")" -ef "$VOLUMES" ] || rmdir "$mnt" 2>/dev/null || :
+  line=$(mount_at "$t" "$SLOW"); r=$?
+  case $r in
+    0|4) unmount_id "$(field 1 "$line")" "$t"; return ;;
+    1) ;;
+    3) [ -z "$line" ] || server "$(records | awk -F"$tab" -v i="$(field 1 "$line")" '$6 == i { print; exit }')"
+       no_answer "$t" ;;
+    *) die "cannot read the mount table" ;;
+  esac
+  id=
+  [ ! -f "$t" ] || id=$(records | while IFS= read -r r; do if same_file "$(field 2 "$r")" "$t"; then field 6 "$r"; break; fi; done)
+  # (a mount point whose folder is gone or moved: its name in the table)
+  [ -n "$id" ] || id=$(mounts | awk -F"$tab" -v m="$t" '$3 == m { i = $1 } END { print i }')
+  [ -n "$id" ] || die "$1 is not mounted by linuxfs"
+  unmount_id "$id"
 }
 
 # Preferences, in the defaults domain dev.mavergreen.linuxfs: on/off keys. The user's domain first, then the machine's

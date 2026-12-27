@@ -77,6 +77,9 @@ if [ "\$1" = --mounts ]; then
       printf "%x:f\t%s\t%s\t%s\t%s\t%s\n", h, s, m, t, p ~ /read-only/ ? "ro" : "rw", u }' "$T/mtab"
   exit 0
 fi
+# --unmount, as umount does it here; FAKE_SILENT is a path whose filesystem does not answer
+if [ "\$1" = --unmount ]; then exec umount \${4:+-f} "\$3"; fi
+if [ "\$1" = --mount-at ] && [ "\$2" = "\${FAKE_SILENT:-}" ]; then "\$0" --mounts | LC_ALL=C awk -F'	' -v m="\$2" '\$3 == m'; exit 3; fi
 if [ "\$1" = --mount-at ]; then
   l=\$("\$0" --mounts | while IFS='	' read -r a b c d; do [ "\$c" = "\$2" ] || [ "\$c" -ef "\$2" ] || continue; printf '%s\t%s\t%s\t%s\n' "\$a" "\$b" "\$c" "\$d"; done | sed -n '\$p')
   [ -n "\$l" ] || exit 1; printf '%s\n' "\$l"; exit 0
@@ -636,10 +639,10 @@ sh "$L" unmount "$T/dam" > /dev/null 2>&1; sh "$L" unmount disk902s1 > /dev/null
 out=$(printf 'nope\n' | LINUXFS_DA=1 FAKE_PROBE=apfs FAKE_ENCRYPTED=s3cret LINUXFS_OPEN="$T/bin/open" sh "$L" da-mount --password-stdin /dev/disk902s1 "$T/dam" 2>&1); rc=$?
 [ $rc -eq 4 ] && echo "$out" | grep -q "wrong password"; ok $? "da-mount --password-stdin with a wrong password exits 4 (got $rc: '$out')"
 # spec: cli/linuxfs --
-#       after a reboot a record's pid may belong to some other process; it is not a mount
+#       after a reboot, or an upgrade, a record's pid may belong to some other process; its mount is not in the table
 sleep 60 & sp=$!
 printf '%s\t%s\t%s\t%s\n' "$T/gone.img" "$T/Volumes/gone" ext4 rw > "$T/state/$sp"
-! sh "$L" status | grep -q gone || false; ok $? "a record whose pid is not that lklfuse is not listed"
+! sh "$L" status | grep -q gone || false; ok $? "a record of no mount in the table is not listed, whatever its pid is"
 [ ! -e "$T/state/$sp" ]; ok $? "and is forgotten"
 kill $sp; wait $sp 2>/dev/null
 # spec: cli/linuxfs --
@@ -655,6 +658,46 @@ sh "$L" status > /dev/null
 [ ! -e "$T/Volumes/pulled" ]; ok $? "a stale record's empty folder in /Volumes is removed with it (a pulled disk)"
 [ -d "$T/mine" ] && [ -f "$T/Volumes/full/keep" ]; ok $? "but not a mount point the user chose, nor a folder with something in it"
 rmdir "$T/mine"; rm -rf "$T/Volumes/full"
+# spec: cli/linuxfs records -- a record goes only when the mount table, which was read, has no such mount: not when a program could not run
+mkdir -p "$T/fail"; printf '#!/bin/sh\necho "fork: Resource temporarily unavailable" >&2; exit 1\n' > "$T/fail/ps"; chmod 755 "$T/fail/ps"
+printf '#!/bin/sh\n[ "$1" != --mounts ] || exit ${FAKE_MOUNTS_RC:-2}\nexec "%s" "$@"\n' "$T/bin/probe" > "$T/fail/probe"; chmod 755 "$T/fail/probe"
+a1=$(sh "$L" mount "$T/img" 2>/dev/null); rn=$(ls "$T/state"); before=$(cat "$T/state/$rn")
+PATH="$T/fail:$PATH" sh "$L" status 2>/dev/null | grep -qF "	$T/img	$a1	"; r=$?; [ $r = 0 ] && [ "$(cat "$T/state/$rn" 2>&1)" = "$before" ]; ok $? "a ps that fails costs no record: status still lists the mount"
+for rc in 2 126 127; do FAKE_MOUNTS_RC=$rc LINUXFS_PROBE="$T/fail/probe" sh "$L" status > /dev/null 2>&1; [ "$(cat "$T/state/$rn" 2>&1)" = "$before" ]; ok $? "nor does a mount table that cannot be read (status $rc)"; done
+out=$(FAKE_MOUNTS_RC=2 LINUXFS_PROBE="$T/fail/probe" sh "$L" unmount "$T/img" 2>&1); rc=$?; [ $rc -ne 0 ] && [ -e "$T/state/$rn" ] && grep -qF " on $a1 (" "$T/mtab"; ok $? "and unmount then unmounts nothing (rc $rc: $out)"
+cp "$T/state/$rn" "$T/state/999999"; rm -f "$T/state/$rn"; sh "$L" status | grep -qF "	$T/img	$a1	"; ok $? "a mount whose lklfuse is gone keeps its record while it is in the table"
+out=$(PATH="$T/fail:$PATH" sh "$L" unmount "$T/img" 2>&1); rc=$?; [ $rc -eq 0 ] && ! grep -qF " on $a1 (" "$T/mtab" && [ -z "$(ls -A "$T/state")" ] && [ ! -e "$a1" ]; ok $? "and unmounts by its image, with no ps either; record and folder go (rc $rc: $out)"
+# spec: cli/linuxfs unmount_id -- the table's name for a mount leads to another volume, mounted there since: nothing is unmounted, and the record stays
+a1=$(sh "$L" mount "$T/img" 2>/dev/null); rn=$(ls "$T/state"); echo "/dev/disk999s1 on $a1 (hfs, local, nodev, nosuid, mounted by root)" >> "$T/mtab"; : > "$T/calls"; : > "$T/ucalls"
+for f in "" --force; do
+  out=$(sh "$L" unmount $f "$T/img" 2>&1); rc=$?
+  [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && [ ! -s "$T/ucalls" ] && [ -e "$T/state/$rn" ] && case $out in *"/dev/disk999s1"*) true ;; *) false ;; esac; ok $? "covered: unmount $f IMAGE asks nobody to unmount, and names the volume in the way (rc $rc: $out)"
+  out=$(sh "$L" unmount $f "$a1" 2>&1); rc=$?; [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && [ ! -s "$T/ucalls" ]; ok $? "covered: nor does unmount $f MOUNTPOINT, where the Mac's volume is on top (rc $rc: $out)"
+done
+grep -v '^/dev/disk999s1 ' "$T/mtab" > "$T/mtab.new"; mv "$T/mtab.new" "$T/mtab"
+# spec: cli/linuxfs unmount_id -- diskutil says it unmounted, and the mount is still in the table
+mkdir -p "$T/liar"; printf '#!/bin/sh\nexit 0\n' > "$T/liar/diskutil"; chmod 755 "$T/liar/diskutil"
+out=$(PATH="$T/liar:$PATH" sh "$L" unmount "$T/img" 2>&1); rc=$?; [ $rc -eq 1 ] && [ -e "$T/state/$rn" ] && case $out in *"still mounted"*) true ;; *) false ;; esac; ok $? "a mount still in the table after diskutil's success is an error, and keeps its record (rc $rc: $out)"
+# spec: cli/linuxfs no_answer -- (tests/mount-names.sh stops a real lklfuse)
+for t in "$a1" "$T/img"; do for f in "" --force; do
+  : > "$T/calls"; : > "$T/ucalls"; out=$(FAKE_SILENT=$a1 sh "$L" unmount $f "$t" 2>&1); rc=$?
+  [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && [ ! -s "$T/ucalls" ] && [ -e "$T/state/$rn" ] && case $out in *"does not answer"*"kill -9 $rn)"*) true ;; *) false ;; esac; ok $? "a volume that does not answer: unmount $f ${t##*/} says so, and which lklfuse to end (rc $rc: $out)"
+done; done
+out=$(FAKE_SILENT=$a1 PATH="$T/fail:$PATH" sh "$L" unmount "$T/img" 2>&1); case $out in *"kill -9"*) r=1 ;; *"does not answer"*) r=0 ;; *) r=1 ;; esac; ok $r "but none when ps does not confirm it ($out)"
+out=$(FAKE_SILENT=$T/img2 sh "$L" mount "$T/img2" 2>&1); rc=$?; [ $rc -eq 1 ] && case $out in *"does not answer"*) true ;; *) false ;; esac; ok $? "mount of an image on a volume that does not answer says so (rc $rc: $out)"
+out=$(FAKE_SILENT=$T/Volumes sh "$L" mount "$T/img2" "$T/Volumes" 2>&1); rc=$?; [ $rc -eq 1 ] && case $out in *"does not answer"*) true ;; *) false ;; esac; ok $? "and on a mount point that does not (rc $rc: $out)"
+sh "$L" unmount "$T/img" > /dev/null 2>&1; ! grep -qF " on $a1 (" "$T/mtab"; ok $? "answering again, it unmounts"
+# spec: tools/probe.c print_name, cli/linuxfs records -- a line cannot say a tab or a newline
+for c in '\t' '\n' '\033'; do
+  odd=$(printf "$T/od${c}d."); odd=${odd%.}; mkdir "$odd"; cp "$T/img" "$odd.img"; : > "$T/calls"
+  out=$(sh "$L" mount "$T/img" "$odd" 2>&1); rc=$?; [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && case $out in *"control character"*) true ;; *) false ;; esac; ok $? "a mount point with $c in its name is refused before anything mounts (rc $rc)"
+  out=$(sh "$L" mount "$odd.img" 2>&1); rc=$?; [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && case $out in *"control character"*) true ;; *) false ;; esac; ok $? "so is an image (rc $rc)"
+  rmdir "$odd"; rm -f "$odd.img"
+done
+# spec: cli/linuxfs holders -- a volume whose name begins with this one's is another
+a1=$(FAKE_LABEL=one sh "$L" mount "$T/img" 2>/dev/null); a2=$(FAKE_LABEL='one 1' sh "$L" mount "$T/img2" 2>/dev/null)
+out=$(FAKE_BUSY=1 sh "$L" unmount "$a1" 2>&1); rc=$?; [ $rc -eq 1 ] && case $out in *Finder*) false ;; *busy*) true ;; *) false ;; esac; ok $? "busy: a program on 'one 1' is not named for 'one' (rc $rc: $out)"
+sh "$L" unmount "$a1" > /dev/null 2>&1; sh "$L" unmount "$a2" > /dev/null 2>&1; ! grep -qF " on $a1 (" "$T/mtab" && ! grep -qF " on $a2 (" "$T/mtab"; ok $? "both unmount"
 # spec: cli/linuxfs --
 #       a device mounts through DiskArbitration (diskutil mount); the bundle's mount program calls back as da-mount
 DU=$T/dcalls; : > "$DU"
@@ -1139,8 +1182,8 @@ for lc in $utf C; do
   sh "$L" unmount "$T/Volumes/日本" > /dev/null 2>&1; rc=$?; out=$(sh "$L" status)
   [ $rc -eq 0 ] && ! grep -qF " on $a1 (" "$T/mtab" && grep -qF " on $a2 (" "$T/mtab" && [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 2 ]; ok $? "$lc: unmounting one leaves the other mounted, and its record (rc $rc: $out)"
   lp=$(printf '%s\n' "$out" | sed -n 2p | cut -f 1); rec=$(cat "$T/state/$lp")
-  printf '%s\n' "$rec" | awk -F"$tb" -v OFS="$tb" '{ $NF = "Thu Jan  1 00:00:00 1970"; print }' > "$T/state/$lp"
-  sh "$L" status > /dev/null 2>&1; [ -n "$lp" ] && [ ! -e "$T/state/$lp" ] && grep -qF " on $a2 (" "$T/mtab" && [ -d "$a2" ]; ok $? "$lc: a record whose pid is a later lklfuse on the same mount point is forgotten, and the mount stays"
+  printf '%s\n' "$rec" | awk -F"$tb" -v OFS="$tb" '{ $5 = "2d000001:f"; print }' > "$T/state/$lp"
+  sh "$L" status > /dev/null 2>&1; [ -n "$lp" ] && [ ! -e "$T/state/$lp" ] && grep -qF " on $a2 (" "$T/mtab" && [ -d "$a2" ]; ok $? "$lc: a record of an earlier mount (another ID) on the same mount point is forgotten, and the mount stays"
   out=$(sh "$L" unmount "$a2" 2>&1); rc=$?; [ $rc -eq 0 ] && [ ! -s "$T/mtab" ]; ok $? "$lc: which still unmounts by its mount point (rc $rc: $out)"
   sweep; rm -f "$T/two.img"; rmdir "${T:?}/Volumes"/*日本* 2>/dev/null
 done

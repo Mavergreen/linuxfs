@@ -5,7 +5,8 @@
  *        linuxfs-probe --access TYPE FUSION FLAGS [ro] [readonly] [apfs-write] [before-login]
  *        linuxfs-probe --groups
  *        linuxfs-probe --mounts
- *        linuxfs-probe --mount-at PATH
+ *        linuxfs-probe --mount-at PATH [SECONDS]
+ *        linuxfs-probe --unmount ID PATH [force]
  * Prints "TYPE<TAB>LABEL" (the label empty where none is read), then a tab and the Fusion role, and a tab and the flags
  * (probe.h), when there are any; exits 0; prints "unknown" and exits 1 when no superblock it knows is there; exits 2 when
  * PATH cannot be read. Reads at most the first 68 KiB, and what an APFS or NTFS volume's name and flags (NTFS's: its journal's restart pages) need beyond it.
@@ -18,8 +19,12 @@
  * one line, and exits 0. On Darwin through the kernel's getgroups (_getgroups), never getgroups$DARWIN_EXTSN, which asks the
  * directory for the user's groups, as id -G prints them: a process DiskArbitration starts has not the user's groups.
  * --mounts (Darwin) prints the mount table, a line a mount, the last on top: ID<TAB>SOURCE<TAB>MOUNTPOINT<TAB>TYPE<TAB>rw|ro<TAB>UID. The
- * ID is the filesystem's (f_fsid), which no other mount has while this one is up, and UID its owner's. It asks no filesystem.
- * --mount-at prints that line for the mount PATH is the mount point of, and exits 0; prints nothing and exits 1 when it is none's.
+ * ID is the filesystem's (f_fsid), which no other mount has while this one is up, and UID its owner's. It asks no filesystem. MOUNTPOINT is
+ * where it was mounted, which may lead elsewhere since; a tab or newline in it is printed as ?.
+ * --mount-at prints that line for the mount PATH is the mount point of, and exits 0; prints nothing and exits 1 when it is none's; exits 2 when
+ * the table cannot be read. When PATH's filesystem does not answer within SECONDS (2) it exits 3, and when it denies this user and several mounts
+ * have PATH for a name, 4: then the line, if any, is of the topmost mount with that very name. (Denied, with one such mount: that line, and 0.)
+ * --unmount unmounts the mount whose ID is ID if PATH leads to its root now, and nothing else; exits 0, or 1 saying why.
  */
 #include "probe.h"
 #include "fsrules.h"
@@ -876,47 +881,57 @@ static int test_stat(const char *path, struct stat *st)
 #define stat(p, s) test_stat(p, s)
 #endif
 
-/* The mount PATH is the mount point of, into *OUT: 1, 0 when it is none's, -1 when the filesystem does not say. No name is compared: a
- * mount point's st_dev is its filesystem's ID (f_fsid.val[0]) in the table, and it is that mount's root when it is the same directory as the table's mount point. */
+/* The mount PATH is the root of, into *OUT: 1; 0 when it is none's; -1 when the filesystem does not say. No name is compared: a directory
+ * whose parent is on another device is a mount's root, and its st_dev is that mount's ID (f_fsid.val[0]) in the table. The table's own name for it
+ * may be out of date (a folder above it was renamed), or another mount's by now. */
 static int mount_of(const char *path, struct statfs *out)
 {
-	struct stat st, on;
+	char up[MAXPATHLEN + 4];
+	struct stat st, above;
 	struct statfs *m;
 	int i, n;
 
 	if (stat(path, &st) != 0)
+		return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+	if (!S_ISDIR(st.st_mode))
+		return 0;
+	if ((size_t)snprintf(up, sizeof up, "%s/..", path) >= sizeof up || stat(up, &above) != 0)
 		return -1;
+	if (above.st_dev == st.st_dev && above.st_ino != st.st_ino)	/* (/ is its own parent) */
+		return 0;
 	n = getmntinfo(&m, MNT_NOWAIT);
 	for (i = n - 1; i >= 0; i--)
 		if ((dev_t)m[i].f_fsid.val[0] == st.st_dev) {
-			if (stat(m[i].f_mntonname, &on) != 0)
-				return -1;
-			if (on.st_dev != st.st_dev || on.st_ino != st.st_ino)
-				return 0;
 			*out = m[i];
 			return 1;
 		}
 	return n > 0 ? 0 : -1;
 }
 
-/* --mount-at. A dead macFUSE mount can hang whoever asks it anything, so a child asks and has 2 s; it is killed, and not waited for, since it may not die.
- * When it cannot say (that, or the filesystem denies this user), the table's own name for a mount point, byte for byte, still finds it: never
- * another spelling, so never another mount. */
-#define ASK_MS 2000
-static int mount_at(const char *path)
+/* What --mount-at answers, its exit status too. A dead macFUSE mount can hang whoever asks it anything, so a child asks and has SECONDS; it is
+ * killed, and not waited for, since it may not die (so it holds none of our output open). When it cannot say, *OUT is the topmost mount the
+ * table has PATH itself, byte for byte, as the name of, if any. */
+enum { AT_ROOT = 0, AT_NONE = 1, AT_ERROR = 2, AT_SILENT = 3, AT_UNSURE = 4 };
+static int ask(const char *path, int seconds, struct statfs *out)
 {
 	struct { int found; struct statfs m; } a;
 	struct statfs *m;
 	struct pollfd p;
 	size_t got = 0;
-	int fds[2], i, n;
+	int fds[2], i, n, named = 0;
 	pid_t pid;
 
+	memset(out, 0, sizeof *out);
 	if (pipe(fds) != 0 || (pid = fork()) < 0) {
 		fprintf(stderr, "linuxfs-probe: %s\n", strerror(errno));
-		return 2;
+		return AT_ERROR;
 	}
 	if (pid == 0) {
+		int null = open("/dev/null", O_RDWR);
+
+		for (i = 0; i < 3; i++)
+			if (null < 0 || dup2(null, i) < 0)
+				close(i);
 		memset(&a, 0, sizeof a);
 		a.found = mount_of(path, &a.m);
 		_exit(write(fds[1], &a, sizeof a) == (ssize_t)sizeof a ? 0 : 1);
@@ -924,26 +939,60 @@ static int mount_at(const char *path)
 	close(fds[1]);
 	p.fd = fds[0];
 	p.events = POLLIN;
-	while (got < sizeof a && poll(&p, 1, ASK_MS) > 0) {
+	while (got < sizeof a && poll(&p, 1, seconds * 1000) > 0) {
 		ssize_t r = read(fds[0], (char *)&a + got, sizeof a - got);
 
 		if (r <= 0)
 			break;
 		got += r;
 	}
+	close(fds[0]);
 	kill(pid, SIGKILL);
 	if (got == sizeof a && a.found >= 0) {
-		if (a.found)
-			print_mount(&a.m);
-		return a.found ? 0 : 1;
+		*out = a.m;
+		return a.found ? AT_ROOT : AT_NONE;
 	}
-	n = getmntinfo(&m, MNT_NOWAIT);
-	for (i = n - 1; i >= 0; i--)
+	if ((n = getmntinfo(&m, MNT_NOWAIT)) <= 0)
+		return AT_ERROR;
+	for (i = 0; i < n; i++)
 		if (strcmp(m[i].f_mntonname, path) == 0) {
-			print_mount(&m[i]);
-			return 0;
+			*out = m[i];
+			named++;
 		}
-	return 1;
+	if (got != sizeof a)
+		return AT_SILENT;
+	return named == 0 ? AT_NONE : named == 1 ? AT_ROOT : AT_UNSURE;	/* (denied) */
+}
+
+static int mount_at(const char *path, int seconds)
+{
+	struct statfs m;
+	int r = ask(path, seconds, &m);
+
+	if (m.f_mntonname[0])
+		print_mount(&m);
+	return r;
+}
+
+/* platform: MEASURED on 10.9 -- the kernel unmounts by ID (sysctl vfs.generic.ctlbyfsid) for root alone: a user has EPERM, for his own mount too.
+ *   unmount(2) takes any path that leads to the mount's root, where umount(8) and diskutil want the table's name for it. */
+static int unmount_id(const char *id, const char *path, int flags)
+{
+	struct statfs m;
+	char is[32];
+
+	if (ask(path, 10, &m) != AT_ROOT)
+		m.f_mntonname[0] = '\0';
+	snprintf(is, sizeof is, "%x:%x", (unsigned)m.f_fsid.val[0], (unsigned)m.f_fsid.val[1]);
+	if (!m.f_mntonname[0] || strcmp(is, id) != 0) {
+		fprintf(stderr, "linuxfs-probe: %s is not where %s is mounted\n", path, id);
+		return 1;
+	}
+	if (unmount(path, flags) != 0) {
+		fprintf(stderr, "linuxfs-probe: %s: %s\n", path, strerror(errno));
+		return 1;
+	}
+	return 0;
 }
 #endif
 
@@ -958,8 +1007,17 @@ int main(int argc, char **argv)
 #ifdef __APPLE__
 	if (argc == 2 && strcmp(argv[1], "--mounts") == 0)
 		return print_mounts();
-	if (argc == 3 && strcmp(argv[1], "--mount-at") == 0)
-		return mount_at(argv[2]);
+	if ((argc == 3 || argc == 4) && strcmp(argv[1], "--mount-at") == 0) {
+		int seconds = argc == 4 ? atoi(argv[3]) : 2;
+
+		if (seconds < 1 || seconds > 60) {
+			fprintf(stderr, "linuxfs-probe: --mount-at: 1 to 60 seconds\n");
+			return 2;
+		}
+		return mount_at(argv[2], seconds);
+	}
+	if ((argc == 4 || (argc == 5 && strcmp(argv[4], "force") == 0)) && strcmp(argv[1], "--unmount") == 0)
+		return unmount_id(argv[2], argv[3], argc == 5 ? MNT_FORCE : 0);
 	if (argc == 2 && strcmp(argv[1], "--mount-at") == 0)
 		goto usage;
 #endif
@@ -992,7 +1050,8 @@ int main(int argc, char **argv)
 usage:
 		fprintf(stderr, "usage: linuxfs-probe PATH\n       linuxfs-probe --uuid PATH\n"
 			"       linuxfs-probe --access TYPE FUSION FLAGS [ro] [readonly] [apfs-write] [before-login]\n"
-			"       linuxfs-probe --groups\n       linuxfs-probe --mounts\n       linuxfs-probe --mount-at PATH\n");
+			"       linuxfs-probe --groups\n       linuxfs-probe --mounts\n       linuxfs-probe --mount-at PATH [SECONDS]\n"
+			"       linuxfs-probe --unmount ID PATH [force]\n");
 		return 2;
 	}
 	path = argv[argc - 1];

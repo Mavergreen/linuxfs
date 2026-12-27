@@ -349,7 +349,10 @@ What root mounts is limited. The daemon mounts only a disk DiskArbitration offer
 disk image that user attached), never a path to an image file; and the filesystem is always served by the unprivileged
 `_linuxfs` user: lklfuse never runs as root.
 
-`linuxfs unmount --force` unmounts your own mount with `umount -f`, and any other linuxfs mount (one root made, before login or after)
+`linuxfs unmount` unmounts only the volume you name: if another volume has been mounted on top of it, or its folder was moved, it says so and
+unmounts nothing. A volume whose disk no longer answers cannot be unmounted, even with `--force`, until macFUSE gives up on it after about two
+minutes; `linuxfs unmount` says so within seconds instead of hanging.
+`linuxfs unmount --force` unmounts your own mount as `umount -f` does, and any other linuxfs mount (one root made, before login or after)
 with `diskutil unmount force`. `linuxfs list`, `linuxfs status` and `linuxfs unmount DEVICE` (a volume's, or a whole disk's, as `diskutil unmountDisk`) show and unmount those too.
 
 ## Ownership
