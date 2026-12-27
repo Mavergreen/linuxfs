@@ -587,6 +587,7 @@ def usage(why=None):
 
 
 def main(argv):
+    guest_only('listing.py')
     if argv[:1] == ['--role']:
         with open(argv[4]) as f:
             arg = json.load(f)
@@ -595,7 +596,6 @@ def main(argv):
             arg['keep'] = [str(n) for n in arg['keep']]
         print(json.dumps(globals()['role_' + argv[1]](argv[2], argv[3], arg)))
         return 0
-    guest_only('listing.py')
     opt = {'label': '', 'seconds': 20, 'files': 4000, 'listers': 3, 'rounds': 4, 'seed': 1, 'one-handle': False, 'only': None}
     while argv and argv[0].startswith('--'):
         k = argv.pop(0)[2:]

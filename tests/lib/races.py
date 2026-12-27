@@ -180,10 +180,10 @@ def wrong(name, count, takers, calls):
 
 
 def main(argv):
+    guest_only('races.py')
     if argv[:1] == ['--run']:
         run(argv[1], argv[2], argv[3], int(argv[4]), int(argv[5]), int(argv[4]))
         return 0
-    guest_only('races.py')
     o = {'label': '', 'rounds': '1500', 'only': ','.join(PAIRS), 'table': False}
     while argv and argv[0].startswith('--'):
         k = argv.pop(0)[2:]
