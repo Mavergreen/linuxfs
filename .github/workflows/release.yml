@@ -283,8 +283,16 @@ jobs:
     with: { artifact: linuxfs }
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
+  # spec: .superpowers/specs/2026-12-26-filesystem-test-suite.md section 6 -- keep this branch unreleasable until items 1–25 and the exact-commit release-tier gate are integrated. Replace this hold with that gate's verification, never remove the dependency.
+  suite-prerequisite:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo 'The filesystem test suite release tier is incomplete. Do not publish rename and Erase.' >&2
+          exit 1
+
   publish:
-    needs: [version-check, build, on-mavericks, scan]
+    needs: [version-check, build, on-mavericks, scan, suite-prerequisite]
     if: needs.version-check.outputs.publish == 'yes'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
@@ -295,8 +303,8 @@ jobs:
       artifact: linuxfs
 
   retry:
-    needs: [version-check, build, publish]
-    if: always() && (needs.publish.result == 'failure' || (needs.publish.result == 'skipped' && needs.version-check.outputs.publish == 'yes'))
+    needs: [version-check, build, suite-prerequisite, publish]
+    if: always() && needs.suite-prerequisite.result == 'success' && (needs.publish.result == 'failure' || (needs.publish.result == 'skipped' && needs.version-check.outputs.publish == 'yes'))
     permissions: { contents: read, actions: write }
     uses: Mavergreen/shipyard/.github/workflows/retry-release.yml@v1
     with: { version: "${{ needs.build.outputs.version }}", publish-result: "${{ needs.publish.result }}", publishing: "${{ needs.version-check.outputs.publish }}" }
