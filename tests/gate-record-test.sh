@@ -284,6 +284,16 @@ whole 77; [ $? = 1 ] && grep -q '^FAIL tests/a-test.sh' "$T/out"; ok $? "and so 
 
 verify() { "$PY" "$ROOT/tests/lib/suite.py" verify --record "$T/gate-record.json" --sha "${1:-$S}" --shipyard "${2:-1.0.5}" > "$T/out" 2>&1; }
 no() { [ "$1" = 1 ] && grep -q -- "$2" "$T/out"; _ok=$?; ok $_ok "$3"; [ $_ok = 0 ] || sed "s/^/#   exit $1: /" "$T/out"; }
+verify_release() { "$PY" "$ROOT/tests/lib/suite.py" verify --record "$T/gate-record.json" --sha "$S" --shipyard 1.0.5 --tier push --tier gate > "$T/out" 2>&1; }
+green; record; verify_release; no $? 'missing gate tier' "a push-only record cannot release"
+"$PY" - "$T/gate-record.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+r = json.load(open(p))
+r['tiers'] = ['push', 'gate']
+open(p, 'w').write(json.dumps(r))
+PY
+verify_release; ok $? "a complete record of both tiers can release"
 green; record; verify; ok $? "publishing goes on with a passed record of this commit"
 verify fedcba9876543210fedcba9876543210fedcba98; no $? 'is for commit 01234567' "but not with one of another commit"
 verify "" 1.0.6; no $? 'shipyard 1.0.5' "nor of another shipyard"
