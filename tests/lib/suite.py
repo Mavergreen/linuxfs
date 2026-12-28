@@ -584,6 +584,7 @@ def verify(o):
         r = json.loads(read(o['record']))
         wrong = ['the gate record %s %s, not %s' % (what, r[key], o[key]) for key, what in
                  (('sha', 'is for commit'), ('shipyard', 'was made with shipyard')) if r[key] != o[key]]
+        wrong += ['the gate record is missing %s tier' % tier for tier in o['tier'] if tier not in r['tiers']]
         if r['passed'] is not True or r['refused']:
             wrong += ['the gate record refuses this commit:'] + ['  ' + x for x in r['refused']]
         return wrong
@@ -632,7 +633,7 @@ def main(argv):
         if o:
             return out(record(o))
     if len(argv) >= 2 and argv[1] == 'verify':
-        o = options(argv[2:], ['record', 'sha', 'shipyard'], [])
+        o = options(argv[2:], ['record', 'sha', 'shipyard'], ['tier'])
         if o:
             return out(verify(o))
     print(__doc__, file=sys.stderr)

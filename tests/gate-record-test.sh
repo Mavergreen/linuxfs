@@ -10,7 +10,10 @@ PY=$(command -v python3 || command -v python) || { echo "gate-record-test.sh: no
 T=$(mktemp -d "${TMPDIR:-/tmp}/gate-record-test.XXXXXX") || exit 1
 trap 'rm -rf "${T:?}"' EXIT
 n=0 bad=0
-ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; bad=1; fi; }
+ok() {
+  n=$((n + 1)); if [ "$1" = 0 ]; then set -- "$1" "ok $n - $2"; else set -- "$1" "not ok $n - $2"; bad=1; fi
+  printf '%s\n' "$2" | tee -a "$T/self"
+}
 . "$ROOT/tests/lib/suite-tree.sh"
 S=0123456789abcdef0123456789abcdef01234567 sha= shipyard= mf=
 # spec: tests/lib/evidence.sh start -- the commit is the one checked out, as git says; here a git that says $FAKE_HEAD
@@ -166,10 +169,10 @@ a_says 0 'ok 1 - x' 'ok 2 - y' 'ok 3 - z'; passes "more than the floor passes"
 a_says 0 'ok 1 - x' 'ok 2 - y' 1..50; refused '^tests/a-test.sh (build): planned 50 checks and made 2' "a plan that was not met is refused"
 a_says 0 1..2 'ok 1 - x' 'ok 2 - y' 1..1 'ok 1 - z'; passes "a test of two parts, each with its plan, passes"
 a_says 0 'ok 1 - x' 'ok 2 - y' 1..0; refused '^tests/a-test.sh (build): planned 0' "a plan of none is not met by two"
-for l in '    not ok 3 - bad' '[guest] not ok 3 - bad'; do a_says 0 'ok 1 - x' 'ok 2 - y' "$l"; refused '^tests/a-test.sh (build): 1 not ok: ' "a failed check is seen anywhere on a line ($l)"; done
+for l in '    not ok 3 - bad' '[guest] not ok 3 - bad'; do a_says 0 'ok 1 - x' 'ok 2 - y' "$l"; refused '^tests/a-test.sh (build): 1 not ok: ' "a failed check is seen anywhere on a line (after \"${l%%not*}\")"; done
 a_says 0 'ok 1 - x' 'ok 2 - y' 'Bail out! disk gone'; refused '^tests/a-test.sh (build): .*Bail out! disk gone' "a test that bailed out is refused"
 for l in 'Segmentation fault: 11 ./probe' 'Abort trap: 6' 'Bus error: 10' 'Illegal instruction: 4' 'Aborted (core dumped)' 'Killed: 9'; do
-  a_says 0 'ok 1 - x' 'ok 2 - y' "tests/a-test.sh: line 40: 123 $l"; refused "^tests/a-test.sh (build): 1 crash: .*${l%%:*}" "a program that died in it is seen (${l%%:*})"
+  a_says 0 'ok 1 - x' 'ok 2 - y' "tests/a-test.sh: line 40: 123 $l"; refused "^tests/a-test.sh (build): 1 crash: .*${l%%:*}" "a program that died in it is seen ($(printf %s "${l%%:*}" | tr ' ' -))"
 done
 a_says 0 'ok 1 - x' 'ok 2 - y' 't.sh: line 4: 99 Killed: 9  sleep 9'; echo 'crash tests/a-test.sh 1 it kills a sleep' >> "$T/r/tests/SUITE"; passes "but for as many as tests/SUITE allows it, with a reason"
 holds 'r["crashes_allowed"] == {"tests/a-test.sh": {"allowed": 1, "why": "it kills a sleep"}}'; ok $? "which the record repeats"
@@ -293,11 +296,24 @@ whole 77; [ $? = 1 ] && grep -q '^FAIL tests/a-test.sh' "$T/out"; ok $? "and so 
 
 verify() { "$PY" "$ROOT/tests/lib/suite.py" verify --record "$T/gate-record.json" --sha "${1:-$S}" --shipyard "${2:-1.0.5}" > "$T/out" 2>&1; }
 no() { [ "$1" = 1 ] && grep -q -- "$2" "$T/out"; _ok=$?; ok $_ok "$3"; [ $_ok = 0 ] || sed "s/^/#   exit $1: /" "$T/out"; }
+verify_release() { "$PY" "$ROOT/tests/lib/suite.py" verify --record "$T/gate-record.json" --sha "$S" --shipyard 1.0.5 --tier push --tier gate > "$T/out" 2>&1; }
+green; record; verify_release; no $? 'missing gate tier' "a push-only record cannot release"
+"$PY" - "$T/gate-record.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+r = json.load(open(p))
+r['tiers'] = ['push', 'gate']
+open(p, 'w').write(json.dumps(r))
+PY
+verify_release; ok $? "a complete record of both tiers can release"
 green; record; verify; ok $? "publishing goes on with a passed record of this commit"
 verify fedcba9876543210fedcba9876543210fedcba98; no $? 'is for commit 01234567' "but not with one of another commit"
 verify "" 1.0.6; no $? 'shipyard 1.0.5' "nor of another shipyard"
 rm -f "${T:?}/gate-record.json"; verify; no $? 'no gate record' "nor with none"
 echo '{' > "$T/gate-record.json"; verify; no $? 'cannot read' "nor with one it cannot read"
 a_says 1 'not ok 1 - x'; record; verify; no $? '^  tests/a-test.sh (build): exit 1' "nor with one that was refused, whose reasons it repeats"
+# spec: tests/lib/suite.py record -- the build job's gate record reads this test's own output too: seen in CI run 52076768169, refused for its cases' names
+a_says 0 "$(cat "$T/self")"
+passes "what this test prints is no failure, death, skip or retry to the gate"
 echo "1..$n"
 exit $bad

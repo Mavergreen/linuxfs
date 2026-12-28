@@ -19,8 +19,9 @@ trap cleanup EXIT
 n=0 bad=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; bad=1; fi; }
 for t in media-darwin-file-test.c media-darwin-probe.c media-guard-probe.c; do
+  case $t in media-darwin-probe.c) md= ;; *) md=$ROOT/tools/media-darwin.c ;; esac
   "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -fuse-ld=lld -std=c99 -Wall -Wextra -Werror -I"$ROOT/tools" -o "$D/${t%.c}" \
-    "$ROOT/tests/$t" "$ROOT/tools/media.c" "$ROOT/tools/media-gpt.c" "$ROOT/tools/media-darwin.c" "$ROOT/tools/wipe.c" -framework IOKit -framework CoreFoundation || exit 1
+    "$ROOT/tests/$t" "$ROOT/tools/media.c" "$ROOT/tools/media-gpt.c" ${md:+"$md"} "$ROOT/tools/wipe.c" -framework IOKit -framework CoreFoundation || exit 1
 done
 mkdir "$D/files"
 "$D/media-darwin-file-test" "$D/files" > "$D/out" 2>&1; rc=$?
