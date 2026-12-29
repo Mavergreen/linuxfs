@@ -259,6 +259,7 @@ static int keychain_find(const char *bsd, char *pw, size_t len)
 	UInt32 n = 0;
 	void *data = NULL;
 	int ok;
+	OSStatus st;
 
 	if (!use_keychain) {
 		struct slot *s = slot_find(memstore, bsd);
@@ -268,9 +269,15 @@ static int keychain_find(const char *bsd, char *pw, size_t len)
 		snprintf(pw, len, "%s", s->pw);
 		return 1;
 	}
-	if (!keychain_account(bsd, acct, sizeof(acct)) ||
-	    SecKeychainFindGenericPassword(NULL, strlen(KC_SERVICE), KC_SERVICE, strlen(acct), acct, &n, &data, NULL) != errSecSuccess)
+	if (!keychain_account(bsd, acct, sizeof(acct))) {
+		syslog(LOG_NOTICE, "cannot find %s's password: no partition UUID", bsd);
 		return 0;
+	}
+	st = SecKeychainFindGenericPassword(NULL, strlen(KC_SERVICE), KC_SERVICE, strlen(acct), acct, &n, &data, NULL);
+	if (st != errSecSuccess) {
+		syslog(LOG_NOTICE, "cannot find %s's password: partition UUID %s, keychain status %d", bsd, acct, (int)st);
+		return 0;
+	}
 	ok = n < len;
 	if (ok) {
 		memcpy(pw, data, n);

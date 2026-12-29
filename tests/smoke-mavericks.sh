@@ -1091,6 +1091,11 @@ if gunzip -c "$IN/gpt-enc.img.gz" > "$W/gpt-enc.img"; then
     ok "encrypted apfs: the login keychain is unlocked in the console session"
     if bounded 600 "$AQUA" security add-generic-password -U -s dev.mavergreen.linuxfs -a "$UUID_PART" -w linuxfs-test -T "$P/libexec/linuxfs-agent" login.keychain > "$W/kc-add.log" 2>&1; then
       ok "encrypted apfs: the password goes into the login keychain"; kc_ok=1
+      if bounded 600 "$AQUA" security find-generic-password -s dev.mavergreen.linuxfs -a "$UUID_PART" login.keychain > /dev/null 2>&1; then
+        echo "# encrypted apfs: console lookup finds the keychain item for $UUID_PART"
+      else
+        echo "# encrypted apfs: console lookup cannot find the keychain item for $UUID_PART (exit $?)"
+      fi
     else notok "encrypted apfs: the password goes into the login keychain"; sed 's/^/# /' "$W/kc-add.log"; fi
   else
     rm -f "$W/kc.in"
