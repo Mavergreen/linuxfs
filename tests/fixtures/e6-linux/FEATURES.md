@@ -11,6 +11,7 @@ isolated `linuxfs-e6-maker-work` Docker volume. Mount runs were admitted by
 | ext4 `bigalloc`, 16 KiB clusters | Read-only mount and `e2fsck -fn` clean; manifest readback passed | Read-only mount: manifest readback passed, write refused. Default mount: one write on a clone survived native remount; `e2fsck -fn` clean | More cluster sizes, 10.9 guest, full E6 acceptance |
 | ext3 `has_journal`, inode 8 | Native read-only mount, maker manifest and `e2fsck -fn` clean | Pinned linuxfs ext4 driver read-only mounted the ext3 image, matched manifest, refused new-file write with EROFS; image unchanged, checker clean | Journal replay/write test, current build, 10.9 guest, full matrix |
 | ext2, no journal or ext4-only bits | Native read-only mount, maker manifest and `e2fsck -fn` clean | Pinned linuxfs ext4 driver read-only mounted the ext2 image, matched manifest, refused new-file write with EROFS; image unchanged, checker clean | RW return-to-maker test, current build, 10.9 guest, full matrix |
+| Btrfs zstd file extents | Native maker, 42 contiguous target-inode zstd extents, read-only manifest and `btrfs check --readonly` clean | Pinned linuxfs Btrfs read-only mount matched manifest, refused new-file write with EROFS; image unchanged, checker clean | RW return-to-maker, Btrfs multi-device/RAID/subvolume/free-space variants, current build, 10.9 guest |
 
 The linuxfs trial used `/shared/e1-bdcc838/lklfuse` from the read-only
 `linuxfs-gate0-work` volume. Its SHA-256 was
@@ -150,6 +151,54 @@ return-to-maker, current-build, 10.9 guest, and full feature-matrix
 acceptance remain OPEN.
 
 ## Observed commands and output
+
+### Btrfs zstd file extents
+
+The Linux 5.15.112 Docker kernel mounted a 256 MiB Btrfs image natively.
+The maker used `mkfs.btrfs -f`, then a native loop mount with
+`compress=zstd` to write `payload/compressible.bin`, its mtime and xattr.
+`btrfs inspect-internal dump-tree -t 5` linked that name's inode to 42
+contiguous `EXTENT_DATA` records, each `extent compression 3 (zstd)` with
+physical bytes below logical bytes. The native read-only mount matched the
+maker manifest (file set, bytes, mtime and xattr); `btrfs check --readonly`
+exited zero with one `no error found` summary before and after. The focused
+command was:
+
+```sh
+/Users/schmonz/Documents/code/trees/mavergreen-shipyard/.superpowers/tools/big-job --cpus 1 --minutes 10 --name 'E6: Btrfs zstd final checker v8' -- docker run --rm --privileged --device /dev/fuse --security-opt apparmor=unconfined -v linuxfs-e6-btrfs-zstd-work:/work -v linuxfs-gate0-work:/shared:ro -v /Users/schmonz/.paseo/worktrees/2arw6mld/suite-e6-btrfs-zstd:/src:ro -e TMPDIR=/work linuxfs-gate0-host sh /src/tests/e6-btrfs-zstd-test.sh /shared/e1-bdcc838/lklfuse /work/e6-btrfs-zstd-v8
+```
+
+It printed `ok 1` through `ok 6`, `1..6`, exit 0. A clone was defragmented
+with zlib; it still passed the maker manifest's native byte/time/xattr
+readback and its own checker, but the zstd inode proof refused it. A
+poisoned cached manifest with duplicate JSON keys was first accepted by
+the maker (RED), then rejected; a fake daemon exiting without mounting
+also stayed RED and retained replay evidence. A synthetic rc0 checker log
+with `Fix? no` was RED before the checker parser fix and GREEN afterward.
+Later planted contradictory zstd/zlib and duplicate extent-length lines
+were RED until each field was required exactly once. A rc0 checker log
+with `3 errors found` was also RED before the parser rejected plural
+errors, warnings and corruption. These 14 focused proof controls now pass.
+The earlier v6 and v7 mounted passes are diagnostic for those parser
+invariants; this v8 trial uses the revised source.
+
+The pinned `lklfuse` binary SHA-256 was
+`fcb4071889e950e36fe04c8563c0d3a03133df13d765c7f619b5a0d4ee1d61c9`.
+Its `type=btrfs,ro` mount matched the manifest, returned EROFS for a new
+file, left the image SHA-256 unchanged at
+`6bbbdff93da4b707fed250bdfa7c3eec36d15a4c1a20835611b6bb516b97414d`,
+and passed the post-FUSE native checker. The result records manifest
+SHA-256 `d48db731613dc51d943b77ff72939832cfd85ed38363d66f1766e2573ce0c022`
+and trial source SHA-256
+`0ce26d48ff5dbc9a74abef467847ea58487f158054c77f505987dd8d1cfd9430`.
+Evidence is retained in Docker volume `linuxfs-e6-btrfs-zstd-work` at
+`/work/e6-btrfs-zstd-v8`. Its `fuse/replay.sh` ran through
+`big-job --cpus 1 --minutes 5` and exited 0; the replay result at
+`/work/e6-btrfs-zstd-v8/fuse/replay.qiYAAe/result.json` says `passed`
+with the same source, binary, manifest and unchanged image SHA-256s.
+Only this pinned RO fixture is measured. RW return-to-maker, current
+product build, 10.9 guest and full Btrfs feature matrix remain OPEN.
+
 
 `mkfs.ext4 -q -F -O inline_data -d SOURCE disk.img` returned 0.
 `dumpe2fs -h disk.img` printed `Filesystem state: clean` and a

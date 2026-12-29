@@ -32,6 +32,7 @@ tests/e6-linux-maker-test.sh          hand requires a privileged Linux loop moun
 tests/e6-linux-csum-mount-test.sh     hand requires a privileged Linux loop/FUSE mount and a pinned lklfuse binary; E6 matrix CI remains open
 tests/e6-linux-ext3-mount-test.sh     hand requires a privileged Linux loop/FUSE mount and a pinned lklfuse binary; E6 ext3 matrix CI remains open
 tests/e6-linux-ext2-mount-test.sh     hand requires a privileged Linux loop/FUSE mount and a pinned lklfuse binary; E6 ext2 matrix CI remains open
+tests/e6-btrfs-zstd-test.sh           hand requires a privileged Linux loop/FUSE mount and a pinned lklfuse binary; E6 Btrfs feature matrix CI remains open
 tests/erase-usb-detect-test.sh        linux      push build
 tests/fetch-lkl-test.sh               linux      push build
 tests/formatters-test.sh              linux      push build suites
