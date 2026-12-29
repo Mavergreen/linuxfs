@@ -467,6 +467,22 @@ def write(path, text, mode='w'):
         f.write(text if isinstance(text, type(u'')) else text.decode('utf-8'))
 
 
+def gate_test_job(tests):
+    """A gate-tier claim needs a recorded gate test that actually checked something."""
+    if not isinstance(tests, dict):
+        return False
+    for test in tests.values():
+        if not isinstance(test, dict) or test.get('tier') != 'gate' or not isinstance(test.get('jobs'), dict):
+            continue
+        for job in test['jobs'].values():
+            if (isinstance(job, dict) and type(job.get('ok')) is int and job['ok'] > 0 and
+                    isinstance(job.get('exit'), list) and job['exit'] and
+                    all(type(code) is int and code == 0 for code in job['exit']) and
+                    all(type(job.get(key)) is int and job[key] == 0 for key in ('not_ok', 'skip', 'todo', 'retried'))):
+                return True
+    return False
+
+
 def record(o):
     refused = check(o['root'])
     s = Suite(o['root'])
@@ -566,6 +582,8 @@ def record(o):
             refused.append('mutant:%s: nothing shows %s went red' % (m.name, m.test))
     said = override(o, refused)
     before = earlier(o['attempts'], set(said['runs']) if said else set(), refused)
+    if 'gate' in tiers and not gate_test_job(tests):
+        refused.append('gate tier has no passing test job')
     rec = dict(schema=2, passed=not refused, sha=o['sha'], shipyard=o['shipyard'], macfuse=o['macfuse'], tiers=tiers, tests=tests, guests=guests, machines=machines(o['attempts']),
                earlier_runs=before, override=said, crashes_allowed=dict((k, dict(allowed=s.crash[k][0], why=s.crash[k][1])) for k in s.crash),
                allowed=dict((k, dict(allowed=s.allow[k], used=len(used.get(k, [])), by=used.get(k, []))) for k in s.allow),
@@ -585,6 +603,8 @@ def verify(o):
         wrong = ['the gate record %s %s, not %s' % (what, r[key], o[key]) for key, what in
                  (('sha', 'is for commit'), ('shipyard', 'was made with shipyard'), ('macfuse', 'was made with macFUSE')) if r[key] != o[key]]
         wrong += ['the gate record is missing %s tier' % tier for tier in o['tier'] if tier not in r['tiers']]
+        if 'gate' in o['tier'] and not gate_test_job(r['tests']):
+            wrong.append('gate tier has no passing test job')
         if r['passed'] is not True or r['refused']:
             wrong += ['the gate record refuses this commit:'] + ['  ' + x for x in r['refused']]
         return wrong
