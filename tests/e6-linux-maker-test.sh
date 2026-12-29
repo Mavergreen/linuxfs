@@ -56,4 +56,32 @@ if python3 -B "$root/tests/lib/e6-linux-maker.py" "$trial/poisoned" >"$trial/poi
 fi
 grep -q 'cached manifest differs from current recipe' "$trial/poisoned.log" || { cat "$trial/poisoned.log"; exit 1; }
 echo 'ok 5 - a poisoned cached manifest is refused'
-echo '1..5'
+inline=$(python3 -B "$root/tests/lib/e6-linux-maker.py" --variant inline_data "$trial")
+test "$(python3 -B "$root/tests/lib/e6-linux-maker.py" --variant inline_data "$trial")" = "$inline"
+sh "$root/tests/lib/e6-linux-native.sh" "$inline" >"$trial/inline.log" 2>&1 || { cat "$trial/inline.log"; exit 1; }
+echo 'ok 6 - inline_data fixture has an inline inode and passes native mount, manifest, and e2fsck'
+cp -a "$inline" "$trial/inline-altered"
+mount -o loop,rw "$trial/inline-altered/disk.img" "$mnt"
+mounted=1
+printf 'tiny-inline-fail' > "$mnt/payload/tiny.txt"
+umount "$mnt"
+mounted=0
+if sh "$root/tests/lib/e6-linux-native.sh" "$trial/inline-altered" >"$trial/inline-altered.log" 2>&1; then
+    echo 'not ok 7 - changed inline file bytes were accepted'; exit 1
+fi
+grep -q 'content differs: payload/tiny.txt' "$trial/inline-altered.log" || { cat "$trial/inline-altered.log"; exit 1; }
+echo 'ok 7 - changed inline file bytes turn native readback red'
+cp -a "$inline" "$trial/not-inline"
+mkdir -p "$trial/noninline-source/payload"
+python3 -B - "$trial/noninline-source/payload/tiny.txt" <<'PY'
+import sys
+with open(sys.argv[1], 'wb') as f:
+    f.write(b'X' * 4096)
+PY
+mkfs.ext4 -q -F -O inline_data -d "$trial/noninline-source" "$trial/not-inline/disk.img"
+if sh "$root/tests/lib/e6-linux-native.sh" "$trial/not-inline" >"$trial/not-inline.log" 2>&1; then
+    echo 'not ok 8 - a non-inline inode on an inline_data filesystem was accepted'; exit 1
+fi
+grep -q 'tiny file is not stored inline' "$trial/not-inline.log" || { cat "$trial/not-inline.log"; exit 1; }
+echo 'ok 8 - the feature bit alone cannot stand in for an inline inode'
+echo '1..8'

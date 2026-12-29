@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Make the first Linux E6 fixture. Run inside the Linux build container."""
+"""Make recipe-hashed Linux E6 fixtures. Run inside the Linux build container."""
+import argparse
 import hashlib
 import json
 import os
@@ -10,10 +11,13 @@ import tempfile
 
 
 STAMP = 1700000000
-FEATURE = "ext4-metadata-csum-seed"
 CONTENTS = {
     "payload/letter.txt": b"A maker-side file, kept byte for byte.\n",
     "payload/binary.bin": bytes(range(256)) * 64,
+}
+VARIANTS = {
+    "metadata_csum_seed": ("ext4-metadata-csum-seed", "metadata_csum_seed", CONTENTS),
+    "inline_data": ("ext4-inline-data", "inline_data", {"payload/tiny.txt": b"tiny-inline-file"}),
 }
 
 
@@ -22,19 +26,22 @@ def digest(data):
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: e6-linux-maker.py OUTPUT_DIR")
-    out = Path(sys.argv[1]).resolve()
-    recipe = digest(Path(__file__).read_bytes())
-    artifact = out / (FEATURE + "-" + recipe)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--variant", choices=sorted(VARIANTS), default="metadata_csum_seed")
+    parser.add_argument("output_dir")
+    args = parser.parse_args()
+    out = Path(args.output_dir).resolve()
+    feature, mkfs_feature, contents = VARIANTS[args.variant]
+    recipe = digest(Path(__file__).read_bytes() + args.variant.encode("ascii"))
+    artifact = out / (feature + "-" + recipe)
     entries = {}
-    for name, data in sorted(CONTENTS.items()):
+    for name, data in sorted(contents.items()):
         entries[name] = {
             "size": len(data), "sha256": digest(data),
             "mtime_ns": STAMP * 1000000000,
             "xattrs": {"user.e6_maker": b"linux".hex()},
         }
-    manifest = {"version": 1, "maker": "linux", "variant": FEATURE,
+    manifest = {"version": 1, "maker": "linux", "variant": feature,
                 "recipe_sha256": recipe, "directories": ["payload"], "entries": entries}
     if artifact.exists():
         if not (artifact / "disk.img").is_file() or not (artifact / "manifest.json").is_file():
@@ -48,7 +55,7 @@ def main():
         tmp = Path(tmp)
         source = tmp / "source"
         (source / "payload").mkdir(parents=True)
-        for name, data in sorted(CONTENTS.items()):
+        for name, data in sorted(contents.items()):
             path = source / name
             path.write_bytes(data)
             os.utime(path, (STAMP, STAMP))
@@ -56,7 +63,7 @@ def main():
         image = tmp / "disk.img"
         with image.open("wb") as f:
             f.truncate(64 * 1024 * 1024)
-        subprocess.run(["mkfs.ext4", "-q", "-F", "-O", "metadata_csum_seed",
+        subprocess.run(["mkfs.ext4", "-q", "-F", "-O", mkfs_feature,
                         "-d", str(source), str(image)], check=True)
         (tmp / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
         tmp.rename(artifact)

@@ -6,8 +6,28 @@ artifact=$1
 root=$(cd "$(dirname "$0")/../.." && pwd)
 test -f "$artifact/manifest.json" || { echo "E6 native: missing manifest" >&2; exit 1; }
 test -f "$artifact/disk.img" || { echo "E6 native: missing image" >&2; exit 1; }
-if ! dumpe2fs -h "$artifact/disk.img" 2>/dev/null | grep '^Filesystem features:.* metadata_csum_seed' >/dev/null; then
-    echo "E6 native: missing metadata_csum_seed feature" >&2; exit 1
+variant=$(python3 -B - "$artifact/manifest.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    print(json.load(f)['variant'])
+PY
+)
+case $variant in
+    ext4-metadata-csum-seed) feature=metadata_csum_seed ;;
+    ext4-inline-data) feature=inline_data ;;
+    *) echo "E6 native: unknown variant: $variant" >&2; exit 1 ;;
+esac
+if ! dumpe2fs -h "$artifact/disk.img" 2>/dev/null | grep "^Filesystem features:.* $feature" >/dev/null; then
+    echo "E6 native: missing $feature feature" >&2; exit 1
+fi
+if test "$variant" = ext4-inline-data; then
+    inode=$(debugfs -R 'stat /payload/tiny.txt' "$artifact/disk.img" 2>&1)
+    printf '%s\n' "$inode" | grep 'Size of inline data:' >/dev/null || {
+        echo "E6 native: tiny file is not stored inline" >&2; exit 1;
+    }
+    printf '%s\n' "$inode" | grep 'Blockcount: 0' >/dev/null || {
+        echo "E6 native: tiny file has allocated blocks" >&2; exit 1;
+    }
 fi
 mnt=$(mktemp -d "${TMPDIR:-/tmp}/e6-native.XXXXXX")
 mounted=0
