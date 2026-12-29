@@ -352,8 +352,9 @@ class Worker(object):
         except (OSError, IOError) as e:
             return ('open', errname(e.errno), 0)
         try:
-            stage = 'write'
+            stage = 'seek'
             os.lseek(fd, off, 0)
+            stage = 'write'
             while done < n:
                 done += os.write(fd, filler(tag, off + done, min(1 << 20, n - done)))
             stage = 'fsync'
@@ -1483,6 +1484,7 @@ class Full(object):
         self.opt, self.n, self.base = opt, opt.procs, fresh(opt, u'full')
         folder(self.base)
         self.crew, self.files, self.tag, self.refused, self.names = Crew(self.base, self.n, opt), {}, 0, {}, {}
+        self.io_refused = 0
         self.crew.log = []
 
     def each(self, jobs):
@@ -1516,7 +1518,13 @@ class Full(object):
         _, p, flags, off, n, tag, sync = op
         stage, err, done = r[1]
         self.room(('big',) + op[1:], err)
+        if err == 'ENOSPC' and stage in ('write', 'fsync', 'close'):
+            self.io_refused += 1
         if stage == 'open':
+            return False
+        if stage == 'seek':
+            if flags == 'new':
+                self.files[p] = ([0, 0], [])
             return False
         if flags == 'new':
             old = ([0, 0], [])
@@ -1649,6 +1657,8 @@ class Full(object):
         self.work()
         self.check('worked on while full')
         self.remount('worked on while full, remounted')
+        if not self.io_refused:
+            raise Wrong('full: no I/O ENOSPC', 'open refused for want of room, but no write, fsync or close reported ENOSPC')
         self.empty()
         self.check('emptied')
         self.crew.together([(0, ('sync',))])

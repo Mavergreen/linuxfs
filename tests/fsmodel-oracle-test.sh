@@ -5,7 +5,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PY=$(command -v python2.7 || command -v python3) || exit 77
 "$PY" -B - "$ROOT/tests/lib/fsmodel.py" <<'PY'
 from __future__ import print_function
-import hashlib, os, shutil, sys, tempfile
+import errno, hashlib, os, shutil, sys, tempfile
 if sys.version_info[0] == 2:
     import imp
     m = imp.load_source('fsmodel', sys.argv[1])
@@ -24,6 +24,7 @@ def check(ok, label):
 full = m.Full.__new__(m.Full)
 full.files = {u'f': ([4096, 4096], [(0, 4096, [11])])}
 full.refused = {}
+full.io_refused = 0
 full.wrote(('big', u'f', 'old', 0, 4096, 12, True), ('ok', ('fsync', 'ENOSPC', 4096)))
 scratch = tempfile.mkdtemp(prefix='fsmodel-oracle.')
 try:
@@ -142,6 +143,55 @@ try:
     fault = m.play(opt, u'probe', 1, [])
     check(fault is None and os.path.exists(marker), 'a replay finishes with an actual remount')
 finally:
+    shutil.rmtree(scratch)
+
+class SyncCrew(object):
+    def together(self, ops):
+        return [('ok', None)]
+
+def only_room_error(stage):
+    trial = m.Full.__new__(m.Full)
+    trial.files = {u'f': ([0, 0], [])}
+    trial.refused, trial.io_refused, trial.n = {}, 0, 1
+    trial.crew = SyncCrew()
+    trial.fill = lambda: trial.wrote(('big', u'f', 'old', 0, 4096, 12, stage == 'fsync'),
+                                      ('ok', (stage, 'ENOSPC', 0 if stage in ('open', 'seek', 'write') else 4096)))
+    trial.check = lambda when: None
+    trial.remount = lambda when: None
+    trial.work = lambda: None
+    trial.empty = lambda: None
+    try:
+        trial.run()
+    except m.Wrong:
+        return False
+    return True
+
+check(not only_room_error('open'), 'open-only ENOSPC cannot prove write or sync pressure')
+check(not only_room_error('seek'), 'seek-only ENOSPC cannot prove write or sync pressure')
+check(only_room_error('write'), 'write ENOSPC proves full-volume I/O pressure')
+check(only_room_error('fsync'), 'fsync ENOSPC proves full-volume I/O pressure')
+check(only_room_error('close'), 'close ENOSPC proves full-volume I/O pressure')
+
+full.files = {u'f': ([4096, 4096], [(0, 4096, [11])])}
+full.wrote(('big', u'f', 'old', 0, 4096, 12, True), ('ok', ('seek', 'ENOSPC', 0)))
+check(full.files[u'f'] == ([4096, 4096], [(0, 4096, [11])]),
+      'failed seek cannot change or excuse bytes of an existing file')
+full.files = {}
+full.wrote(('big', u'new', 'new', 0, 4096, 12, True), ('ok', ('seek', 'ENOSPC', 0)))
+check(full.files[u'new'] == ([0, 0], []), 'failed seek after creating a file leaves it empty')
+
+scratch = tempfile.mkdtemp(prefix='fsmodel-seek.')
+saved_lseek = m.os.lseek
+def no_seek(*args):
+    raise OSError(errno.ENOSPC, 'no room at seek')
+try:
+    worker = m.Worker(scratch, None, 'user.')
+    m.os.lseek = no_seek
+    stage, err, done = worker.do_big(u'new', 'new', 0, 4096, 12, True)
+    check((stage, err, done) == ('seek', 'ENOSPC', 0),
+          'worker labels a failed seek before any write')
+finally:
+    m.os.lseek = saved_lseek
     shutil.rmtree(scratch)
 
 print('1..%d' % n[0])
