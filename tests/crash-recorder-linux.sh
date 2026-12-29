@@ -112,6 +112,7 @@ echo "# before fsync: $before flush records; after file and directory fsync: $af
 fusermount3 -u "$M" || exit 1
 wait_daemon || { cat "$W/daemon.log"; exit 1; }
 pid=
+python3 -I "$ROOT/tests/lib/crash-log.py" check-ack-flush "$W/trace" || exit 1
 python3 -I - "$ROOT/tests/lib/crash-log.py" "$W/trace" <<'PY' || exit 1
 import json, subprocess, sys
 summary = json.loads(subprocess.check_output([sys.executable, sys.argv[1], 'summary', sys.argv[2]]))

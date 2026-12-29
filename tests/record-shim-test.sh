@@ -945,5 +945,36 @@ with tempfile.TemporaryDirectory(prefix='btrfs-checker-negative.') as scratch:
 PY
 r=$?
 if [ "$r" = 0 ]; then echo 'ok 24 - Btrfs replay rejects acknowledged data loss and checker failure'; else echo 'not ok 24 - Btrfs replay rejects acknowledged data loss and checker failure'; bad=1; fi
-echo '1..24'
+python3 -I - "$ROOT/tests/lib/crash-log.py" "$W" <<'PY'
+import importlib.util, os, struct, sys
+spec = importlib.util.spec_from_file_location('ack_flush', sys.argv[1])
+log = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(log)
+root = sys.argv[2]
+
+def trace(name, events):
+    path = os.path.join(root, name)
+    with open(path, 'wb') as output:
+        for kind, offset, data in events:
+            output.write(struct.pack('<4sB3xqQ', b'LFS1', ord(kind), offset, len(data)))
+            output.write(data)
+    return path
+
+good = trace('acked-flush-good.trace',
+             [(b'W', 0, b'x'), (b'D', 0, b''),
+              (b'A', 1, b'f#1:/doc0'), (b'A', 2, b'd#2:/')])
+log.require_sequential_ack_flushes(log.records(good))
+bad = trace('acked-flush-bad.trace',
+            [(b'W', 0, b'x'), (b'D', 0, b''), (b'A', 1, b'f#1:/doc0'),
+             (b'W', 1, b'y'), (b'A', 2, b'd#2:/'), (b'D', 0, b'')])
+try:
+    log.require_sequential_ack_flushes(log.records(bad))
+except ValueError as error:
+    assert 'acknowledgment 2' in str(error), error
+else:
+    raise AssertionError('an acknowledged write without a preceding block flush passed')
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 25 - an acknowledged sequential write needs a preceding block flush'; else echo 'not ok 25 - an acknowledged sequential write needs a preceding block flush'; bad=1; fi
+echo '1..25'
 exit "$bad"

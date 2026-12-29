@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # platform: host-agnostic -- inspect and replay one prefix of an E1 disk-image write trace
-"""crash-log.py summary LOG | apply LOG FRESH_IMAGE NEW_COPY PREFIX
+"""crash-log.py summary LOG | check-ack-flush LOG | apply LOG FRESH_IMAGE NEW_COPY PREFIX
 
 Records are LFS1, a kind byte (W, F, D, A), three zero bytes, signed 64-bit
 offset, unsigned 64-bit length, and the written bytes. An A marker's offset
@@ -67,6 +67,23 @@ def records(path):
     return result
 
 
+def require_sequential_ack_flushes(entries):
+    """In the sequential E1 workload, each A must cover all earlier writes.
+
+    A flush before an earlier acknowledgment cannot excuse later writes. A
+    later flush cannot retroactively make an acknowledged write durable.
+    """
+    pending = False
+    for prefix, (kind, ordinal, _, _) in enumerate(entries, 1):
+        if kind == b'W':
+            pending = True
+        elif kind in (b'F', b'D'):
+            pending = False
+        elif kind == b'A' and pending:
+            raise ValueError('acknowledgment %d at prefix %d has unflushed writes' %
+                             (ordinal, prefix))
+
+
 def apply(logpath, base, output, prefix, entries):
     if not 0 <= prefix <= len(entries):
         raise ValueError('prefix %d is outside 0..%d' % (prefix, len(entries)))
@@ -126,6 +143,9 @@ def main(argv):
                               flushes=sum(k in (b'F', b'D') for k, _, _, _ in entries),
                               acks=sum(k == b'A' for k, _, _, _ in entries),
                               bytes=(entries[-1][3] + entries[-1][2] if entries else 0))))
+        return 0
+    if len(argv) == 3 and argv[1] == 'check-ack-flush':
+        require_sequential_ack_flushes(records(argv[2]))
         return 0
     if len(argv) == 6 and argv[1] == 'apply':
         entries = records(argv[2])
