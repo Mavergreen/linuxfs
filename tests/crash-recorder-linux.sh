@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: Linux FUSE -- prove E1 records the real daemon's disk writes and flushes.
+# platform: host-agnostic -- on Linux FUSE, prove E1 records the real daemon's disk writes and flushes
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LKLFUSE=${LKLFUSE:-/work/gate0-linux/out/lklfuse}

@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: Linux -- the E1 write recorder must log exact successful writes and flushes on the selected image alone
+# platform: host-agnostic -- on Linux, the E1 write recorder logs exact successful writes and flushes on the selected image alone
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W=$(mktemp -d "${TMPDIR:-/tmp}/record-shim-test.XXXXXX") || exit 1
