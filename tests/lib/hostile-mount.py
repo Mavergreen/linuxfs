@@ -69,8 +69,12 @@ def listing_named(status, output, mountpoint):
     return bool(lines) and all(named.match(line) for line in lines)
 
 
+def mountpoint_for(scratch, name):
+    return pathlib.Path('/tmp') / ('hostile-mnt-' + scratch.name + '-' + name)
+
+
 def run_mount(binary, image, fs, scratch, name, require_mount=False):
-    mountpoint = scratch / ('mnt-' + name)
+    mountpoint = mountpoint_for(scratch, name)
     mountpoint.mkdir(mode=0o755)
     mountpoint.chmod(0o755)  # fusermount3 under Ubuntu AppArmor needs this.
     logfile = scratch / (name + '.mount.log')
@@ -151,12 +155,17 @@ def safe_mount(binary, image, fs, scratch, name, require_mount=False):
         logfile = scratch / (name + '.mount.log')
         with open(logfile, 'ab') as log:
             log.write(('\nhostile mount harness exception:\n' + traceback.format_exc()).encode())
-        mountpoint = scratch / ('mnt-' + name)
+        mountpoint = mountpoint_for(scratch, name)
         if mounted(mountpoint):
             try:
                 subprocess.run(['fusermount3', '-uz', str(mountpoint)], timeout=5,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except (OSError, subprocess.TimeoutExpired):
+                pass
+        if not mounted(mountpoint):
+            try:
+                mountpoint.rmdir()
+            except OSError:
                 pass
         return 'mount harness exception (see retained log)', logfile
 
@@ -172,10 +181,12 @@ def preserve(name, image, trace, binary, probe, logfile, scratch, offset):
     fs = 'ntfs3' if name.startswith('ntfs-') else 'apfs'
     replay.write_text('#!/bin/sh\nset -eu\nD=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
                       'PROBE_TRACE="$D/replayed.trace" timeout 5 "$D/probe" "$D/%s" || :\n'
-                      'mkdir -p "$D/mnt"\n'
-                      'timeout 15 "$D/lklfuse" -f -o type=%s,ro "$D/%s" "$D/mnt" &\n'
-                      'p=$!; sleep 2; timeout 5 ls -la "$D/mnt" || :\n'
-                      'fusermount3 -uz "$D/mnt" 2>/dev/null || :\nwait "$p"\n' % (image.name, fs, image.name))
+                      'M=$(mktemp -d /tmp/hostile-replay.XXXXXX)\n'
+                      'chmod 755 "$M"\n'
+                      "trap 'fusermount3 -uz \"$M\" 2>/dev/null || :; rmdir \"$M\" 2>/dev/null || :' EXIT\n"
+                      'timeout 15 "$D/lklfuse" -f -o type=%s,ro "$D/%s" "$M" &\n'
+                      'p=$!; sleep 2; timeout 5 ls -la "$M" || :\n'
+                      'fusermount3 -uz "$M" 2>/dev/null || :\nwait "$p"\n' % (image.name, fs, image.name))
     replay.chmod(0o700)
     external = os.environ.get('HOSTILE_KEEP')
     if external:

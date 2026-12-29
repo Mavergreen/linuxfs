@@ -82,6 +82,7 @@ with tempfile.TemporaryDirectory(prefix='hostile-mount-unit.') as temp:
     bad += not good
     actual_run, actual_mounted = mount.run_mount, mount.mounted
     def broken(*args, **kwargs):
+        mount.mountpoint_for(scratch, 'failure').mkdir()
         raise OSError('fixture mount failure')
     mount.run_mount = broken
     mount.mounted = lambda path: False
@@ -89,9 +90,15 @@ with tempfile.TemporaryDirectory(prefix='hostile-mount-unit.') as temp:
         reason, error_log = mount.safe_mount(binary, image, 'ntfs3', scratch, 'failure')
     finally:
         mount.run_mount, mount.mounted = actual_run, actual_mounted
-    good = bool(reason) and b'fixture mount failure' in error_log.read_bytes()
+    good = (bool(reason) and b'fixture mount failure' in error_log.read_bytes() and
+            not mount.mountpoint_for(scratch, 'failure').exists())
     print('%s %d - unexpected mount error becomes a retained red log' %
           ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 2))
     bad += not good
-print('1..%d' % (len(cases) + len(listing_cases) + 2))
+scratch_path = pathlib.Path('/work/tmp/hostile-mount.fixture')
+good = mount.mountpoint_for(scratch_path, 'ntfs-baseline').parent == pathlib.Path('/tmp')
+print('%s %d - mountpoint uses the same directory as passing gate0b mounts' %
+      ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 3))
+bad += not good
+print('1..%d' % (len(cases) + len(listing_cases) + 3))
 raise SystemExit(bool(bad))
