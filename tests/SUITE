@@ -64,6 +64,7 @@ tests/p3-darwin.sh                    guest      push suites-mounts
 tests/package-test.sh                 linux      push build
 tests/parity-test.sh                  linux      push build
 tests/probe-test.sh                   linux      push build
+tests/record-shim-test.sh             linux      push build
 tests/smoke-mavericks.sh              guest      push smoke census-a census-b
 tests/suite-test.sh                   linux      push build
 tests/volicon-test.sh                 guest      push suites

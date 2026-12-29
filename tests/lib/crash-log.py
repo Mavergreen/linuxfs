@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+# platform: Linux -- inspect and replay one prefix of an E1 disk-image write trace
+"""crash-log.py summary LOG | apply LOG FRESH_IMAGE NEW_COPY PREFIX
+
+Records are LFS1, a kind byte (W, F, D), three zero bytes, signed 64-bit offset,
+unsigned 64-bit length, and the written bytes. PREFIX counts whole records, from 0.
+The driver makes NEW_COPY exclusively from FRESH_IMAGE for each prefix. It will
+never open an existing copy for writing.
+"""
+import json
+import os
+import struct
+import sys
+
+HEADER = 24
+CHUNK = 1024 * 1024
+
+
+def records(path):
+    result = []
+    with open(path, 'rb') as log:
+        end = os.fstat(log.fileno()).st_size
+        while log.tell() < end:
+            h = log.read(HEADER)
+            if len(h) != HEADER or h[:4] != b'LFS1' or h[5:8] != b'\0\0\0':
+                raise ValueError('bad or incomplete log header at %d' % (log.tell() - len(h)))
+            kind = h[4:5]
+            off, size = struct.unpack('<qQ', h[8:])
+            if kind not in (b'W', b'F', b'D') or (kind == b'W' and (off < 0 or not size)) or \
+                    (kind != b'W' and (off or size)):
+                raise ValueError('invalid log record at %d' % (log.tell() - HEADER))
+            data = log.tell()
+            if size > end - data:
+                raise ValueError('incomplete write data at %d' % data)
+            result.append((kind, off, size, data))
+            log.seek(data + size)
+    return result
+
+
+def apply(logpath, base, output, prefix, entries):
+    if not 0 <= prefix <= len(entries):
+        raise ValueError('prefix %d is outside 0..%d' % (prefix, len(entries)))
+    with open(logpath, 'rb') as log:
+        source = os.open(base, os.O_RDONLY)
+        try:
+            a, b = os.fstat(log.fileno()), os.fstat(source)
+            if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino):
+                raise ValueError('the log and fresh image are the same file')
+            for kind, off, size, _ in entries[:prefix]:
+                if kind == b'W' and size > b.st_size - off:
+                    raise ValueError('write lies beyond the fresh image: %d + %d > %d' % (off, size, b.st_size))
+            fd = os.open(output, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                while True:
+                    chunk = os.read(source, CHUNK)
+                    if not chunk:
+                        break
+                    at = 0
+                    while at < len(chunk):
+                        n = os.write(fd, chunk[at:])
+                        if n <= 0:
+                            raise OSError('fresh image copy made no progress')
+                        at += n
+                if os.fstat(fd).st_size != b.st_size:
+                    raise ValueError('fresh image changed during its copy')
+                for kind, off, size, data in entries[:prefix]:
+                    if kind != b'W':
+                        continue
+                    log.seek(data)
+                    while size:
+                        chunk = log.read(min(size, CHUNK))
+                        if not chunk:
+                            raise ValueError('write data ended early')
+                        at = 0
+                        while at < len(chunk):
+                            n = os.pwrite(fd, chunk[at:], off + at)
+                            if n <= 0:
+                                raise OSError('replay image write made no progress')
+                            at += n
+                        off += len(chunk)
+                        size -= len(chunk)
+                os.fsync(fd)
+            except BaseException:
+                os.unlink(output)
+                raise
+            finally:
+                os.close(fd)
+        finally:
+            os.close(source)
+
+
+def main(argv):
+    if len(argv) == 3 and argv[1] == 'summary':
+        entries = records(argv[2])
+        print(json.dumps(dict(records=len(entries), writes=sum(k == b'W' for k, _, _, _ in entries),
+                              flushes=sum(k in (b'F', b'D') for k, _, _, _ in entries))))
+        return 0
+    if len(argv) == 6 and argv[1] == 'apply':
+        entries = records(argv[2])
+        apply(argv[2], argv[3], argv[4], int(argv[5]), entries)
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv))
+    except (OSError, ValueError) as e:
+        print('crash-log.py: %s' % e, file=sys.stderr)
+        sys.exit(1)
