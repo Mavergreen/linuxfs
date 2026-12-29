@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # platform: Linux -- privileged build container with loop mounts and /dev/fuse
-"""One E6 ext4 metadata_csum_seed maker and linuxfs read-only trial.
+"""One E6 Linux maker and linuxfs read-only trial.
 
 usage: e6-linux-csum-trial.py LKLFUSE ARTIFACT_DIR NEW_OUTPUT_DIR
 The output directory is retained on success and failure with logs and replay.sh.
+The historical filename also serves the ext3 journal variant so earlier replays work.
 """
 import errno
 import hashlib
@@ -53,14 +54,14 @@ def main(argv):
         return 2
     binary, artifact, out = map(lambda value: Path(value).resolve(), argv[1:])
     if out.exists():
-        print('E6 csum: output already exists: %s' % out, file=sys.stderr)
+        print('E6 Linux feature: output already exists: %s' % out, file=sys.stderr)
         return 2
     out.mkdir(parents=True)
     mount = out / 'mnt'
     mount.mkdir(mode=0o755)
     manifest = artifact / 'manifest.json'
     image = artifact / 'disk.img'
-    result = {'status': 'failed', 'feature': 'ext4 metadata_csum_seed',
+    result = {'status': 'failed', 'feature': None,
               'binary': str(binary), 'artifact': str(artifact),
               'source_sha256': digest(Path(__file__)), 'error': None}
     process = None
@@ -77,18 +78,29 @@ def main(argv):
         if not image.is_file() or not manifest.is_file():
             raise RuntimeError('maker image or manifest missing')
         maker = json.loads(manifest.read_text())
-        if maker.get('maker') != 'linux' or maker.get('variant') != 'ext4-metadata-csum-seed':
+        variant = maker.get('variant')
+        if maker.get('maker') != 'linux' or variant not in ('ext4-metadata-csum-seed', 'ext3-journal'):
             raise RuntimeError('wrong maker or variant')
+        result['feature'] = ('ext3 journal' if variant == 'ext3-journal'
+                             else 'ext4 metadata_csum_seed')
         result.update(binary_sha256=digest(binary), image_sha256=digest(image),
                       manifest_sha256=digest(manifest))
         run_checked(['sh', str(ROOT / 'tests/lib/e6-linux-native.sh'), str(artifact)],
                     out / 'native-before.log', 90)
         run_checked(['dumpe2fs', '-h', str(image)], out / 'dumpe2fs.log', 20)
         header = (out / 'dumpe2fs.log').read_text()
-        if not re.search(r'^Filesystem features:.*\bmetadata_csum_seed\b', header, re.M):
-            raise RuntimeError('maker feature bit missing')
-        if not re.search(r'^Checksum seed:\s+0x[0-9a-fA-F]+\s*$', header, re.M):
-            raise RuntimeError('maker checksum seed missing')
+        if variant == 'ext4-metadata-csum-seed':
+            if not re.search(r'^Filesystem features:.*\bmetadata_csum_seed\b', header, re.M):
+                raise RuntimeError('maker feature bit missing')
+            if not re.search(r'^Checksum seed:\s+0x[0-9a-fA-F]+\s*$', header, re.M):
+                raise RuntimeError('maker checksum seed missing')
+        else:
+            if not re.search(r'^Filesystem features:.*\bhas_journal\b', header, re.M):
+                raise RuntimeError('maker ext3 journal feature missing')
+            if not re.search(r'^Journal inode:\s+8\s*$', header, re.M):
+                raise RuntimeError('maker ext3 journal inode missing')
+            if re.search(r'^Filesystem features:.*\b(?:extent|64bit|metadata_csum)\b', header, re.M):
+                raise RuntimeError('maker ext3 image has ext4-only features')
 
         with (out / 'daemon.log').open('wb') as daemon_log:
             process = subprocess.Popen([str(binary), '-f', '-o', 'type=ext4,ro',
@@ -156,9 +168,9 @@ def main(argv):
         result['status'] = 'failed' if error else 'passed'
         (out / 'result.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
     if error:
-        print('E6 csum: %s; evidence retained at %s' % (error, out), file=sys.stderr)
+        print('E6 Linux feature: %s; evidence retained at %s' % (error, out), file=sys.stderr)
         return 1
-    print('E6 csum: native maker, RO linuxfs manifest, EROFS, and checker passed; evidence at %s' % out)
+    print('E6 Linux feature: native maker, RO linuxfs manifest, EROFS, and checker passed; evidence at %s' % out)
     return 0
 
 

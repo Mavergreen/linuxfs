@@ -16,10 +16,23 @@ case $variant in
     ext4-metadata-csum-seed) feature=metadata_csum_seed ;;
     ext4-inline-data) feature=inline_data ;;
     ext4-bigalloc-16k) feature=bigalloc ;;
+    ext3-journal) feature=has_journal ;;
     *) echo "E6 native: unknown variant: $variant" >&2; exit 1 ;;
 esac
-if ! dumpe2fs -h "$artifact/disk.img" 2>/dev/null | grep "^Filesystem features:.* $feature" >/dev/null; then
+if ! header=$(dumpe2fs -h "$artifact/disk.img" 2>&1); then
+    echo 'E6 native: dumpe2fs could not read maker image' >&2
+    exit 1
+fi
+if ! printf '%s\n' "$header" | grep "^Filesystem features:.* $feature" >/dev/null; then
     echo "E6 native: missing $feature feature" >&2; exit 1
+fi
+if test "$variant" = ext3-journal; then
+    if ! printf '%s\n' "$header" | grep '^Journal inode: *8$' >/dev/null; then
+        echo 'E6 native: ext3 journal inode is absent' >&2; exit 1
+    fi
+    if printf '%s\n' "$header" | grep -E '^Filesystem features:.* (extent|64bit|metadata_csum)( |$)' >/dev/null; then
+        echo 'E6 native: ext3 fixture has ext4-only features' >&2; exit 1
+    fi
 fi
 if test "$variant" = ext4-bigalloc-16k; then
     if ! dumpe2fs -h "$artifact/disk.img" 2>/dev/null | grep '^Cluster size: *16384$' >/dev/null; then

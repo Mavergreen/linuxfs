@@ -9,6 +9,7 @@ isolated `linuxfs-e6-maker-work` Docker volume. Mount runs were admitted by
 | ext4 `metadata_csum_seed` | Read-only mount and `e2fsck -fn` clean; manifest readback passed | Pinned linuxfs read-only mount matched manifest; a new-file write gave EROFS; image hash and `e2fsck -fn` clean | RW clone/return-to-maker check, 10.9 guest and full feature matrix |
 | ext4 `inline_data` | Read-only mount and `e2fsck -fn` clean; manifest readback passed | Read-only mount: manifest readback passed, write refused. Default mount: one write on a clone survived native remount; `e2fsck -fn` clean | More seeds, 10.9 guest, full E6 acceptance |
 | ext4 `bigalloc`, 16 KiB clusters | Read-only mount and `e2fsck -fn` clean; manifest readback passed | Read-only mount: manifest readback passed, write refused. Default mount: one write on a clone survived native remount; `e2fsck -fn` clean | More cluster sizes, 10.9 guest, full E6 acceptance |
+| ext3 `has_journal`, inode 8 | Native read-only mount, maker manifest and `e2fsck -fn` clean | Pinned linuxfs ext4 driver read-only mounted the ext3 image, matched manifest, refused new-file write with EROFS; image unchanged, checker clean | Journal replay/write test, current build, 10.9 guest, full matrix |
 
 The linuxfs trial used `/shared/e1-bdcc838/lklfuse` from the read-only
 `linuxfs-gate0-work` volume. Its SHA-256 was
@@ -65,6 +66,40 @@ After the shared native checker changed, `big-job --cpus 1 --minutes 6` ran
 exit 0 across the existing maker, inline-data and bigalloc controls.
 This is one pinned RO fixture trial, not a current-build or eight-filesystem
 feature-matrix result.
+
+## Ext3 journal variant
+
+The ext3 maker variant runs `mkfs.ext3 -q -F -d SOURCE disk.img` on a
+128 MiB image with the same manifest fields as the ext4 fixtures. Native
+`dumpe2fs -h` printed `has_journal`, `Journal inode: 8`, and no ext4-only
+`extent`, `64bit`, or `metadata_csum` feature. Native `mount -o loop,ro`
+matched the file set, bytes, times, and xattrs in the maker manifest;
+`LC_ALL=C e2fsck -fn` exited zero with no unresolved prompt before and
+after. The exact focused command was:
+
+```sh
+/Users/schmonz/Documents/code/trees/mavergreen-shipyard/.superpowers/tools/big-job --cpus 1 --minutes 6 --name 'E6: ext3 journal impostor controls' -- docker run --rm --privileged --device /dev/fuse --security-opt apparmor=unconfined -v linuxfs-e6-ext3-work:/work -v linuxfs-gate0-work:/shared:ro -v /Users/schmonz/.paseo/worktrees/2arw6mld/suite-e6-ext3-journal:/src:ro -e TMPDIR=/work linuxfs-gate0-host sh /src/tests/e6-linux-ext3-mount-test.sh /shared/e1-bdcc838/lklfuse /work/e6-ext3-v3
+```
+
+It printed `ok 1` through `ok 4`, `1..4`, exit 0. Substituting an ext2
+image was refused for missing `has_journal`; substituting an ext4 image
+whose journal bit was present was refused for ext4-only features. The pinned
+`lklfuse` binary (SHA-256
+`fcb4071889e950e36fe04c8563c0d3a03133df13d765c7f619b5a0d4ee1d61c9`)
+used `type=ext4,ro` to read the ext3 on-disk image; independent manifest
+readback passed, a new-file write returned EROFS, image SHA-256 stayed
+`dad22d665dc008e42c6e7ec9c5f839b9feb9532a6b363b1f68df288595710895`,
+and post-FUSE checker was clean. The result records trial source SHA-256
+`8b6fbe6723ec30b0a325f005370f333f8d8bfa96c00536cb3c997659d776c3a4`.
+The retained logs, result, artifact and replay script are in
+`linuxfs-e6-ext3-work:/work/e6-ext3-v3`; replay itself was run green under
+`big-job --cpus 1 --minutes 4` into `real-trial/replay.P7iAeO`.
+
+The shared csum trial still passed `1..4` on this source after adding the
+ext3 variant, and `tests/e6-linux-maker-test.sh` passed `1..11` for the
+older maker variants under `big-job`. This is one pinned RO variant check;
+journal replay, read-write return-to-maker, current-build, guest and full
+feature-matrix acceptance remain OPEN.
 
 ## Observed commands and output
 

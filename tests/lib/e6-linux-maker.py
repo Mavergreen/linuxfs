@@ -20,6 +20,7 @@ VARIANTS = {
     "inline_data": ("ext4-inline-data", "inline_data", {"payload/tiny.txt": b"tiny-inline-file"}, (), 64),
     "bigalloc": ("ext4-bigalloc-16k", "bigalloc", {"payload/probe.txt": b"bigalloc-probe"},
                  ("-C", "16384"), 128),
+    "ext3_journal": ("ext3-journal", "has_journal", CONTENTS, (), 128),
 }
 
 
@@ -65,8 +66,12 @@ def main():
         image = tmp / "disk.img"
         with image.open("wb") as f:
             f.truncate(size_mib * 1024 * 1024)
-        subprocess.run(["mkfs.ext4", "-q", "-F", "-O", mkfs_feature,
-                        *mkfs_extra, "-d", str(source), str(image)], check=True)
+        if args.variant == "ext3_journal":
+            command = ["mkfs.ext3", "-q", "-F", "-d", str(source), str(image)]
+        else:
+            command = ["mkfs.ext4", "-q", "-F", "-O", mkfs_feature,
+                       *mkfs_extra, "-d", str(source), str(image)]
+        subprocess.run(command, check=True)
         (tmp / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
         tmp.rename(artifact)
     print(artifact)
