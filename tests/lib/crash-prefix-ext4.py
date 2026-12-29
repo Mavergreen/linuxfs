@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# platform: Linux -- first E1 prefix oracle: independent ext4 journal replay, checker and content reader
+# platform: host-agnostic -- first E1 prefix oracle uses Linux ext4 tools at runtime
 """crash-prefix-ext4.py FRESH_IMAGE WRITE_LOG CHECKPOINTS [--limit COUNT]
 
 Replays every prefix into disposable copies. --limit is an explicitly focused

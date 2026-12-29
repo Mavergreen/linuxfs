@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# platform: Linux -- inspect and replay one prefix of an E1 disk-image write trace
+# platform: host-agnostic -- inspect and replay one prefix of an E1 disk-image write trace
 """crash-log.py summary LOG | apply LOG FRESH_IMAGE NEW_COPY PREFIX
 
 Records are LFS1, a kind byte (W, F, D, A), three zero bytes, signed 64-bit

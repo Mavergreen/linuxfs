@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# platform: Linux FUSE -- seedable E1 workload with acknowledged durability checkpoints
+# platform: host-agnostic -- seedable E1 workload with acknowledged durability checkpoints
 """crash-workload.py MOUNT TRACE CHECKPOINTS SEED
 
 CHECKPOINTS is written outside the mounted image. Each checkpoint names the

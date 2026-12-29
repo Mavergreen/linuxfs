@@ -362,7 +362,6 @@ jobs:
           LINUX_HOST_FUSE: ${{ startsWith(matrix.part, 'mutants-lkl') && '1' || '0' }}
         run: |
           set -eu
-          # A baseline test and another mutant's LKL rebuild share this base output: keep the kernel shard serial.
           case $PART in mutants-lkl*) lkl=/work/lkl/out; at_once=1 ;; *) lkl=; at_once=3 ;; esac
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh env LINUXFS_MUTANT_LOGS="$RUNNER_TEMP/suite-evidence/mutant-logs" LINUXFS_MUTANT_LKL="$lkl" \
             python3 tests/lib/mutants.py job "$PART" "$RUNNER_TEMP/suite-evidence" /work/mutants-scratch "$at_once"

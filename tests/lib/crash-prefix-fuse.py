@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# platform: Linux FUSE -- replay E1 cut images through LKL and an independent native checker
+# platform: host-agnostic -- replay E1 cut images through LKL and an independent native checker
 """crash-prefix-fuse.py FS FRESH_IMAGE WRITE_LOG CHECKPOINTS LKLFUSE [--limit COUNT]
 
 Every crash prefix is remounted and checked against acknowledged names and
