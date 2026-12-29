@@ -15,10 +15,20 @@ PY
 case $variant in
     ext4-metadata-csum-seed) feature=metadata_csum_seed ;;
     ext4-inline-data) feature=inline_data ;;
+    ext4-bigalloc-16k) feature=bigalloc ;;
     *) echo "E6 native: unknown variant: $variant" >&2; exit 1 ;;
 esac
 if ! dumpe2fs -h "$artifact/disk.img" 2>/dev/null | grep "^Filesystem features:.* $feature" >/dev/null; then
     echo "E6 native: missing $feature feature" >&2; exit 1
+fi
+if test "$variant" = ext4-bigalloc-16k; then
+    if ! dumpe2fs -h "$artifact/disk.img" 2>/dev/null | grep '^Cluster size: *16384$' >/dev/null; then
+        echo "E6 native: wrong bigalloc cluster size" >&2; exit 1
+    fi
+    inode=$(debugfs -R 'stat /payload/probe.txt' "$artifact/disk.img" 2>&1)
+    printf '%s\n' "$inode" | grep 'Blockcount: 32' >/dev/null || {
+        echo "E6 native: probe file did not allocate one 16 KiB cluster" >&2; exit 1;
+    }
 fi
 if test "$variant" = ext4-inline-data; then
     inode=$(debugfs -R 'stat /payload/tiny.txt' "$artifact/disk.img" 2>&1)
