@@ -221,6 +221,38 @@ if post2038:
         import shutil
         shutil.rmtree(control); shutil.rmtree(volume)
 
+pre1970 = [fn for name, fn, when in m.ROWS if name == 'atime and mtime in 1969']
+check('1969 atime and mtime is an E5 parity row', len(pre1970) == 1)
+if pre1970:
+    control = tempfile.mkdtemp(prefix='metadata-1969-control.')
+    volume = tempfile.mkdtemp(prefix='metadata-1969-volume.')
+    old_rows, old_stat = m.ROWS, os.stat
+    try:
+        m.ROWS = [('atime and mtime in 1969', pre1970[0], None)]
+        class ClampedTime(object):
+            def __init__(self, actual):
+                self.actual = actual
+            def __getattr__(self, name):
+                if name == 'st_mtime':
+                    return 0.0
+                return getattr(self.actual, name)
+        def epoch_clamped_stat(path):
+            actual = old_stat(path)
+            return ClampedTime(actual) if path.startswith(volume + '/') else actual
+        m.os.stat = epoch_clamped_stat
+        out, sys.stdout = sys.stdout, StringIO()
+        try:
+            rc = m.main([control, volume, '/dev/null', 'ext4'])
+            said = sys.stdout.getvalue()
+        finally:
+            sys.stdout = out
+        check('silent 1969 mtime clamp makes parity red', rc == 1 and
+              'not ok 1 - ext4: atime and mtime in 1969' in said)
+    finally:
+        m.ROWS, m.os.stat = old_rows, old_stat
+        import shutil
+        shutil.rmtree(control); shutil.rmtree(volume)
+
 many = [fn for name, fn, when in m.ROWS if name == '32 xattrs on one file, then remove half']
 if many:
     scratch = tempfile.mkdtemp(prefix='metadata-many.')

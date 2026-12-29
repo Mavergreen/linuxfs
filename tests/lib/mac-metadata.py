@@ -856,6 +856,17 @@ def _(d, s):
     return '%s, atime %.9f, mtime %.9f' % (changed, got.st_atime, got.st_mtime)
 
 
+# E5 item 19: exercise 1969 times with fractional seconds on one fresh file.
+# Local 10.9.5 HFS+ was measured; CI guest and mounted volumes remain UNVERIFIED.
+@row('atime and mtime in 1969')
+def _(d, s):
+    f = d + '/f'
+    write(f)
+    changed = attempt(os.utime, f, (-86400.125, -86399.375))
+    got = os.stat(f)
+    return '%s, atime %.9f, mtime %.9f' % (changed, got.st_atime, got.st_mtime)
+
+
 @row('.DS_Store and ._ files made and listed')
 def _(d, s):
     return '%s, %s, %s' % (attempt(write, d + '/.DS_Store'), attempt(write, d + '/._x'), sorted(os.listdir(d)))
