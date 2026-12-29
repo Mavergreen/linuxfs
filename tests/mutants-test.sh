@@ -48,6 +48,10 @@ seen() { one "$1"; [ $rc = 0 ] && grep -q "^ok - $1: .*$2" "$T/out"; _o=$?; ok $
 unseen() { one "$1"; [ $rc = 1 ] && grep -q "$2" "$T/out" && ! grep -q '^ok' "$T/out"; _o=$?; ok $_o "$3"; [ $_o = 0 ] || sed "s/^/#   exit $rc: /" "$T/out"; }
 t=tests/tap-test.sh
 mutant seen $t "one is one" one=1 one=9; seen seen 'red - one is one' "a mutant whose named check fails, and passes without it, is seen"
+"$PY" "$R/tests/lib/mutants.py" one seen "$R/mutants-scratch" > "$T/in-tree" 2>&1
+[ $? = 0 ] && grep -q '^ok - seen:' "$T/in-tree" &&
+  [ ! -e "$R/mutants-scratch/unchanged-tap-test.sh/mutants-scratch" ];
+ok $? "a guest's scratch inside the source tree is not copied into itself"
 mutant green $t "three is three" three=3 three=9; unseen green 'stayed green .*three is three' "one that stays green is not"
 mutant crash $t "three is three" two=2 two=9; unseen crash 'ended (3) without the check' "nor one whose test dies before the check"
 mutant other $t "two is two" one=1 one=9; unseen other 'stayed green' "nor one that turns only another check red"

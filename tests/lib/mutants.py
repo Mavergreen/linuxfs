@@ -179,7 +179,14 @@ def apply(diff, top, name, back=False):
 def tree(m, to, fault):
     if os.path.isdir(to):
         shutil.rmtree(to)
-    shutil.copytree(m.root, to, symlinks=True, ignore=lambda d, names: ['.git', '.superpowers', '.claude'] if d == m.root else [])
+    scratch = os.path.dirname(os.path.abspath(to))
+    root = os.path.abspath(m.root)
+    if scratch == root:
+        raise SystemExit('mutant scratch cannot be the repository root')
+    def ignore(d, names):
+        skipped = ['.git', '.superpowers', '.claude'] if os.path.abspath(d) == root else []
+        return skipped + [n for n in names if os.path.abspath(os.path.join(d, n)) == scratch]
+    shutil.copytree(m.root, to, symlinks=True, ignore=ignore)
     if fault and os.path.isfile(m.tree):
         apply(m.tree, to, m.name)
     return to
