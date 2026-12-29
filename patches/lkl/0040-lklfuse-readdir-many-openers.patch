@@ -24,7 +24,7 @@ Patch 0018 made the second listing of a handle start over; this replaces that re
 + * reader is in the middle of goes on where it was and misses or repeats nothing that was there all along.
 + *
 + * The filesystem's own offsets would not do: APFS's is a count of the names before, and NTFS's a place in a B-tree node,
-+ * and both shift when another name comes or goes. libfuse holds a lock per handle around readdir.
++ * and both shift when another name comes or goes. Directory handle updates need serialized callbacks.
 + */
 +struct lklfuse_dirent {
 +	unsigned int num;	/* its number, from 1 */
@@ -94,7 +94,7 @@ Patch 0018 made the second listing of a handle start over; this replaces that re
 + * The whole directory FD as one getdents64 writes it, into *RAW (malloc'd): its length, or a negative LKL errno. One
 + * call, because Linux keeps a directory from changing for as long as a call lasts and no longer; so a buffer too small
 + * is thrown away, not added to. The call after it, which finds the end, could give a name again if one came between the
-+ * two (lklfuse serves one request at a time, so none does today); lklfuse_dir_refresh takes each name once.
++ * two if the directory changes; lklfuse_dir_refresh takes each name once before assigning stable cookies.
   */
 +static long lklfuse_dir_read(int fd, char **raw)
 +{
