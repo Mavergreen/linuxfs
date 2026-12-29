@@ -188,11 +188,13 @@ print('%s %d - gate summary requires every filesystem, full time and count' %
       ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 10))
 bad += not good
 gate_script = module.parent.parent / 'hostile-mount-gate-linux.sh'
-short_env = dict(os.environ, HOSTILE_MOUNT_GATE_SECONDS='1')
+guard_env = dict(os.environ)
+guard_env.pop('HOSTILE_MOUNT_GATE_DIAGNOSTIC', None)
+short_env = dict(guard_env, HOSTILE_MOUNT_GATE_SECONDS='1')
 early = subprocess.run(['sh', str(gate_script)], env=short_env,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 zero = subprocess.run(['sh', str(gate_script)],
-                      env=dict(os.environ, HOSTILE_MOUNT_GATE_SECONDS='0'),
+                      env=dict(guard_env, HOSTILE_MOUNT_GATE_SECONDS='0'),
                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 good = (early.returncode == 1 and b'shorter than 3600' in early.stderr and
         zero.returncode == 2 and b'duration must be positive' in zero.stderr)
