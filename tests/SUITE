@@ -53,6 +53,7 @@ tests/lklfuse-ops-darwin.sh           guest      push suites
 tests/lklfuse-sigterm-darwin.sh       guest      push suites
 tests/login-lock-darwin.sh            guest      push suites
 tests/mac-metadata.sh                  hand E5 Mac metadata rows are red on the current code; disposable guest job and documented differences are pending
+tests/mac-metadata-oracle-test.sh      guest      push suites
 tests/media-darwin-test.sh            guest      push suites
 tests/media-formatter-test.sh         linux      push build
 tests/media-test.sh                   linux      push build

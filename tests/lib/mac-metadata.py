@@ -4,13 +4,11 @@
 
 One Mac metadata operation per row, run in CONTROL (a folder on HFS+) and in VOLUME (a folder on the volume under test).
 A row passes when VOLUME does what HFS+ does, or exactly what TABLE says of COLUMN, and then only when that is an error
-the user sees: a table line that shows none is refused unless its WHY begins "silent: " (the maintainer's to allow, and
-printed on every run), and so is a line nothing used. A move that deletes its source
+the user sees: a table line that shows none is refused, and so is a line nothing used. A move that deletes its source
 without storing all of it fails whatever TABLE says. It needs only the two folders; --finder also drives the login
 session's Finder; --fill fills VOLUME (under 512 MB) for
 the full-disk rows, whose standard is not HFS+ but that nothing is lost. --show prints every result.
---apple is a folder on Mac OS X's own driver for the same kind of disk (FAT, exFAT), which keeps no modes and says nothing:
-doing what that does passes too.
+--apple is a folder on Mac OS X's own driver for the same kind of disk (FAT, exFAT), reported for comparison on failures.
 TABLE's lines: COLUMN[,COLUMN...] | ROW | RESULT | WHY
 """
 import ctypes, errno, hashlib, os, re, shutil, stat, struct, subprocess, sys, tempfile
@@ -526,7 +524,7 @@ def copied(how, s, d, name='f', make=forked, kept=KEPT):
     there = os.path.lexists(a)
     lost = lacks(b, want) if os.path.lexists(b) else ['everything']
     got = 'all of it' if not lost else 'nothing there' if lost == ['everything'] else 'without ' + ', '.join(lost)
-    if not there and set(lost) - set(['mode', 'flags']):
+    if not there and lost:
         return 'DESTROYED: %s, source gone, copy: %s' % (said, got)
     return '%s, source %s, copy: %s' % (said, 'kept' if there else 'gone', got)
 
@@ -596,7 +594,7 @@ def fill(d, leave):
 
 
 # platform: 10.9's mv to a full HFS+ volume exits 0, says nothing and deletes the source, the fork unwritten: not the standard here
-FULL = 'refused, source kept'
+FULL = 'visible refusal, source kept, no partial destination'
 
 
 def full_row(how):
@@ -604,7 +602,7 @@ def full_row(how):
     def r(d, s):
         fill(d, 400000)
         r = copied(how, s, d, make=lambda f: forked(f, 3000000))
-        return FULL if 'source kept' in r and not r.startswith('exit 0,') else r
+        return FULL if re.match(r'^exit [1-9][0-9]*, says "[^"]+", source kept, copy: nothing there$', r) else r
 
 
 for _n in ('mv', 'cp', 'cp -p', 'ditto', 'NSFileManager move', 'File Manager move', 'Finder copy', 'Finder move'):
@@ -784,7 +782,7 @@ def result(fn, vol, scratch):
         clean(s)
 
 
-SEEN = re.compile(r'\bE(?!NOATTR)[A-Z]{3,}\b|exit [1-9]')
+SEEN = re.compile(r'\bE(?!NOATTR)[A-Z]{3,}\b|exit [1-9]|says "[^"]+"')
 
 
 def table(path, column):
@@ -792,12 +790,10 @@ def table(path, column):
     for n, l in enumerate(open(path), 1):
         if l.strip() and not l.startswith('#'):
             cols, name, want, why = [x.strip() for x in l.split(' | ')]
-            if want.startswith('DESTROYED') or bool(SEEN.search(want)) == why.startswith('silent: '):
-                raise SystemExit('%s:%d: shows the user no error, and WHY must say "silent: " of that alone: %s' % (path, n, want))
+            if want.startswith('DESTROYED') or why.startswith('silent: ') or not SEEN.search(want):
+                raise SystemExit('%s:%d: an allowed difference must be a visible refusal, never destructive: %s' % (path, n, want))
             if column in cols.split(','):
                 lines[name] = want
-                if why.startswith('silent: '):
-                    print('# SILENT DIFFERENCE, %s: %s: %s (%s)' % (column, name, want, why[8:]))
     return lines
 
 
@@ -817,12 +813,12 @@ def main(argv):
             hfs, got, said = FULL if when and 'fill' in when else result(fn, control, scratch), result(fn, volume, scratch), differs.pop(name, None)
             ok = not got.startswith(('DESTROYED', 'row stopped')) and (got == hfs if said is None else got == said and got != hfs)
             how = '' if said is None or not ok else ' (differs, and says so)'
-            if not ok and said is None and apple and not got.startswith(('DESTROYED', 'row stopped')) and got == result(fn, apple[0], scratch):
-                ok, how = True, " (as Mac OS X's own driver)"
             failed += not ok
             print('%s %d - %s: %s%s' % ('ok' if ok else 'not ok', n, column, name, how))
             if not ok or '--show' in opts:
                 print('#   HFS+:   %s\n#   volume: %s' % (hfs, got) + ('' if said is None or ok else '\n#   table:  %s' % said))
+                if not ok and apple:
+                    print('#   native: %s' % result(fn, apple[0], scratch))
             sys.stdout.flush()
     finally:
         shutil.rmtree(scratch)

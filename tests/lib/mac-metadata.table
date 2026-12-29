@@ -1,16 +1,15 @@
 # Where a linuxfs volume does not do what HFS+ does: COLUMN[,COLUMN...] | ROW | RESULT | WHY
-# tests/lib/mac-metadata.py refuses a RESULT that shows the user no error (unless WHY begins "silent: "), a line nothing used,
+# tests/lib/mac-metadata.py refuses a RESULT that shows the user no visible error, a line nothing used,
 # and a result HFS+ gives too.
 ext4,btrfs,xfs,f2fs,ntfs,apfs | mv of a forked file with a name of 255 bytes | exit 1, says "mv: B/n*: unable to move extended attributes and ACL from A/n*: File name too long", source kept, copy: without fork, big xattr | the fork is ._NAME's, and there is no room for the two bytes
 exfat | mv of a forked file with a name of 255 bytes | exit 1, says "mv: B/n*: unable to move extended attributes and ACL from A/n*: File name too long", source kept, copy: without fork, FinderInfo, small xattr, big xattr, mode | as above, and so is every attribute
 vfat | mv of a forked file with a name of 255 bytes | exit 1, says "mv: B/n*: unable to move extended attributes and ACL from A/n*: Operation not permitted", source kept, copy: without fork, FinderInfo, small xattr, big xattr, mode | the same
-ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | mv of a setuid program to the volume | exit 0, says "mv: B/f: set mode (was: 04755): Permission denied", source gone, copy: without mode | silent: mv prints the refusal, but its exit code says all is well; the copy cannot run as root anywhere (DETAILS, "Ownership")
+# Release blocker: previous table expectation (UNVERIFIED in this session): mv exits 0 after losing mode and source; no allowance.
 ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | cp -p of a setuid program to the volume | exit 1, says "cp: chmod: B/f: Permission denied", source kept, copy: without mode | setuid
 ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | cp -pR of a setuid program to the volume | exit 1, says "cp: chmod: B/f: Permission denied", source kept, copy: without mode | setuid
 ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | tar of a setuid program to the volume | exit 1, says "f: Can't set permissions to 04755", source kept, copy: without mode | setuid
 ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | rsync -aE of a setuid program to the volume | exit 23, says "rsync: failed to set permissions on "B/.f.*": Permission denied (13)", source kept, copy: without mode | setuid
-ext4,btrfs,xfs,f2fs,ntfs,apfs | Finder copy of a setuid program to the volume | exit 0, source kept, copy: without mode | silent: chmod is refused, and 10.9's Finder says nothing of it; the copy cannot run as root anywhere (DETAILS, "Ownership")
-ext4,btrfs,xfs,f2fs,ntfs,apfs | Finder move of a setuid program to the volume | exit 0, source kept, copy: without mode | silent: chmod is refused, and 10.9's Finder says nothing of it; the copy cannot run as root anywhere (DETAILS, "Ownership")
+# Release blocker: previous table expectation (UNVERIFIED in this session): Finder copy and move lose mode silently; no allowance.
 ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | chmod 4755 on a file | EACCES, mode kept but for 4000 | setuid
 ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | chmod 2755 on a file | EACCES, mode kept but for 2000 | setgid
 ext4,btrfs,xfs,f2fs,ntfs,apfs | chmod 6711 on a file | EACCES, mode kept but for 6000 | both

@@ -46,6 +46,7 @@ tests/listing-linux.sh                 build           1 278
 tests/listing-rewind-linux.sh          build           1 17
 tests/listing-unit-test.sh             build           1 3
 tests/login-lock-darwin.sh            suites          1 3
+tests/mac-metadata-oracle-test.sh     suites          1 4
 tests/media-darwin-test.sh            suites          1 8
 tests/media-formatter-test.sh         build           1 194
 tests/media-test.sh                   build           1 60
