@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -48,6 +49,17 @@ int main(int argc, char **argv)
 	long result;
 	if (argc != 4 || (image = open(argv[2], O_RDWR)) < 0 ||
 	    (other = open(argv[3], O_RDWR)) < 0) return 2;
+	if (!strcmp(argv[1], "armed-write")) {
+		const char *arm = getenv("LINUXFS_FAULT_ARM");
+		int mark;
+		if (!arm || pwrite(image, "abcd", 4, 8) != 4) return 11;
+		mark = open(arm, O_WRONLY | O_CREAT | O_EXCL, 0600);
+		if (mark < 0 || close(mark)) return 12;
+		errno = 0;
+		result = pwrite(image, "abcd", 4, 16);
+		printf("%ld %d\n", result, result < 0 ? errno : 0);
+		return close(image) || close(other);
+	}
 	if (!strcmp(argv[1], "threads-read")) {
 		pthread_t threads[8];
 		int failed = 0;
@@ -75,6 +87,17 @@ int main(int argc, char **argv)
 		}
 		if (waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status) != 125)
 			return 5;
+		return close(image) || close(other);
+	}
+	if (!strcmp(argv[1], "read-control")) {
+		unsigned char bytes[4];
+		ssize_t got;
+		for (i = 0; i < 2; ++i) {
+			errno = 0;
+			got = pread(image, bytes, sizeof bytes, 0);
+			printf("%zd %d %d\n", got, got < 0 ? errno : 0,
+			       got > 0 ? bytes[0] : -1);
+		}
 		return close(image) || close(other);
 	}
 	if (call(argv[1], other, 0) < 0) return 3;

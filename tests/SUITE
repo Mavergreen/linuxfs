@@ -34,6 +34,8 @@ tests/fetch-lkl-test.sh               linux      push build
 tests/fault-mounted-linux.sh           hand E3 mounted diagnostic only; full Nth-call sweep and data oracle pending
 tests/fault-mounted-test.sh            linux-fuse push build
 tests/fault-shim-test.sh               linux      push build
+tests/fault-sweep-ext4-linux.sh         hand E3 bounded ext4 Nth-call diagnostic; other filesystems, actions and delays pending
+tests/fault-workload-test.sh            linux      push build
 tests/formatters-test.sh              linux      push build suites
 tests/fs-test.sh                      guest      push suites
 tests/fsmodel-oracle-test.sh           linux      push build

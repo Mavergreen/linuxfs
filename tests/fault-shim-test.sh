@@ -111,4 +111,42 @@ grep -qx 'one of eight reads failed with EIO' "$T/threads.out"
 python3 "$ROOT/tests/lib/fault-log.py" verify "$T/threads.log" read 1 eio EIO
 [ "$(wc -l < "$T/threads.log")" -eq 8 ]
 echo 'ok 12 - concurrent first use gives eight ordered calls and one injection'
-echo '1..12'
+
+LINUXFS_FAULT_IMAGE="$T/image" LINUXFS_FAULT_LOG="$T/armed.log" \
+  LINUXFS_FAULT_OP=write LINUXFS_FAULT_N=1 LINUXFS_FAULT_ACTION=eio \
+  LINUXFS_FAULT_ARM="$T/arm" LD_PRELOAD="$T/fault.so" \
+  "$T/fixture" armed-write "$T/image" "$T/other" > "$T/armed.out"
+printf '%s\n' '-1 5' > "$T/armed.want"
+diff -u "$T/armed.want" "$T/armed.out"
+python3 "$ROOT/tests/lib/fault-log.py" verify "$T/armed.log" write 1 eio EIO
+echo 'ok 13 - calls before arming do not consume the first workload ordinal'
+
+LINUXFS_FAULT_IMAGE="$T/image" LINUXFS_FAULT_LOG="$T/detail-fault.log" \
+  LINUXFS_FAULT_DETAIL_LOG="$T/detail.log" LINUXFS_FAULT_OP=read \
+  LINUXFS_FAULT_N=1 LINUXFS_FAULT_ACTION=eio LD_PRELOAD="$T/fault.so" \
+  "$T/fixture" read "$T/image" "$T/other" > "$T/detail.out"
+printf '%s\n' '-1 5' '4 0' > "$T/detail.want"
+diff -u "$T/detail.want" "$T/detail.out"
+printf '%s\n' '1 read 0 4 -1 5' '2 read 0 4 4 0' > "$T/detail-lines.want"
+diff -u "$T/detail-lines.want" "$T/detail.log"
+python3 "$ROOT/tests/lib/fault-log.py" verify "$T/detail-fault.log" read 1 eio EIO
+echo 'ok 14 - read detail records the failed span and its successful retry'
+for control in sticky poison; do
+  LINUXFS_FAULT_IMAGE="$T/image" LINUXFS_FAULT_LOG="$T/control-$control-fault.log" \
+    LINUXFS_FAULT_DETAIL_LOG="$T/control-$control-detail.log" \
+    LINUXFS_FAULT_OP=read LINUXFS_FAULT_N=1 LINUXFS_FAULT_ACTION=eio \
+    LINUXFS_FAULT_READ_CONTROL="$control" LD_PRELOAD="$T/fault.so" \
+    "$T/fixture" read-control "$T/image" "$T/other" > "$T/control-$control.out"
+done
+printf '%s\n' '-1 5 -1' '-1 5 -1' > "$T/control-sticky.want"
+printf '%s\n' '-1 5 -1' '4 0 165' > "$T/control-poison.want"
+diff -u "$T/control-sticky.want" "$T/control-sticky.out"
+diff -u "$T/control-poison.want" "$T/control-poison.out"
+grep -qx '2 read CONTROL_EIO' "$T/control-sticky-fault.log"
+grep -qx '2 read CONTROL_POISON' "$T/control-poison-fault.log"
+for control in sticky poison; do
+  python3 "$ROOT/tests/lib/fault-log.py" verify-control "$T/control-$control-fault.log" \
+    "$T/control-$control-detail.log" 1 "$control"
+done
+echo 'ok 15 - sticky and poison controls alter a retry of the same image span'
+echo '1..15'

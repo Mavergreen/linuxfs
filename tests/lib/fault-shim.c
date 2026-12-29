@@ -18,8 +18,11 @@ static dev_t image_dev;
 static ino_t image_ino;
 static pid_t owner;
 static unsigned long long ordinal, wanted;
-static int logfd = -1;
-static const char *logpath, *op, *action;
+static int logfd = -1, detailfd = -1;
+static const char *logpath, *detailpath, *op, *action, *armpath, *readcontrol;
+static off_t selected_read_offset;
+static size_t selected_read_length;
+static int selected_read_span;
 
 static void fatal(const char *why)
 {
@@ -37,19 +40,31 @@ __attribute__((constructor)) static void configure(void)
 	char *end;
 	struct stat st, log;
 	if (!image && !getenv("LINUXFS_FAULT_LOG") && !getenv("LINUXFS_FAULT_OP") &&
-	    !n && !getenv("LINUXFS_FAULT_ACTION")) return;
+	    !n && !getenv("LINUXFS_FAULT_ACTION") && !getenv("LINUXFS_FAULT_ARM") &&
+	    !getenv("LINUXFS_FAULT_READ_CONTROL") &&
+	    !getenv("LINUXFS_FAULT_DETAIL_LOG")) return;
 	op = getenv("LINUXFS_FAULT_OP");
 	action = getenv("LINUXFS_FAULT_ACTION");
 	logpath = getenv("LINUXFS_FAULT_LOG");
+	detailpath = getenv("LINUXFS_FAULT_DETAIL_LOG");
+	armpath = getenv("LINUXFS_FAULT_ARM");
+	readcontrol = getenv("LINUXFS_FAULT_READ_CONTROL");
 	if (!image || !*image || !logpath || !*logpath || !op || !action || !n || !*n ||
 	    (strcmp(op, "read") && strcmp(op, "write") && strcmp(op, "flush")) ||
 	    (strcmp(action, "eio") && strcmp(action, "enospc") && strcmp(action, "short")) ||
 	    (!strcmp(action, "short") && strcmp(op, "write")))
 		fatal("incomplete or invalid configuration");
+	if (readcontrol && ((strcmp(readcontrol, "sticky") && strcmp(readcontrol, "poison")) ||
+	                    strcmp(op, "read") || strcmp(action, "eio")))
+		fatal("invalid read control");
 	errno = 0;
 	wanted = strtoull(n, &end, 10);
 	if (errno || *end || !wanted || stat(image, &st) || !S_ISREG(st.st_mode))
 		fatal("invalid ordinal or image");
+	if (armpath && (!*armpath || *armpath != '/' || !access(armpath, F_OK)))
+		fatal("invalid or stale arm marker");
+	if (detailpath && (!*detailpath || !strcmp(detailpath, logpath)))
+		fatal("invalid detail log path");
 	if (!stat(logpath, &log) && st.st_dev == log.st_dev && st.st_ino == log.st_ino)
 		fatal("log is the image");
 	image_dev = st.st_dev;
@@ -60,6 +75,10 @@ __attribute__((constructor)) static void configure(void)
 static int watched(int fd)
 {
 	struct stat st;
+	if (armpath && access(armpath, F_OK)) {
+		if (errno != ENOENT) fatal("cannot inspect arm marker");
+		return 0;
+	}
 	if (!op || fstat(fd, &st)) return 0;
 	if (st.st_dev != image_dev || st.st_ino != image_ino) return 0;
 	if (getpid() != owner) fatal("target call in a forked child");
@@ -92,6 +111,34 @@ static void note(const char *which, const char *effect)
 	}
 }
 
+/* An optional post-call trace lets the oracle distinguish a successful retry
+ * of the failed span from a different read. The fault selection log stays
+ * separate and is always written before the call. */
+static void detail_read(off_t off, size_t length, ssize_t result, int error)
+{
+	char line[160];
+	const char *p;
+	size_t left;
+	int n;
+	if (!detailpath) return;
+	if (detailfd < 0) {
+		detailfd = open(detailpath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+		if (detailfd < 0) fatal("cannot open exclusive detail log");
+	}
+	n = snprintf(line, sizeof line, "%llu read %lld %zu %zd %d\n", ordinal,
+	             (long long)off, length, result, result < 0 ? error : 0);
+	if (n <= 0 || (size_t)n >= sizeof line) fatal("detail log line too long");
+	p = line;
+	left = (size_t)n;
+	while (left) {
+		ssize_t wrote = write(detailfd, p, left);
+		if (wrote < 0 && errno == EINTR) continue;
+		if (wrote <= 0) fatal("cannot write complete detail log");
+		p += wrote;
+		left -= (size_t)wrote;
+	}
+}
+
 static int choose(const char *which, size_t length)
 {
 	int inject;
@@ -108,6 +155,31 @@ static int choose(const char *which, size_t length)
 	return 1;
 }
 
+/* Controls are explicit extra injections for a live negative, never a normal
+ * Nth-call trial. The selection log identifies each controlled retry. */
+static int choose_read(off_t off, size_t length)
+{
+	int selected, same_span;
+	if (!readcontrol) return choose("read", length);
+	if (ordinal == ULLONG_MAX) fatal("fault ordinal overflow");
+	++ordinal;
+	selected = ordinal == wanted;
+	if (selected) {
+		selected_read_offset = off;
+		selected_read_length = length;
+		selected_read_span = 1;
+	}
+	same_span = selected_read_span && !selected &&
+	            off == selected_read_offset && length == selected_read_length;
+	note("read", selected ? "EIO" : same_span ?
+	     !strcmp(readcontrol, "sticky") ? "CONTROL_EIO" : "CONTROL_POISON" : "NO_FAULT");
+	if (selected || (same_span && !strcmp(readcontrol, "sticky"))) {
+		errno = EIO;
+		return 1;
+	}
+	return same_span ? 3 : 0;
+}
+
 #define READ_ONE(name) \
 	static ssize_t (*real_##name)(int, void *, size_t, off_t); \
 	static pthread_once_t once_##name = PTHREAD_ONCE_INIT; \
@@ -117,12 +189,16 @@ static int choose(const char *which, size_t length)
 	} \
 	ssize_t name(int fd, void *buf, size_t n, off_t off) \
 	{ \
-		ssize_t result; int decision; \
+		ssize_t result; int decision, saved_errno; \
 		if (pthread_once(&once_##name, init_##name)) fatal("cannot initialize real read"); \
 		if (!watched(fd) || strcmp(op, "read")) return real_##name(fd, buf, n, off); \
 		pthread_mutex_lock(&guard); \
-		decision = choose("read", n); \
+		decision = choose_read(off, n); \
 		result = decision == 1 ? -1 : real_##name(fd, buf, n, off); \
+		if (decision == 3 && result > 0) ((unsigned char *)buf)[0] ^= 0xa5; \
+		saved_errno = errno; \
+		detail_read(off, n, result, saved_errno); \
+		errno = saved_errno; \
 		pthread_mutex_unlock(&guard); \
 		return result; \
 	}
@@ -150,12 +226,23 @@ static size_t vector_bytes(const struct iovec *v, int count)
 	} \
 	ssize_t name(int fd, const struct iovec *v, int count, off_t off) \
 	{ \
-		ssize_t result; int decision; \
+		ssize_t result; int decision, saved_errno; size_t length; \
 		if (pthread_once(&once_##name, init_##name)) fatal("cannot initialize real vector read"); \
 		if (!watched(fd) || strcmp(op, "read")) return real_##name(fd, v, count, off); \
 		pthread_mutex_lock(&guard); \
-		decision = choose("read", vector_bytes(v, count)); \
+		length = vector_bytes(v, count); \
+		decision = choose_read(off, length); \
 		result = decision == 1 ? -1 : real_##name(fd, v, count, off); \
+		if (decision == 3 && result > 0) { \
+			int i; \
+			for (i = 0; i < count; ++i) if (v[i].iov_len) { \
+				((unsigned char *)v[i].iov_base)[0] ^= 0xa5; \
+				break; \
+			} \
+		} \
+		saved_errno = errno; \
+		detail_read(off, length, result, saved_errno); \
+		errno = saved_errno; \
 		pthread_mutex_unlock(&guard); \
 		return result; \
 	}
