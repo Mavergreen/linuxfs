@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: Linux privileged container, isolated writable work volume.
 set -eu
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
 trial=$(mktemp -d "${TMPDIR:-/tmp}/e6-maker.XXXXXX")
 mnt=$(mktemp -d "${TMPDIR:-/tmp}/e6-change.XXXXXX")
 mounted=0

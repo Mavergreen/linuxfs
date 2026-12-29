@@ -28,6 +28,7 @@ tests/data-integrity.sh               guest      push integrity-cli integrity-da
 tests/derive-upstream-version-test.sh linux      push build
 tests/elf2macho-test.sh               linux      push build
 tests/erase-mavericks.sh              guest      push erase
+tests/e6-linux-maker-test.sh          hand requires a privileged Linux loop mount; E6 CI and gate wiring remain open
 tests/erase-usb-detect-test.sh        linux      push build
 tests/fetch-lkl-test.sh               linux      push build
 tests/formatters-test.sh              linux      push build suites
