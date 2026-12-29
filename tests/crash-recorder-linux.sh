@@ -3,8 +3,10 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LKLFUSE=${LKLFUSE:-/work/gate0-linux/out/lklfuse}
+FS=${CRASH_FS:-ext4}
 [ "$(uname -s)" = Linux ] && [ -c /dev/fuse ] || exit 77
 [ -x "$LKLFUSE" ] || { echo "crash-recorder-linux.sh: missing $LKLFUSE" >&2; exit 1; }
+case $FS in ext4|btrfs|xfs|f2fs|ntfs|exfat|vfat|apfs) ;; *) echo "crash-recorder-linux.sh: unknown $FS" >&2; exit 2 ;; esac
 . "$ROOT/tests/lib/fuse-answers.sh"
 W=$(mktemp -d /tmp/crash-recorder.XXXXXX) || exit 1
 M=$(mktemp -d /tmp/crash-recorder-mnt.XXXXXX) || { rmdir "$W"; exit 1; }
@@ -57,11 +59,21 @@ trap 'exit 1' HUP INT TERM
 trap 'rc=$?; cleanup || rc=1; exit "$rc"' EXIT
 ${CC:-cc} -std=gnu99 -Wall -Wextra -Werror -fPIC -shared -o "$W/recorder.so" \
   "$ROOT/tests/lib/record-shim.c" -ldl -pthread || exit 1
-truncate -s 128M "$W/live.img" || exit 1
-mkfs.ext4 -q -F "$W/live.img" || exit 1
+size=128M; case $FS in xfs) size=320M ;; btrfs|apfs) size=256M ;; esac
+truncate -s "$size" "$W/live.img" || exit 1
+case $FS in
+  ext4) mkfs.ext4 -q -F "$W/live.img" ;;
+  btrfs|xfs) "mkfs.$FS" -q -f "$W/live.img" ;;
+  f2fs) mkfs.f2fs -q "$W/live.img" ;;
+  ntfs) mkntfs -q -F -Q "$W/live.img" ;;
+  exfat|vfat) "mkfs.$FS" "$W/live.img" ;;
+  apfs) mkapfs "$W/live.img" ;;
+esac > "$W/mkfs.log" 2>&1 || { cat "$W/mkfs.log"; exit 1; }
 cp "$W/live.img" "$W/fresh.img" || exit 1
+type=$FS; [ "$FS" != ntfs ] || type=ntfs3
+opts=; [ "$FS" != apfs ] || opts=,opts=readwrite
 LINUXFS_RECORD_IMAGE="$W/live.img" LINUXFS_RECORD_LOG="$W/trace" \
-  LD_PRELOAD="$W/recorder.so" "$LKLFUSE" -f -o type=ext4 "$W/live.img" "$M" > "$W/daemon.log" 2>&1 &
+  LD_PRELOAD="$W/recorder.so" "$LKLFUSE" -f -o "type=$type$opts" "$W/live.img" "$M" > "$W/daemon.log" 2>&1 &
 pid=$!
 fuse_up "$M" "$pid" || { cat "$W/daemon.log"; exit 1; }
 before=$(flush_count) || exit 1
@@ -92,11 +104,20 @@ count=$(python3 -I "$ROOT/tests/lib/crash-log.py" summary "$W/trace" | python3 -
 python3 -I "$ROOT/tests/lib/crash-log.py" apply "$W/trace" "$W/fresh.img" "$W/replayed.img" "$count" || exit 1
 cmp "$W/live.img" "$W/replayed.img" || exit 1
 echo 'ok 2 - replaying every record reconstructs the actual disk image'
+if [ "$FS" = ext4 ]; then driver="$ROOT/tests/lib/crash-prefix-ext4.py"; else driver="$ROOT/tests/lib/crash-prefix-fuse.py"; fi
 if [ -n "${CRASH_PREFIX_COUNT:-}" ]; then
-  python3 -I "$ROOT/tests/lib/crash-prefix-ext4.py" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" --limit "$CRASH_PREFIX_COUNT" || exit 1
-  echo 'ok 3 - focused crash prefixes pass the independent ext4 oracle'
+  if [ "$FS" = ext4 ]; then
+    python3 -I "$driver" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" --limit "$CRASH_PREFIX_COUNT" || exit 1
+  else
+    python3 -I "$driver" "$FS" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" "$LKLFUSE" --limit "$CRASH_PREFIX_COUNT" || exit 1
+  fi
+  echo "ok 3 - focused $FS crash prefixes pass the content and checker oracle"
 else
-  python3 -I "$ROOT/tests/lib/crash-prefix-ext4.py" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" || exit 1
-  echo 'ok 3 - every recorded crash prefix passes the independent ext4 oracle'
+  if [ "$FS" = ext4 ]; then
+    python3 -I "$driver" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" || exit 1
+  else
+    python3 -I "$driver" "$FS" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" "$LKLFUSE" || exit 1
+  fi
+  echo 'ok 3 - every recorded crash prefix passes the content and checker oracle'
 fi
 echo '1..3'

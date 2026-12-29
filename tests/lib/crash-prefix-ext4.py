@@ -82,15 +82,24 @@ def check_one(image, scratch, prefix, checks):
     if checked.returncode:
         raise RuntimeError('prefix %d: ext4 checker found damage after journal replay: %s' %
                            (prefix, checked.stdout.decode('utf-8', 'replace')[-400:]))
+    require_saved(prefix, checks, lambda name: read_file(image, name, scratch),
+                  lambda name: is_dir(image, name))
+
+
+def require_saved(prefix, checks, read, directory):
     labels = [c['prefix'] for c in checks]
     stage = bisect.bisect_right(labels, prefix) - 1
+    # Probe every workload name even before its durability checkpoint. A
+    # transient name may be absent, but an I/O error is never an absence.
+    old = read('doc0')
+    moved = read('sub/doc0')
+    doc1 = read('doc1')
+    sub = directory('sub')
     if stage < 0:
         return
     doc0 = checks[0]['files']['doc0']
-    if stage >= 1 and not is_dir(image, 'sub'):
+    if stage >= 1 and not sub:
         raise RuntimeError('prefix %d: fsynced sub directory is absent' % prefix)
-    old = read_file(image, 'doc0', scratch)
-    moved = read_file(image, 'sub/doc0', scratch)
     if stage == 0:
         if old != doc0 or moved is not None:
             raise RuntimeError('prefix %d: saved doc0 is absent or changed: old=%s moved=%s' %
@@ -103,7 +112,6 @@ def check_one(image, scratch, prefix, checks):
         raise RuntimeError('prefix %d: saved rename is absent or changed: old=%s moved=%s' %
                            (prefix, old, moved))
     if stage >= 3:
-        doc1 = read_file(image, 'doc1', scratch)
         if doc1 != checks[3]['files']['doc1']:
             raise RuntimeError('prefix %d: saved doc1 is absent or changed: %s' % (prefix, doc1))
 

@@ -59,7 +59,7 @@ tests/p3-darwin.sh                    suites-mounts   1 98
 tests/package-test.sh                 build           1 280
 tests/parity-test.sh                  build           1 1262
 tests/probe-test.sh                   build           1 96
-tests/record-shim-test.sh             build           1 8
+tests/record-shim-test.sh             build           1 9
 tests/smoke-mavericks.sh              smoke           1 920
 tests/smoke-mavericks.sh              census-a        1 63
 tests/smoke-mavericks.sh              census-b        1 89

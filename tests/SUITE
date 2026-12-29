@@ -23,7 +23,7 @@ tests/apfs-unlock-test.sh             guest      push suites
 tests/apfs-xattr-flags-linux.sh       linux      push build
 tests/boot-darwin.sh                  guest      push suites
 tests/cli-test.sh                     linux      push build
-tests/crash-recorder-linux.sh          hand E1 ext4 prototype, measured on Linux FUSE; pending durability integration and eight-filesystem crash oracle
+tests/crash-recorder-linux.sh          hand E1 prototype, measured on Linux FUSE; pending exact checkpoint boundaries, all-engine oracle and durability integration
 tests/data-integrity-coverage-test.sh linux      push build
 tests/data-integrity.sh               guest      push integrity-cli integrity-da integrity-login
 tests/derive-upstream-version-test.sh linux      push build

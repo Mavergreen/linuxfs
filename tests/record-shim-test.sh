@@ -201,6 +201,13 @@ case(3, {'sub/doc0': 'saved'})
 case(3, {'doc0': 'saved'}, passes=False)
 case(4, {'sub/doc0': 'saved', 'doc1': 'second'})
 case(4, {'sub/doc0': 'saved'}, passes=False)
+e.read_file = lambda image, name, scratch: (_ for _ in ()).throw(RuntimeError('read failed'))
+try:
+    e.check_one('unused', sys.argv[2], 0, checks)
+except RuntimeError:
+    pass
+else:
+    raise AssertionError('an early-prefix read failure was accepted')
 class Failed:
     returncode = 1
     stdout = b'reader failed'
@@ -215,5 +222,27 @@ else:
 PY
 r=$?
 if [ "$r" = 0 ]; then echo 'ok 8 - missing, double and unreadable saved names are rejected'; else echo 'not ok 8 - missing, double and unreadable saved names are rejected'; bad=1; fi
-echo '1..8'
+python3 -I - "$ROOT/tests/lib/crash-prefix-fuse.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('fuse_oracle', sys.argv[1])
+oracle = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(oracle)
+class Result:
+    def __init__(self, code, output):
+        self.returncode = code
+        self.stdout = output.encode('utf-8')
+dirty = ('fsck.fat 4.2 (2021-01-31)\n'
+         'Dirty bit is set. Fs was not properly unmounted and some data may be corrupt.\n'
+         ' Automatically removing dirty bit.\n\nLeaving filesystem unchanged.\n'
+         '/cut.img: 0 files, 0/65399 clusters\n')
+assert oracle.checker_ok('vfat', Result(1, dirty))
+assert oracle.checker_ok('vfat', Result(0, 'clean'))
+assert not oracle.checker_ok('exfat', Result(1, dirty))
+assert not oracle.checker_ok('vfat', Result(1, dirty.replace('Leaving filesystem unchanged.',
+    'Contains a free cluster (3). Assuming EOF.\nLeaving filesystem unchanged.')))
+assert not oracle.checker_ok('vfat', Result(2, dirty))
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 9 - only the measured FAT dirty-bit checker result is allowed'; else echo 'not ok 9 - only the measured FAT dirty-bit checker result is allowed'; bad=1; fi
+echo '1..9'
 exit "$bad"
