@@ -84,5 +84,80 @@ seen" ] && [ "$l2" = green ]; ok $? "jobs share out a test's mutants, each to on
 "$PY" "$R/tests/lib/mutants.py" job m-two "$T/ev2" "$T/s" > "$T/out" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q 'not seen: green' "$T/out"; ok $? "and fails for one that stayed green (exit $rc)"
 "$PY" "$R/tests/lib/mutants.py" job nobody "$T/ev2" "$T/s" > "$T/out" 2>&1; [ $? = 1 ]; ok $? "a job with no mutant fails"
+"$PY" - "$ROOT/tests/lib/mutants.py" "$T" > "$T/base-output" 2>&1 <<'PY'
+import importlib.util, os, shutil, sys
+from types import SimpleNamespace
+
+path, temp = sys.argv[1:]
+spec = importlib.util.spec_from_file_location('mutants', path)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+root, base = os.path.join(temp, 'fake-root'), os.path.join(temp, 'fake-base')
+for d in ('build', 'tests', 'patches'):
+    os.makedirs(os.path.join(root, d))
+for d in ('src/tools/lkl', 'tests', 'build/include'):
+    os.makedirs(os.path.join(base, d))
+def put(at, data):
+    parent = os.path.dirname(at)
+    if not os.path.isdir(parent):
+        os.makedirs(parent)
+    with open(at, 'wb') as f:
+        f.write(data)
+for p in ('build/build-lkl-linux.sh', 'tests/lklfuse-ops-test.c', 'patches/fault.patch'):
+    put(os.path.join(root, p), b'fixture\n')
+source = os.path.join(base, 'src/tools/lkl/lklfuse.c')
+put(source, b'original\n')
+outputs = ('lklfuse', 'gate0-rw', 'liblkl.a', 'kernel.config',
+           'tests/lklfuse-ops', 'tests/boot', 'tests/disk', 'build/liblkl.a',
+           'build/extra.o', 'build/.config', 'build/include/marker')
+for p in outputs + ('pin', 'patches.sum'):
+    put(os.path.join(base, p), b'original\n')
+m.patched = lambda _: ['tools/lkl/lklfuse.c']
+m.apply = lambda diff, top, name, back=False: put(source, b'changed\n')
+builds = []
+def fake_build(cmd):
+    with open(source, 'rb') as f:
+        data = f.read()
+    value = b'altered\n' if data != b'original\n' else b'original\n'
+    if builds:
+        assert not os.path.exists(os.path.join(base, 'build/extra.o')), 'stale mutant build tree'
+    builds.append(value)
+    for p in outputs:
+        put(os.path.join(base, p), value)
+m.run = fake_build
+fault = SimpleNamespace(name='fake', root=root, drop=[], lkl=[os.path.join(root, 'patches/fault.patch')])
+out = m.lkl(fault, base)
+for p in outputs:
+    with open(os.path.join(base, p), 'rb') as f:
+        assert f.read() == b'original\n', 'shared base changed: ' + p
+with open(os.path.join(out, 'lklfuse'), 'rb') as f:
+    assert f.read() == b'altered\n', 'mutant output missing'
+with open(source, 'rb') as f:
+    assert f.read() == b'original\n', 'source was not restored'
+assert builds == [b'altered\n', b'original\n'], builds
+
+for p in outputs:
+    put(os.path.join(base, p), b'original\n')
+shutil.rmtree(os.path.join(temp, 'mutants'))
+builds[:] = []
+def failing_build(cmd):
+    fake_build(cmd)
+    if len(builds) == 1:
+        raise RuntimeError('mutant build broke')
+m.run = failing_build
+fault.name = 'fails'
+try:
+    m.lkl(fault, base)
+except RuntimeError as e:
+    assert str(e) == 'mutant build broke', e
+else:
+    raise AssertionError('a failed mutant build was accepted')
+for p in outputs:
+    with open(os.path.join(base, p), 'rb') as f:
+        assert f.read() == b'original\n', 'failed build left changed base: ' + p
+assert builds == [b'altered\n', b'original\n'], builds
+PY
+rc=$?; ok "$rc" "building a kernel mutant leaves every unchanged base output intact"
+[ "$rc" = 0 ] || sed 's/^/#   /' "$T/base-output"
 echo "1..$n"
 exit $bad

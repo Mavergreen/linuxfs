@@ -239,6 +239,13 @@ def lkl(m, base):
                     p = os.path.join(top, f)
                     if p not in saved and os.path.exists(p):
                         os.remove(p)
+            # The mutant build changes generated objects and headers as well as
+            # executables. Rebuild a clean base from restored source before the
+            # next unchanged check; this also runs after a failed mutant build.
+            build = os.path.join(base, 'build')
+            if os.path.isdir(build):
+                shutil.rmtree(build)
+            run(['sh', os.path.join(m.root, 'build', 'build-lkl-linux.sh'), base])
     return out
 
 
