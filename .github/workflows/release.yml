@@ -195,7 +195,7 @@ jobs:
         run: |
           set -eu
           sh tests/lib/evidence.sh start build "$RUNNER_TEMP/suite-evidence"
-          sh build/linux-host.sh env MAVERICKS_TEST_JOBS=1 sh tests/lib/evidence.sh suite "$RUNNER_TEMP/suite-evidence" \
+          sh build/linux-host.sh env PYTHONDONTWRITEBYTECODE=1 MAVERICKS_TEST_JOBS=1 sh tests/lib/evidence.sh suite "$RUNNER_TEMP/suite-evidence" \
             sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
       # spec: tests/lib/pkg-is-built.sh -- the suites test what the build left, and users install the pkg: the same bytes
       - name: The pkg holds the programs that were tested
