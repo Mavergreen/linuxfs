@@ -1,2 +1,2 @@
 tests/media-formatter-test.sh
-says: media_darwin_formatter_file(block, O_RDWR, 0) == -1
+media_darwin_formatter_file(block, O_RDWR, 0) == -1

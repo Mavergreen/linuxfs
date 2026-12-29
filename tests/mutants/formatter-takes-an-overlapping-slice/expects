@@ -1,2 +1,2 @@
 tests/media-test.sh
-says: media_mount_overlap(whole, &mounted, 1) == MEDIA_OVERLAP
+media_mount_overlap(whole, &mounted, 1) == MEDIA_OVERLAP

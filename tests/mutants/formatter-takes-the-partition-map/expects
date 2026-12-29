@@ -1,2 +1,2 @@
 tests/media-test.sh
-says: !media_gpt_slice_usable(a, b, 512, 1000, 33 * 512, 512)
+!media_gpt_slice_usable(a, b, 512, 1000, 33 * 512, 512)
