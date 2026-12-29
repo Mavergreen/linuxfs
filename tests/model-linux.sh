@@ -14,6 +14,8 @@
 #          MODEL_SIZE is a volume's size (default 256M), MODEL_IMAGES a folder whose FS.img.gz is the volume instead, MODEL_MB the memory of
 #          lklfuse's kernel (default its own), MODEL_PROCS how many programs work at once (default 3), but in tests/regressions/model.
 #          LKLFUSE is the program, default /work/gate0-linux/out/lklfuse, built when it is missing.
+#          In the push job (LINUXFS_MODEL_PUSH=1), no FS arguments run the kept regressions on ext4; an explicit FS list
+#          or a manual run keeps the full selection. This slice is not E2's completed acceptance.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LKLFUSE=${LKLFUSE:-/work/gate0-linux/out/lklfuse}
@@ -74,13 +76,23 @@ case ${1:-} in
 esac
 [ "$(uname -s)" = Linux ] || { echo "model-linux.sh: Linux host only" >&2; exit 77; }
 [ -c /dev/fuse ] || { echo "model-linux.sh: no /dev/fuse (LINUX_HOST_FUSE=1?)" >&2; exit 77; }
+if [ $# -eq 0 ]; then
+  if [ "${LINUXFS_MODEL_PUSH:-0}" = 1 ]; then
+    set -- ext4
+    MODEL_ONLY=${MODEL_ONLY:-regressions}
+  elif [ -n "${MAVERICKS_TEST_JOBS:-}" ]; then
+    echo 'not ok - model-linux.sh: CI did not select a bounded E2 push run' >&2
+    exit 1
+  else
+    set -- ext4 btrfs xfs f2fs ntfs exfat vfat apfs ext4-1k vfat-12 vfat-16 exfat-32k ntfs-4k
+  fi
+fi
 if [ ! -x "$LKLFUSE" ]; then
   log=${TMPDIR:-/tmp}/model-build.log
   sh "$ROOT/build/build-lkl-linux.sh" "$(dirname "$LKLFUSE")" > "$log" 2>&1 && [ -x "$LKLFUSE" ] ||
     { echo "model-linux.sh: building lklfuse failed:" >&2; tail -20 "$log" >&2; exit 1; }
 fi
 export LKLFUSE FUSE_UP_SECONDS
-[ $# -gt 0 ] || set -- ext4 btrfs xfs f2fs ntfs exfat vfat apfs ext4-1k vfat-12 vfat-16 exfat-32k ntfs-4k
 W=$(mktemp -d "${TMPDIR:-/tmp}/model.XXXXXX")
 # platform: GitHub's runner's AppArmor keeps fusermount3 out of a mount point only its owner may search (lklfuse-gone-linux.sh)
 M=$(mktemp -d /tmp/model-mnt.XXXXXX); chmod 755 "$M"

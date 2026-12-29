@@ -61,7 +61,7 @@ tests/media-formatter-test.sh         linux      push build
 tests/media-test.sh                   linux      push build
 tests/mip-diskutility-test.sh         guest      push suites
 tests/model-darwin.sh                  hand the E2 guest driver awaits a disposable 10.9 job and HFS+ errno comparison
-tests/model-linux.sh                   hand the E2 filesystem driver awaits independent Linux readback and a bounded push job
+tests/model-linux.sh                   linux-fuse push build
 tests/mount-names.sh                  guest      push integrity-cli integrity-da
 tests/mountd-test.sh                  guest      push suites
 tests/mutants-test.sh                 linux      push build
