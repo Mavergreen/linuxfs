@@ -36,6 +36,20 @@ class Listings(unittest.TestCase):
         self.assertTrue(listing.wrong(['.', '..', 'never-churn-made'], []))
         self.assertTrue(listing.wrong(['.', '..', '0000-churn-12345678'], []))
 
+    def test_churn_duplicates_and_names_never_made_are_rejected(self):
+        name = '0000-churn-12345678'
+        self.assertTrue(listing.wrong(['.', '..', name, name], [], changing=True))
+        reader = {'threads': [3], 'intervals': [[1, 4]], 'seen_churn': [name]}
+        changer = {'interval': [2, 3], 'create': 20, 'delete': 20, 'rename': 20}
+        self.assertTrue(listing.worker_error({'list': [reader], 'churn': [dict(changer, made=[])]}, 1, 1, 1))
+        self.assertFalse(listing.worker_error({'list': [reader], 'churn': [dict(changer, made=[name])]}, 1, 1, 1))
+
+    def test_gone_folder_allows_missing_but_not_duplicate_or_fabricated_names(self):
+        keep = ['keep']
+        self.assertFalse(listing.wrong(['.'], keep, changing=True, may_missing=True))
+        self.assertTrue(listing.wrong(['.', '.', 'keep'], keep, changing=True, may_missing=True))
+        self.assertTrue(listing.wrong(['.', 'alien'], keep, changing=True, may_missing=True))
+
     def test_one_crash_cannot_be_hidden_by_successful_readers(self):
         started = []
         original, ready = listing.whole, listing.ready
@@ -62,6 +76,23 @@ class Listings(unittest.TestCase):
         said['list'][1] = good
         said['churn'][1] = dict(changes, rename=1)
         self.assertTrue(listing.worker_error(said, 2, 2, 2))
+
+    def test_command_phase_needs_listing_and_churn_during_command(self):
+        reader = {'threads': [3], 'intervals': [[1, 4]], 'command_lists': 0}
+        changer = {'interval': [2, 3], 'create': 20, 'delete': 20, 'rename': 20, 'command_ops': 0}
+        said = {'list': [reader], 'churn': [changer]}
+        self.assertTrue(listing.worker_error(said, 1, 1, 1, command=True))
+        reader['command_lists'] = 2
+        self.assertTrue(listing.worker_error(said, 1, 1, 1, command=True))
+        changer['command_ops'] = 3
+        self.assertFalse(listing.worker_error(said, 1, 1, 1, command=True))
+
+    def test_command_results_keep_all_leftovers_and_nonbenign_failures(self):
+        self.assertTrue(listing.command_problem('find', 0, '', ['churn-left']))
+        self.assertTrue(listing.command_problem('cp', 1, 'Permission denied', []))
+        self.assertTrue(listing.command_problem('cp', 0, 'Permission denied', []))
+        self.assertTrue(listing.command_problem('find', 1, 'I/O error', []))
+        self.assertFalse(listing.command_problem('find', 1, 'No such file or directory', []))
 
 
 class Window(unittest.TestCase):

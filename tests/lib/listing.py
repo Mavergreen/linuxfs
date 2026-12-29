@@ -178,14 +178,14 @@ def whole(opener, path):
         s.close()
 
 
-def wrong(names, keep, dots=True, changing=False):
+def wrong(names, keep, dots=True, changing=False, may_missing=False):
     """What is wrong with a listing of a folder whose untouched files are the set KEEP: '' if nothing."""
     seen, bad = {}, []
     for n in names:
         seen[n] = seen.get(n, 0) + 1
     must = set(keep) | (set(['.', '..']) if dots else set())
-    missing = sorted(n for n in must if n not in seen)
-    twice = sorted(n for n in must if seen.get(n, 0) > 1)
+    missing = sorted(n for n in must if n not in seen) if not may_missing else []
+    twice = sorted(n for n in seen if seen[n] > 1)
     alien = sorted(n for n in seen if n not in must and not (changing and churned(n)))
     for what, them in (('missing', missing), ('twice', twice), ('never made', alien)):
         if them:
@@ -253,12 +253,14 @@ def role_list(d, stop, arg):
     """List D over and over until STOP exists, and twice at least, by the ways programs do; ARG has the names, and how."""
     keep = arg['keep']
     counts = [0] * arg['threads']
-    out = {'lists': 0, 'threads': counts, 'bad': 0, 'first': ''}
+    out = {'lists': 0, 'threads': counts, 'bad': 0, 'first': '', 'seen_churn': [], 'command_lists': 0,
+           'known_churn': arg.get('known_churn', [])}
     out['intervals'] = [[None, None] for _ in counts]
     timed = arg.get('timed')
     if timed:
         await_start(stop)
     guard = threading.Lock()
+    seen_churn = set()
 
     def loop(i):
         try:
@@ -266,13 +268,15 @@ def role_list(d, stop, arg):
                 try:
                     dots = bool(arg['one'] or (arg['k'] + i) % 2)
                     names = whole(Shared if arg['one'] else Stream, d) if dots else os.listdir(d)
-                    w = wrong(names, keep, dots, arg.get('changing'))
+                    w = wrong(names, keep, dots, arg.get('changing'), arg.get('goes'))
                 except (OSError, IOError) as e:
-                    if arg.get('goes') and counts[i] >= 2 and e.errno in (errno.ENOENT, errno.EINVAL, errno.ENOTDIR):
-                        return
+                    if arg.get('goes') and counts[i] >= 2 and e.errno in (errno.ENOENT, errno.EINVAL, errno.ENOTDIR, errno.ESTALE):
+                        if os.path.basename(d) not in os.listdir(os.path.dirname(d)):
+                            return
                     raise
                 with guard:
-                    if w and not arg.get('goes'):
+                    seen_churn.update(n for n in names if churned(n))
+                    if w:
                         out['bad'] += 1
                         out['first'] = out['first'] or w
                     if timed and os.path.exists(stop):
@@ -280,6 +284,8 @@ def role_list(d, stop, arg):
                     record(out['intervals'][i])
                     counts[i] += 1
                     out['lists'] += 1
+                    if os.path.exists(stop + '.start') and os.path.exists(stop + '.command'):
+                        out['command_lists'] += 1
                     if not timed and counts[i] == 2 and min(counts) == 2:
                         ready(stop)
         except BaseException as e:
@@ -289,13 +295,14 @@ def role_list(d, stop, arg):
     many = [threading.Thread(target=loop, args=(i,)) for i in range(arg['threads'])]
     [t.start() for t in many]
     [t.join() for t in many]
+    out['seen_churn'] = sorted(seen_churn)
     return out
 
 
 def role_churn(d, stop, arg):
     """Create, delete and rename files in D between the start and stop signals."""
-    rng, live, did = random.Random(arg['seed']), [], {'create': 0, 'delete': 0, 'rename': 0}
-    first = None
+    rng, live, did = random.Random(arg['seed']), [], {'create': 0, 'delete': 0, 'rename': 0, 'command_ops': 0}
+    first, made = None, set()
     await_start(stop)
     did['interval'] = [None, None]
     while not os.path.exists(stop):
@@ -305,11 +312,13 @@ def role_churn(d, stop, arg):
                 if grow or not live:
                     n = churnname(rng)
                     touch(os.path.join(d, n))
+                    made.add(n)
                     live.append(n)
                     operation = 'create'
                 elif rng.random() < 0.3:
                     i, n = rng.randrange(len(live)), churnname(rng)
                     os.rename(os.path.join(d, live[i]), os.path.join(d, n))
+                    made.add(n)
                     live[i] = n
                     operation = 'rename'
                 else:
@@ -319,11 +328,13 @@ def role_churn(d, stop, arg):
                     break
                 record(did['interval'])
                 did[operation] += 1
+                if os.path.exists(stop + '.command'):
+                    did['command_ops'] += 1
             except (OSError, IOError) as e:
                 first = first or str(e)
     for n in live:
         os.unlink(os.path.join(d, n))
-    did['error'] = first
+    did['error'], did['made'] = first, sorted(made)
     return did
 
 
@@ -363,7 +374,9 @@ def wait_for_worker(p, seconds, ready_file=None):
 
 def command(argv, workers):
     with tempfile.TemporaryFile() as err:
-        p = subprocess.Popen(argv, stderr=err)
+        # The child removes the marker when the command exits. A parent-side poll can run late and credit unrelated work.
+        script = 'active=$1; shift; : > "$active"; "$@"; rc=$?; rm -f "$active"; exit "$rc"'
+        p = subprocess.Popen(['sh', '-c', script, 'sh', workers.stopfile + '.command'] + argv, stderr=err)
         workers.begin()
         if argv[0] == 'find':
             marker = workers.stopfile + '.deleted'
@@ -372,7 +385,22 @@ def command(argv, workers):
         wait_for_worker(p, 1200)
         touch(workers.stopfile)
         err.seek(0)
-        return p.returncode, err.read(200).decode('utf-8', 'replace')
+        return p.returncode, err.read().decode('utf-8', 'replace')
+
+
+def command_problem(name, status, err, left):
+    """Only a disappearing path during cp/find is expected while another process deletes it."""
+    unexpected = [line for line in err.splitlines() if 'No such file or directory' not in line]
+    if name in ('cp', 'find'):
+        if status and (status != 1 or not err.strip() or unexpected):
+            return '%s exited %d: %s' % (name, status, err[:200])
+        if unexpected:
+            return '%s reported: %s' % (name, unexpected[0][:200])
+    elif status:
+        return '%s exited %d: %s' % (name, status, err[:200])
+    if name == 'find' and left:
+        return 'find left %d entries, first %s' % (len(left), left[0])
+    return ''
 
 
 class Others(object):
@@ -410,7 +438,7 @@ class Others(object):
         return said
 
 
-def worker_error(said, listers, each, churners, deleters=0):
+def worker_error(said, listers, each, churners, deleters=0, command=False):
     readers, changers = said.get('list', []), said.get('churn', [])
     if len(readers) != listers or len(changers) != churners or len(said.get('delete', [])) != deleters:
         return 'missing workers'
@@ -418,6 +446,15 @@ def worker_error(said, listers, each, churners, deleters=0):
         for worker in said[role]:
             if 'died' in worker or worker.get('error'):
                 return '%s failed: %r' % (role, worker)
+    made = set(n for changer in changers for n in changer.get('made', []))
+    for reader in readers:
+        unknown = set(reader.get('seen_churn', [])) - made - set(reader.get('known_churn', []))
+        if unknown:
+            return 'listed a churn name never made: %s' % sorted(unknown)[0]
+    if command and not any(reader.get('command_lists', 0) for reader in readers):
+        return 'no listing completed while the command ran'
+    if command and churners and not any(changer.get('command_ops', 0) for changer in changers):
+        return 'no folder change completed while the command ran'
     for deletion in said.get('delete', []):
         if not deletion.get('deleted') or not deletion.get('overlap'):
             return 'no deletion observed during find'
@@ -625,37 +662,44 @@ class Checks(object):
     def commands(self):
         copy, rm, find, lists = '', '', '', 0
         for r in range(self.o['rounds']):
-            d, keep, _ = self.scratch('cmd%d' % r, 1200, 1200)
+            d, keep, initial_churn = self.scratch('cmd%d' % r, 1200, 1200)
             to = os.path.join(self.o['dir'], 'copy%d' % r)
 
-            def others(where, role, **arg):
+            def others(where, role, known_churn, **arg):
                 o = Others()
                 for k in range(self.o['listers']):
-                    o.start('list', where, keep=keep, one=False, threads=1, k=k, goes=role != 'churn', changing=True)
+                    o.start('list', where, keep=keep, one=False, threads=1, k=k, goes=role != 'churn',
+                            changing=True, known_churn=known_churn)
                 if role:
                     o.start(role, where, seed=r, **arg)
                 return o
-            o = others(d, 'churn', most=600)
+            o = others(d, 'churn', initial_churn, most=600)
             # a file the changer deletes under cp makes cp complain and go on: what counts is the untouched ones
-            command(['cp', '-R', d, to], o)
+            cp_status, cp_err = command(['cp', '-R', d, to], o)
             said = o.stop()
             lists += sum(s.get('lists', 0) for s in said['list'])
-            copy = copy or wrong(os.listdir(to), keep, dots=False, changing=True) or worker_error(said, self.o['listers'], 1, 1)
+            copied = os.listdir(to)
+            copied_churn = [n for n in copied if churned(n)]
+            made = set(initial_churn) | set(n for c in said['churn'] for n in c.get('made', []))
+            source_known = sorted(made)
+            copy = copy or command_problem('cp', cp_status, cp_err, []) or wrong(copied, keep, dots=False, changing=True) or \
+                ('copied a churn name never made' if set(copied_churn) - made else '') or \
+                worker_error(said, self.o['listers'], 1, 1, command=True)
             for gone, role, cmd in ((d, None, ['rm', '-rf', d]), (to, 'delete', ['find', to, '-delete'])):
-                o = others(gone, role)
+                o = others(gone, role, source_known if role is None else copied_churn)
                 status, err = command(cmd, o)
                 said = o.stop()
                 lists += sum(s.get('lists', 0) for s in said['list'])
                 left = os.listdir(gone) if os.path.isdir(gone) else []
-                kept = [n for n in left if n in set(keep)]
-                why = worker_error(said, self.o['listers'], 1, 0, int(role == 'delete'))
+                why = worker_error(said, self.o['listers'], 1, 0, int(role == 'delete'), command=True)
                 if cmd[0] == 'rm':
-                    if status or os.path.isdir(gone):
-                        why = why or 'exit %d, %d files left: %s' % (status, len(left), err[:200])
+                    why = why or command_problem('rm', status, err, left)
+                    if os.path.isdir(gone):
+                        why = why or 'rm left the folder in place'
                     rm = rm or why
                 else:
                     # find may stop short of the folder itself over a file someone else deleted first
-                    find = find or why or (kept and '%d files left: %s' % (len(kept), err[:200])) or ''
+                    find = find or why or command_problem('find', status, err, left)
                 shutil.rmtree(gone, ignore_errors=True)
         few = '' if lists >= 2 * self.o['rounds'] else 'too little happened: %d listings' % lists
         self.ok(copy or few, 'cp -R of a folder others list and change copies every untouched file')
