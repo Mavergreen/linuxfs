@@ -26,6 +26,8 @@ tests/cli-test.sh                     linux      push build
 tests/data-integrity-coverage-test.sh linux      push build
 tests/data-integrity.sh               guest      push integrity-cli integrity-da integrity-login
 tests/derive-upstream-version-test.sh linux      push build
+tests/e7-git-darwin.sh                hand E7 git guest and detached-image native readback are not wired yet
+tests/e7-git-test.sh                  hand E7 native negative controls are not wired yet
 tests/elf2macho-test.sh               linux      push build
 tests/erase-mavericks.sh              guest      push erase
 tests/erase-usb-detect-test.sh        linux      push build
