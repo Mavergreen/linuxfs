@@ -6,7 +6,7 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/record-shim-test.XXXXXX") || exit 1
 trap 'rm -rf "${W:?}"' EXIT
 CC=${CC:-cc}
 "$CC" -std=gnu99 -Wall -Wextra -Werror -fPIC -shared -o "$W/recorder.so" "$ROOT/tests/lib/record-shim.c" -ldl -pthread || exit 1
-"$CC" -std=gnu99 -Wall -Wextra -Werror -o "$W/fixture" "$ROOT/tests/lib/record-shim-test.c" || exit 1
+"$CC" -std=gnu99 -Wall -Wextra -Werror -o "$W/fixture" "$ROOT/tests/lib/record-shim-test.c" -ldl || exit 1
 truncate -s 64 "$W/image"
 truncate -s 64 "$W/other"
 LINUXFS_RECORD_IMAGE="$W/image" LINUXFS_RECORD_LOG="$W/trace" LD_PRELOAD="$W/recorder.so" \
@@ -244,5 +244,95 @@ assert not oracle.checker_ok('vfat', Result(2, dirty))
 PY
 r=$?
 if [ "$r" = 0 ]; then echo 'ok 9 - only the measured FAT dirty-bit checker result is allowed'; else echo 'not ok 9 - only the measured FAT dirty-bit checker result is allowed'; bad=1; fi
-echo '1..9'
+truncate -s 64 "$W/ack-image"
+LINUXFS_RECORD_IMAGE="$W/ack-image" LINUXFS_RECORD_LOG="$W/ack-trace" LD_PRELOAD="$W/recorder.so" \
+  "$W/fixture" "$W/ack-image" "$W/other" - acks || exit 1
+python3 -I - "$ROOT/tests/lib/crash-log.py" "$W" <<'PY'
+import json, os, struct, subprocess, sys
+driver, root = sys.argv[1:]
+trace = os.path.join(root, 'ack-trace')
+def call(*args):
+    return subprocess.run([sys.executable, driver, *args], capture_output=True)
+summary = json.loads(subprocess.check_output([sys.executable, driver, 'summary', trace]))
+assert (summary['records'], summary['writes'], summary['flushes'], summary['acks']) == (6, 2, 2, 2), summary
+with open(trace, 'rb') as f:
+    records = []
+    while h := f.read(24):
+        assert len(h) == 24
+        kind, ordinal, size = h[4:5], *struct.unpack('<qQ', h[8:])
+        records.append((kind, ordinal, size))
+        assert len(f.read(size)) == size
+assert [x[0] for x in records] == [b'W', b'W', b'D', b'A', b'F', b'A'], records
+assert [x[1] for x in records if x[0] == b'A'] == [1, 2], records
+base = os.path.join(root, 'fresh-image')
+for prefix in range(7):
+    out = os.path.join(root, 'ack-copy-%d' % prefix)
+    assert call('apply', trace, base, out, str(prefix)).returncode == 0
+    with open(out, 'rb') as f:
+        data = f.read()
+    want = bytearray(64)
+    if prefix >= 1: want[7:10] = b'abc'
+    if prefix >= 2: want[20:25] = b'defgh'
+    assert data == bytes(want), prefix
+with open(trace, 'rb') as f:
+    raw = f.read()
+first_ack = 24 + 3 + 24 + 5 + 24
+for suffix, mutation in [('zero', lambda b: b.__setitem__(slice(first_ack + 8, first_ack + 16), struct.pack('<q', 0))),
+                         ('gap', lambda b: b.__setitem__(slice(first_ack + 8, first_ack + 16), struct.pack('<q', 3))),
+                         ('length', lambda b: b.__setitem__(slice(first_ack + 16, first_ack + 24), struct.pack('<Q', 1)))]:
+    damaged = bytearray(raw)
+    mutation(damaged)
+    path = os.path.join(root, 'ack-bad-' + suffix)
+    with open(path, 'wb') as f: f.write(damaged)
+    assert call('summary', path).returncode != 0, suffix
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 10 - ordered ack markers parse, replay as no-ops, and reject malformed ordinals'; else echo 'not ok 10 - ordered ack markers parse, replay as no-ops, and reject malformed ordinals'; bad=1; fi
+truncate -s 64 "$W/fork-image"
+LINUXFS_RECORD_IMAGE="$W/fork-image" LINUXFS_RECORD_LOG="$W/fork-trace" LD_PRELOAD="$W/recorder.so" \
+  "$W/fixture" "$W/fork-image" "$W/other" - fork > "$W/fork-out" 2>&1 || { cat "$W/fork-out"; exit 1; }
+python3 -I - "$ROOT/tests/lib/crash-log.py" "$W/fork-trace" "$W/fork-image" <<'PY'
+import json, subprocess, sys
+summary = json.loads(subprocess.check_output([sys.executable, sys.argv[1], 'summary', sys.argv[2]]))
+assert (summary['records'], summary['acks']) == (4, 0), summary
+with open(sys.argv[3], 'rb') as f:
+    assert f.read(1) == b'\0'
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 11 - a forked child cannot write the recorded image with an inherited trace'; else echo 'not ok 11 - a forked child cannot write the recorded image with an inherited trace'; bad=1; fi
+truncate -s 64 "$W/early-fork-image"
+LINUXFS_RECORD_IMAGE="$W/early-fork-image" LINUXFS_RECORD_LOG="$W/early-fork-trace" LD_PRELOAD="$W/recorder.so" \
+  "$W/fixture" "$W/early-fork-image" "$W/other" "$W/early-fork-moved" fork-before-pin > "$W/early-fork-out" 2>&1 || { cat "$W/early-fork-out"; exit 1; }
+python3 -I - "$W/early-fork-moved" "$W/early-fork-trace" <<'PY'
+import os, sys
+with open(sys.argv[1], 'rb') as f:
+    assert f.read(1) == b'\0'
+assert not os.path.exists(sys.argv[2])
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 12 - a child cannot write a renamed image fd before the first trace record'; else echo 'not ok 12 - a child cannot write a renamed image fd before the first trace record'; bad=1; fi
+truncate -s 64 "$W/exec-image"
+LINUXFS_RECORD_IMAGE="$W/exec-image" LINUXFS_RECORD_LOG="$W/exec-trace" LD_PRELOAD="$W/recorder.so" \
+  "$W/fixture" "$W/exec-image" "$W/other" - fork-exec > "$W/exec-out" 2>&1
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 13 - a forked and execed child cannot write the inherited image fd'; else echo 'not ok 13 - a forked and execed child cannot write the inherited image fd'; cat "$W/exec-out"; bad=1; fi
+truncate -s 64 "$W/owner-exec-image"
+LINUXFS_RECORD_IMAGE="$W/owner-exec-image" LINUXFS_RECORD_LOG="$W/owner-exec-trace" LD_PRELOAD="$W/recorder.so" \
+  "$W/fixture" "$W/owner-exec-image" "$W/other" - owner-exec > "$W/owner-exec-out" 2>&1
+r=$?
+if [ "$r" = 125 ] && python3 -I - "$ROOT/tests/lib/crash-log.py" "$W/owner-exec-trace" "$W/owner-exec-image" <<'PY'
+import json, subprocess, sys
+summary = json.loads(subprocess.check_output([sys.executable, sys.argv[1], 'summary', sys.argv[2]]))
+assert (summary['records'], summary['writes']) == (1, 1), summary
+with open(sys.argv[3], 'rb') as f:
+    assert f.read(1) == b'\0'
+PY
+then
+  echo 'ok 14 - owner exec cannot alter image before reopening the existing trace fails'
+else
+  echo 'not ok 14 - owner exec cannot alter image before reopening the existing trace fails'
+  cat "$W/owner-exec-out"
+  bad=1
+fi
+echo '1..14'
 exit "$bad"

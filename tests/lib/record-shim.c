@@ -9,12 +9,40 @@
 #include <sys/uio.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
 
 static pthread_mutex_t guard = PTHREAD_MUTEX_INITIALIZER;
 static int logfd = -1;
 static int pinned;
 static dev_t image_dev;
 static ino_t image_ino;
+static uint64_t ack_ordinal;
+static pid_t recorder_pid;
+static void fatal(void);
+
+__attribute__((constructor)) static void recorder_owner(void)
+{
+	const char *saved = getenv("LINUXFS_RECORD_OWNER_PID");
+	char value[32], *end;
+	long number;
+	if (!getenv("LINUXFS_RECORD_IMAGE") && !getenv("LINUXFS_RECORD_LOG")) {
+		recorder_pid = getpid();
+		return;
+	}
+	if (!saved) {
+		recorder_pid = getpid();
+		snprintf(value, sizeof(value), "%ld", (long)recorder_pid);
+		if (setenv("LINUXFS_RECORD_OWNER_PID", value, 1))
+			fatal();
+		return;
+	}
+	errno = 0;
+	number = strtol(saved, &end, 10);
+	if (errno || !*saved || *end || number <= 0 || number > INT_MAX)
+		fatal();
+	recorder_pid = (pid_t)number;
+}
 
 static void fatal(void)
 {
@@ -29,6 +57,10 @@ static int target(int fd)
 	const char *logname = getenv("LINUXFS_RECORD_LOG");
 	struct stat a, b, log;
 	int yes = 0;
+	/* A child cannot safely use the inherited trace lock, even when the image
+	 * path has moved and this fd can no longer be identified by pathname. */
+	if (getpid() != recorder_pid && (name || logname))
+		fatal();
 	if (!name || fstat(fd, &a))
 		return 0;
 	pthread_mutex_lock(&guard);
@@ -69,18 +101,25 @@ static void exact(const void *data, size_t n)
 	}
 }
 
-/* Caller holds guard across the actual disk call and this record. A partial record fails replay's parser. */
-static void record(char kind, off_t off, size_t n, const struct iovec *v, int count)
+/* Caller holds guard. Opening the trace before any targeted disk call makes
+ * an inherited or restarted recorder fail before it can change the image. */
+static void ensure_log(void)
 {
-	unsigned char h[24] = { 'L', 'F', 'S', '1', 0 };
 	const char *name;
-	size_t left = n;
-	int i;
 	if (logfd < 0) {
 		name = getenv("LINUXFS_RECORD_LOG");
 		if (!name || (logfd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) < 0)
 			fatal();
 	}
+}
+
+/* Caller holds guard across the actual disk call and this record. A partial record fails replay's parser. */
+static void record(char kind, off_t off, size_t n, const struct iovec *v, int count)
+{
+	unsigned char h[24] = { 'L', 'F', 'S', '1', 0 };
+	size_t left = n;
+	int i;
+	ensure_log();
 	h[4] = (unsigned char)kind;
 	put64(h + 8, (uint64_t)off);
 	put64(h + 16, (uint64_t)n);
@@ -94,6 +133,22 @@ static void record(char kind, off_t off, size_t n, const struct iovec *v, int co
 		fatal();
 }
 
+/* Test-only FUSE completion hook. Call after a successful guest fsync callback,
+ * while its reply has not yet been sent. The guard orders the marker against
+ * image writes and flushes in this daemon process. Cross-process ordering is
+ * unsupported: this recorder has one process-local guard and ordinal. */
+void linuxfs_record_ack(void)
+{
+	if (getpid() != recorder_pid)
+		fatal();
+	pthread_mutex_lock(&guard);
+	if (ack_ordinal == INT64_MAX)
+		fatal();
+	++ack_ordinal;
+	record('A', (off_t)ack_ordinal, 0, NULL, 0);
+	pthread_mutex_unlock(&guard);
+}
+
 #define WRITE_ONE(name) \
 	ssize_t name(int fd, const void *buf, size_t n, off_t off) \
 	{ \
@@ -103,6 +158,7 @@ static void record(char kind, off_t off, size_t n, const struct iovec *v, int co
 		if (!real) real = dlsym(RTLD_NEXT, #name); \
 		if (!target(fd)) return real(fd, buf, n, off); \
 		pthread_mutex_lock(&guard); \
+		ensure_log(); \
 		result = real(fd, buf, n, off); \
 		if (result > 0) record('W', off, (size_t)result, &v, 1); \
 		pthread_mutex_unlock(&guard); \
@@ -119,6 +175,7 @@ WRITE_ONE(pwrite64)
 		if (!real) real = dlsym(RTLD_NEXT, #name); \
 		if (!target(fd)) return real(fd, v, count, off); \
 		pthread_mutex_lock(&guard); \
+		ensure_log(); \
 		result = real(fd, v, count, off); \
 		if (result > 0) record('W', off, (size_t)result, v, count); \
 		pthread_mutex_unlock(&guard); \
@@ -135,6 +192,7 @@ WRITE_MANY(pwritev64)
 		if (!real) real = dlsym(RTLD_NEXT, #name); \
 		if (!target(fd)) return real(fd); \
 		pthread_mutex_lock(&guard); \
+		ensure_log(); \
 		result = real(fd); \
 		if (result == 0) record(kind, 0, 0, NULL, 0); \
 		pthread_mutex_unlock(&guard); \

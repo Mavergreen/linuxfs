@@ -2,8 +2,10 @@
 # platform: Linux -- inspect and replay one prefix of an E1 disk-image write trace
 """crash-log.py summary LOG | apply LOG FRESH_IMAGE NEW_COPY PREFIX
 
-Records are LFS1, a kind byte (W, F, D), three zero bytes, signed 64-bit offset,
-unsigned 64-bit length, and the written bytes. PREFIX counts whole records, from 0.
+Records are LFS1, a kind byte (W, F, D, A), three zero bytes, signed 64-bit
+offset, unsigned 64-bit length, and the written bytes. A is a zero-length
+acknowledgment marker whose offset carries a consecutive ordinal starting at 1.
+PREFIX counts whole records, from 0. Legacy W/F/D traces remain valid.
 The driver makes NEW_COPY exclusively from FRESH_IMAGE for each prefix. It will
 never open an existing copy for writing.
 """
@@ -20,15 +22,19 @@ def records(path):
     result = []
     with open(path, 'rb') as log:
         end = os.fstat(log.fileno()).st_size
+        ack_ordinal = 0
         while log.tell() < end:
             h = log.read(HEADER)
             if len(h) != HEADER or h[:4] != b'LFS1' or h[5:8] != b'\0\0\0':
                 raise ValueError('bad or incomplete log header at %d' % (log.tell() - len(h)))
             kind = h[4:5]
             off, size = struct.unpack('<qQ', h[8:])
-            if kind not in (b'W', b'F', b'D') or (kind == b'W' and (off < 0 or not size)) or \
-                    (kind != b'W' and (off or size)):
+            if kind not in (b'W', b'F', b'D', b'A') or (kind == b'W' and (off < 0 or not size)) or \
+                    (kind in (b'F', b'D') and (off or size)) or \
+                    (kind == b'A' and (off != ack_ordinal + 1 or size)):
                 raise ValueError('invalid log record at %d' % (log.tell() - HEADER))
+            if kind == b'A':
+                ack_ordinal = off
             data = log.tell()
             if size > end - data:
                 raise ValueError('incomplete write data at %d' % data)
@@ -94,6 +100,7 @@ def main(argv):
         entries = records(argv[2])
         print(json.dumps(dict(records=len(entries), writes=sum(k == b'W' for k, _, _, _ in entries),
                               flushes=sum(k in (b'F', b'D') for k, _, _, _ in entries),
+                              acks=sum(k == b'A' for k, _, _, _ in entries),
                               bytes=(entries[-1][3] + entries[-1][2] if entries else 0))))
         return 0
     if len(argv) == 6 and argv[1] == 'apply':
