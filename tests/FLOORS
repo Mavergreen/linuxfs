@@ -30,6 +30,7 @@ tests/fs-test.sh                      suites          1 455
 tests/fsrules-test.sh                 build           1 458
 tests/fstab-test.sh                   build           1 90
 tests/gate-record-test.sh             build           1 112
+tests/gate-provenance-test.sh          build           1 ?
 tests/gate0-linux.sh                  build           1 35
 tests/gate0b-darwin.sh                suites-mounts   2 82
 tests/gate0b-linux.sh                 build           1 123
