@@ -1,5 +1,6 @@
 #!/bin/sh
 # platform: host-agnostic -- on Linux FUSE, prove E1 records the real daemon's disk writes and flushes
+#   CRASH_EVIDENCE_ROOT must be a writable directory kept outside a disposable test container.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LKLFUSE=${LKLFUSE:-/work/gate0-linux/out/lklfuse}
@@ -8,7 +9,9 @@ FS=${CRASH_FS:-ext4}
 [ -x "$LKLFUSE" ] || { echo "crash-recorder-linux.sh: missing $LKLFUSE" >&2; exit 1; }
 case $FS in ext4|btrfs|xfs|f2fs|ntfs|exfat|vfat|apfs) ;; *) echo "crash-recorder-linux.sh: unknown $FS" >&2; exit 2 ;; esac
 . "$ROOT/tests/lib/fuse-answers.sh"
-W=$(mktemp -d /tmp/crash-recorder.XXXXXX) || exit 1
+case ${CRASH_EVIDENCE_ROOT:-} in /*) ;; *) echo 'crash-recorder-linux.sh: CRASH_EVIDENCE_ROOT must be an absolute persistent directory' >&2; exit 2 ;; esac
+[ -d "$CRASH_EVIDENCE_ROOT" ] && [ -w "$CRASH_EVIDENCE_ROOT" ] || { echo 'crash-recorder-linux.sh: CRASH_EVIDENCE_ROOT is not writable' >&2; exit 2; }
+W=$(mktemp -d "$CRASH_EVIDENCE_ROOT/crash-recorder.XXXXXX") || exit 1
 M=$(mktemp -d /tmp/crash-recorder-mnt.XXXXXX) || { rmdir "$W"; exit 1; }
 chmod 755 "$M"
 pid=
@@ -39,6 +42,7 @@ flush_count() {
   return 1
 }
 cleanup() {
+  failed=$1
   if mounted; then fusermount3 -u "$M" 2>/dev/null || fusermount3 -uz "$M" 2>/dev/null || :; fi
   if [ -n "$pid" ]; then
     kill "$pid" 2>/dev/null || :
@@ -53,10 +57,26 @@ cleanup() {
     echo "crash-recorder-linux.sh: still mounted at $M; preserved $W and $M" >&2
     return 1
   fi
-  rmdir "$M" && rm -rf "$W"
+  rmdir "$M" || return 1
+  if [ "$failed" -ne 0 ]; then
+    if [ "$FS" = ext4 ] && [ -f "$W/fresh.img" ] && [ -f "$W/trace" ] && [ -f "$W/checkpoints.json" ]; then
+      cp "$ROOT/tests/lib/crash-prefix-ext4.py" "$ROOT/tests/lib/crash-log.py" "$W/" || return 1
+      cat > "$W/replay.sh" <<'EOF'
+#!/bin/sh
+set -eu
+D=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+python3 -I "$D/crash-prefix-ext4.py" "$D/fresh.img" "$D/trace" "$D/checkpoints.json" "$@"
+EOF
+      chmod +x "$W/replay.sh" || return 1
+      echo "REPLAY: sh $W/replay.sh"
+    fi
+    echo "EVIDENCE: $W"
+  else
+    rm -r "$W"
+  fi
 }
 trap 'exit 1' HUP INT TERM
-trap 'rc=$?; cleanup || rc=1; exit "$rc"' EXIT
+trap 'rc=$?; cleanup "$rc" || rc=1; exit "$rc"' EXIT
 ${CC:-cc} -std=gnu99 -Wall -Wextra -Werror -fPIC -shared -o "$W/recorder.so" \
   "$ROOT/tests/lib/record-shim.c" -ldl -pthread || exit 1
 size=128M; case $FS in xfs) size=320M ;; btrfs|apfs) size=256M ;; esac
@@ -107,16 +127,16 @@ echo 'ok 2 - replaying every record reconstructs the actual disk image'
 if [ "$FS" = ext4 ]; then driver="$ROOT/tests/lib/crash-prefix-ext4.py"; else driver="$ROOT/tests/lib/crash-prefix-fuse.py"; fi
 if [ -n "${CRASH_PREFIX_COUNT:-}" ]; then
   if [ "$FS" = ext4 ]; then
-    python3 -I "$driver" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" --limit "$CRASH_PREFIX_COUNT" || exit 1
+    TMPDIR="$W" CRASH_CUT_KEEP="$W" python3 -I "$driver" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" --limit "$CRASH_PREFIX_COUNT" || exit 1
   else
-    python3 -I "$driver" "$FS" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" "$LKLFUSE" --limit "$CRASH_PREFIX_COUNT" || exit 1
+    TMPDIR="$W" python3 -I "$driver" "$FS" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" "$LKLFUSE" --limit "$CRASH_PREFIX_COUNT" || exit 1
   fi
   echo "ok 3 - focused $FS crash prefixes pass the content and checker oracle"
 else
   if [ "$FS" = ext4 ]; then
-    python3 -I "$driver" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" || exit 1
+    TMPDIR="$W" CRASH_CUT_KEEP="$W" python3 -I "$driver" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" || exit 1
   else
-    python3 -I "$driver" "$FS" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" "$LKLFUSE" || exit 1
+    TMPDIR="$W" python3 -I "$driver" "$FS" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" "$LKLFUSE" || exit 1
   fi
   echo 'ok 3 - every recorded crash prefix passes the content and checker oracle'
 fi

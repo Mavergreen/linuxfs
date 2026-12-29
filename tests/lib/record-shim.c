@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
+#include <string.h>
 
 static pthread_mutex_t guard = PTHREAD_MUTEX_INITIALIZER;
 static int logfd = -1;
@@ -19,6 +20,14 @@ static dev_t image_dev;
 static ino_t image_ino;
 static uint64_t ack_ordinal;
 static pid_t recorder_pid;
+struct handle {
+	struct handle *next;
+	unsigned long long value;
+	size_t length;
+	char kind;
+	char path[];
+};
+static struct handle *handles;
 static void fatal(void);
 
 __attribute__((constructor)) static void recorder_owner(void)
@@ -133,19 +142,80 @@ static void record(char kind, off_t off, size_t n, const struct iovec *v, int co
 		fatal();
 }
 
-/* Test-only FUSE completion hook. Call after a successful guest fsync callback,
- * while its reply has not yet been sent. The guard orders the marker against
- * image writes and flushes in this daemon process. Cross-process ordering is
- * unsupported: this recorder has one process-local guard and ordinal. */
-void linuxfs_record_ack(void)
+/* FUSE may pass a null path to fsync. Bind the successful open's handle to
+ * the path while it is available, and discard that binding at release. */
+static struct handle *find_handle(char kind, unsigned long long value)
 {
+	struct handle *h;
+	for (h = handles; h; h = h->next)
+		if (h->kind == kind && h->value == value)
+			return h;
+	return NULL;
+}
+
+void linuxfs_record_handle(char kind, unsigned long long value, const char *path)
+{
+	struct handle *h;
+	size_t length;
+	if (getpid() != recorder_pid || (kind != 'f' && kind != 'd') || !path || path[0] != '/')
+		fatal();
+	length = strnlen(path, 4096);
+	if (length == 4096)
+		fatal();
+	h = malloc(sizeof(*h) + length + 1);
+	if (!h)
+		fatal();
+	h->kind = kind;
+	h->value = value;
+	h->length = length;
+	memcpy(h->path, path, length + 1);
+	pthread_mutex_lock(&guard);
+	if (find_handle(kind, value))
+		fatal();
+	h->next = handles;
+	handles = h;
+	pthread_mutex_unlock(&guard);
+}
+
+void linuxfs_record_release(char kind, unsigned long long value)
+{
+	struct handle **slot, *gone;
 	if (getpid() != recorder_pid)
 		fatal();
 	pthread_mutex_lock(&guard);
+	for (slot = &handles; *slot; slot = &(*slot)->next)
+		if ((*slot)->kind == kind && (*slot)->value == value)
+			break;
+	if (!*slot)
+		fatal();
+	gone = *slot;
+	*slot = gone->next;
+	free(gone);
+	pthread_mutex_unlock(&guard);
+}
+
+/* Call after a successful guest fsync callback, while its reply has not yet
+ * been sent. The guard orders the handle lookup and marker against writes and
+ * flushes. This process-local recorder does not support cross-process order. */
+void linuxfs_record_ack(char kind, unsigned long long value)
+{
+	char prefix[2] = { kind, ':' };
+	struct iovec parts[2];
+	struct handle *h;
+	if (getpid() != recorder_pid)
+		fatal();
+	pthread_mutex_lock(&guard);
+	h = find_handle(kind, value);
+	if (!h)
+		fatal();
+	parts[0].iov_base = prefix;
+	parts[0].iov_len = sizeof(prefix);
+	parts[1].iov_base = h->path;
+	parts[1].iov_len = h->length;
 	if (ack_ordinal == INT64_MAX)
 		fatal();
 	++ack_ordinal;
-	record('A', (off_t)ack_ordinal, 0, NULL, 0);
+	record('A', (off_t)ack_ordinal, sizeof(prefix) + h->length, parts, 2);
 	pthread_mutex_unlock(&guard);
 }
 

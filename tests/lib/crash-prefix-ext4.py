@@ -23,15 +23,24 @@ def driver():
     return module
 
 
-def boundaries(entries, checks):
+def boundaries(entries, checks, logpath):
     expected = [('doc0 saved', 2), ('sub created', 3),
                 ('doc0 renamed and saved', 5), ('doc1 saved', 7)]
     if [(c.get('label'), c.get('ack_ordinal')) for c in checks] != expected:
         raise ValueError('workload checkpoints do not name the expected fsync acknowledgments')
-    markers = [(index + 1, off) for index, (kind, off, _, _) in enumerate(entries) if kind == b'A']
-    if len(markers) != 7 or [off for _, off in markers] != list(range(1, 8)):
+    markers = []
+    with open(logpath, 'rb') as trace:
+        for index, (kind, off, size, data) in enumerate(entries):
+            if kind == b'A':
+                trace.seek(data)
+                markers.append((index + 1, off, trace.read(size)))
+    if len(markers) != 7 or [off for _, off, _ in markers] != list(range(1, 8)):
         raise ValueError('write log must contain exactly seven ordered fsync acknowledgments')
-    prefixes = dict((ordinal, prefix) for prefix, ordinal in markers)
+    identities = [identity for _, _, identity in markers]
+    expected_identities = [b'f:/doc0', b'd:/', b'd:/', b'd:/sub', b'd:/', b'f:/doc1', b'd:/']
+    if identities != expected_identities:
+        raise ValueError('fsync callback identity differs from workload: %r' % identities)
+    prefixes = dict((ordinal, prefix) for prefix, ordinal, _ in markers)
     for check in checks:
         check['prefix'] = prefixes[check['ack_ordinal']]
     return checks
@@ -115,6 +124,24 @@ def require_saved(prefix, checks, read, directory):
             raise RuntimeError('prefix %d: saved doc1 is absent or changed: %s' % (prefix, doc1))
 
 
+def replay_prefixes(fresh, log, entries, checks, limit, keep=None):
+    replay = driver()
+    with tempfile.TemporaryDirectory(prefix='crash-prefix-ext4.') as scratch:
+        for prefix in range(limit + 1):
+            image = os.path.join(scratch, 'cut.img')
+            replay.apply(log, fresh, image, prefix, entries)
+            try:
+                check_one(image, scratch, prefix, checks)
+            except BaseException:
+                if keep:
+                    replay.apply(log, fresh, os.path.join(keep, 'failed-cut.img'), prefix, entries)
+                    with open(os.path.join(keep, 'failed-prefix.txt'), 'x') as output:
+                        output.write('%d\n' % prefix)
+                raise
+            finally:
+                os.unlink(image)
+
+
 def main(argv):
     if len(argv) not in (4, 6) or len(argv) == 6 and argv[4] != '--limit':
         raise SystemExit(__doc__)
@@ -122,21 +149,14 @@ def main(argv):
     replay = driver()
     entries = replay.records(log)
     with open(meta) as f:
-        checks = boundaries(entries, json.load(f)['checkpoints'])
+        checks = boundaries(entries, json.load(f)['checkpoints'], log)
     if len(checks) != 4:
         raise ValueError('expected all four workload checkpoints')
     focused = len(argv) == 6
     limit = min(int(argv[5]), len(entries)) if focused else len(entries)
     if limit < 0:
         raise ValueError('negative prefix limit')
-    with tempfile.TemporaryDirectory(prefix='crash-prefix-ext4.') as scratch:
-        for prefix in range(limit + 1):
-            image = os.path.join(scratch, 'cut.img')
-            replay.apply(log, fresh, image, prefix, entries)
-            try:
-                check_one(image, scratch, prefix, checks)
-            finally:
-                os.unlink(image)
+    replay_prefixes(fresh, log, entries, checks, limit, os.environ.get('CRASH_CUT_KEEP'))
     print('ok - ext4: %s%d crash prefixes checked through journal, checker and independent reader' %
           ('focused: ' if focused else 'all ', limit + 1))
     print('# checkpoint record prefixes: %s' % [c['prefix'] for c in checks])

@@ -148,24 +148,31 @@ for name, digest in checks[-1]['files'].items():
 PY
 r=$?
 if [ "$r" = 0 ]; then echo 'ok 6 - seeded workload records each fsynced name and content'; else echo 'not ok 6 - seeded workload records each fsynced name and content'; bad=1; fi
-python3 -I - "$ROOT/tests/lib/crash-log.py" "$ROOT/tests/lib/crash-prefix-ext4.py" "$W/trace" <<'PY'
-import importlib.util, sys
+python3 -I - "$ROOT/tests/lib/crash-log.py" "$ROOT/tests/lib/crash-prefix-ext4.py" "$W/trace" "$W/ack-synthetic.trace" <<'PY'
+import importlib.util, os, struct, sys
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     obj = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(obj)
     return obj
-log, engine, trace = sys.argv[1:]
+log, engine, trace, synthetic = sys.argv[1:]
 oracle = load('crash_engine', engine)
 labels = ['doc0 saved', 'sub created', 'doc0 renamed and saved', 'doc1 saved']
 checks = [{'label': label, 'ack_ordinal': ordinal, 'files': {'doc0': 'saved', 'doc1': 'second'}}
           for label, ordinal in zip(labels, (2, 3, 5, 7))]
-def entry(kind, off=0): return (kind, off, 0, 0)
+def make(path, items):
+    with open(path, 'wb') as stream:
+        for kind, off, payload in items:
+            stream.write(struct.pack('<4sB3xqQ', b'LFS1', ord(kind), off, len(payload)))
+            stream.write(payload)
 # W,F,A,W is the red window: a cut after A must check the promise even if
 # the following write damages it before a delayed trace-size sample.
-entries = [entry(b'W'), entry(b'F'), entry(b'A', 1), entry(b'A', 2), entry(b'W')]
-entries += [entry(b'A', i) for i in range(3, 8)]
-assert [c['prefix'] for c in oracle.boundaries(entries, checks)] == [4, 6, 8, 10]
+items = [(b'W', 0, b'x'), (b'F', 0, b''), (b'A', 1, b'f:/doc0'),
+         (b'A', 2, b'd:/'), (b'W', 1, b'y')]
+items += [(b'A', i, path) for i, path in enumerate((b'd:/', b'd:/sub', b'd:/', b'f:/doc1', b'd:/'), 3)]
+make(synthetic, items)
+entries = load('crash_log', log).records(synthetic)
+assert [c['prefix'] for c in oracle.boundaries(entries, checks, synthetic)] == [4, 6, 8, 10]
 for cut in (4, 5):
     try:
         oracle.require_saved(cut, checks, lambda name: None, lambda name: False)
@@ -173,8 +180,10 @@ for cut in (4, 5):
         pass
     else:
         raise AssertionError('post-ack cut %d with missing saved content was accepted' % cut)
-for bad in (entries[:-1], entries + [entry(b'A', 8)]):
-    try: oracle.boundaries(bad, checks)
+for suffix, bad_items in (('missing', items[:-1]), ('extra', items + [(b'A', 8, b'd:/')])):
+    bad_path = os.path.join(os.path.dirname(synthetic), 'ack-' + suffix + '.trace')
+    make(bad_path, bad_items)
+    try: oracle.boundaries(load('crash_log_again', log).records(bad_path), checks, bad_path)
     except ValueError: pass
     else: raise AssertionError('missing or extra ack accepted')
 assert len(load('crash_log', log).records(trace)) == 4
@@ -272,10 +281,12 @@ with open(trace, 'rb') as f:
     while h := f.read(24):
         assert len(h) == 24
         kind, ordinal, size = h[4:5], *struct.unpack('<qQ', h[8:])
-        records.append((kind, ordinal, size))
-        assert len(f.read(size)) == size
+        payload = f.read(size)
+        records.append((kind, ordinal, size, payload))
+        assert len(payload) == size
 assert [x[0] for x in records] == [b'W', b'W', b'D', b'A', b'F', b'A'], records
 assert [x[1] for x in records if x[0] == b'A'] == [1, 2], records
+assert [x[3] for x in records if x[0] == b'A'] == [b'f:/doc0', b'd:/'], records
 base = os.path.join(root, 'fresh-image')
 for prefix in range(7):
     out = os.path.join(root, 'ack-copy-%d' % prefix)
@@ -291,7 +302,8 @@ with open(trace, 'rb') as f:
 first_ack = 24 + 3 + 24 + 5 + 24
 for suffix, mutation in [('zero', lambda b: b.__setitem__(slice(first_ack + 8, first_ack + 16), struct.pack('<q', 0))),
                          ('gap', lambda b: b.__setitem__(slice(first_ack + 8, first_ack + 16), struct.pack('<q', 3))),
-                         ('length', lambda b: b.__setitem__(slice(first_ack + 16, first_ack + 24), struct.pack('<Q', 1)))]:
+                         ('length', lambda b: b.__setitem__(slice(first_ack + 16, first_ack + 24), struct.pack('<Q', 1))),
+                         ('identity', lambda b: b.__setitem__(first_ack + 24, ord('x')))]:
     damaged = bytearray(raw)
     mutation(damaged)
     path = os.path.join(root, 'ack-bad-' + suffix)
@@ -346,5 +358,81 @@ else
   cat "$W/owner-exec-out"
   bad=1
 fi
-echo '1..14'
+python3 -I - "$ROOT/tests/lib/crash-log.py" "$ROOT/tests/lib/crash-prefix-ext4.py" "$W" <<'PY'
+import importlib.util, os, struct, sys
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+log = load('crash_identity_log', sys.argv[1])
+oracle = load('crash_identity_oracle', sys.argv[2])
+root = sys.argv[3]
+expected = (b'f:/doc0', b'd:/', b'd:/', b'd:/sub', b'd:/', b'f:/doc1', b'd:/')
+def make(path, identities):
+    with open(path, 'wb') as stream:
+        for kind, off, data in [(b'W', 0, b'x'), (b'F', 0, b''),
+                                (b'A', 1, identities[0]), (b'A', 2, identities[1]),
+                                (b'W', 1, b'y')] + [
+                                    (b'A', ordinal, identities[ordinal - 1]) for ordinal in range(3, 8)]:
+            stream.write(struct.pack('<4sB3xqQ', b'LFS1', ord(kind), off, len(data)))
+            stream.write(data)
+checks = [{'label': label, 'ack_ordinal': ordinal, 'files': {}}
+          for label, ordinal in zip(('doc0 saved', 'sub created', 'doc0 renamed and saved', 'doc1 saved'),
+                                    (2, 3, 5, 7))]
+good = os.path.join(root, 'identity-good.trace')
+make(good, expected)
+assert [c['prefix'] for c in oracle.boundaries(log.records(good), checks, good)] == [4, 6, 8, 10]
+shifted = list(expected)
+shifted[2] = b'd:/unrelated'
+bad = os.path.join(root, 'identity-shifted.trace')
+make(bad, shifted)
+try:
+    oracle.boundaries(log.records(bad), checks, bad)
+except ValueError:
+    pass
+else:
+    raise AssertionError('seven ordered A records hid an unrelated callback')
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 15 - callback identity prevents ordinal replacement'; else echo 'not ok 15 - callback identity prevents ordinal replacement'; bad=1; fi
+python3 -I - "$ROOT/tests/lib/crash-log.py" "$ROOT/tests/lib/crash-prefix-ext4.py" "$W" <<'PY'
+import importlib.util, os, struct, sys
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+log = load('failed_cut_log', sys.argv[1])
+oracle = load('failed_cut_oracle', sys.argv[2])
+root = sys.argv[3]
+fresh, trace, keep = [os.path.join(root, name) for name in ('failed-fresh.img', 'failed-trace', 'retained-cut')]
+os.mkdir(keep)
+with open(fresh, 'wb') as stream: stream.write(b'\0' * 16)
+with open(trace, 'wb') as stream:
+    stream.write(struct.pack('<4sB3xqQ', b'LFS1', ord('W'), 7, 3))
+    stream.write(b'abc')
+actual = oracle.check_one
+def fault(image, scratch, prefix, checks):
+    if prefix == 1: raise RuntimeError('planted failed cut')
+oracle.check_one = fault
+try:
+    try:
+        oracle.replay_prefixes(fresh, trace, log.records(trace), [], 1, keep)
+    except RuntimeError as error:
+        assert str(error) == 'planted failed cut', error
+    else:
+        raise AssertionError('planted failed cut passed')
+finally:
+    oracle.check_one = actual
+with open(os.path.join(keep, 'failed-cut.img'), 'rb') as stream:
+    cut = stream.read()
+with open(os.path.join(keep, 'failed-prefix.txt')) as stream:
+    prefix = stream.read()
+assert cut == b'\0' * 7 + b'abc' + b'\0' * 6 and prefix == '1\n'
+assert os.path.exists(fresh) and os.path.exists(trace)
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 16 - failed ext4 cut keeps its raw replay image and prefix'; else echo 'not ok 16 - failed ext4 cut keeps its raw replay image and prefix'; bad=1; fi
+echo '1..16'
 exit "$bad"

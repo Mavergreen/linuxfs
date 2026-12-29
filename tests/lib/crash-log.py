@@ -3,8 +3,9 @@
 """crash-log.py summary LOG | apply LOG FRESH_IMAGE NEW_COPY PREFIX
 
 Records are LFS1, a kind byte (W, F, D, A), three zero bytes, signed 64-bit
-offset, unsigned 64-bit length, and the written bytes. A is a zero-length
-acknowledgment marker whose offset carries a consecutive ordinal starting at 1.
+offset, unsigned 64-bit length, and the written bytes. An A marker's offset
+carries a consecutive ordinal starting at 1; its payload is f:/path or d:/path
+for the completed file or directory fsync callback.
 PREFIX counts whole records, from 0. Legacy W/F/D traces remain valid.
 The driver makes NEW_COPY exclusively from FRESH_IMAGE for each prefix. It will
 never open an existing copy for writing.
@@ -31,13 +32,17 @@ def records(path):
             off, size = struct.unpack('<qQ', h[8:])
             if kind not in (b'W', b'F', b'D', b'A') or (kind == b'W' and (off < 0 or not size)) or \
                     (kind in (b'F', b'D') and (off or size)) or \
-                    (kind == b'A' and (off != ack_ordinal + 1 or size)):
+                    (kind == b'A' and (off != ack_ordinal + 1 or not 3 <= size <= 4097)):
                 raise ValueError('invalid log record at %d' % (log.tell() - HEADER))
             if kind == b'A':
                 ack_ordinal = off
             data = log.tell()
             if size > end - data:
                 raise ValueError('incomplete write data at %d' % data)
+            if kind == b'A':
+                identity = log.read(size)
+                if identity[:3] not in (b'f:/', b'd:/') or b'\0' in identity:
+                    raise ValueError('invalid acknowledgment identity at %d' % data)
             result.append((kind, off, size, data))
             log.seek(data + size)
     return result

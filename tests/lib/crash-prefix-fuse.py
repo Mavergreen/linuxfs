@@ -178,7 +178,7 @@ def main(argv):
     oracle = load('crash_oracle', os.path.join(os.path.dirname(__file__), 'crash-prefix-ext4.py'))
     entries = replay.records(log)
     with open(meta) as f:
-        checks = oracle.boundaries(entries, json.load(f)['checkpoints'])
+        checks = oracle.boundaries(entries, json.load(f)['checkpoints'], log)
     if len(checks) != 4:
         raise ValueError('expected all four workload checkpoints')
     focused = len(argv) == 8
