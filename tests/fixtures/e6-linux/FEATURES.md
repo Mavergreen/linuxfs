@@ -6,7 +6,7 @@ isolated `linuxfs-e6-maker-work` Docker volume. Mount runs were admitted by
 
 | Maker variant | Kernel native outcome | linuxfs outcome | Remaining |
 | --- | --- | --- | --- |
-| ext4 `metadata_csum_seed` | Read-only mount and `e2fsck -fn` clean; manifest readback passed | UNVERIFIED in this slice | Full feature matrix and return-to-maker write check |
+| ext4 `metadata_csum_seed` | Read-only mount and `e2fsck -fn` clean; manifest readback passed | Pinned linuxfs read-only mount matched manifest; a new-file write gave EROFS; image hash and `e2fsck -fn` clean | RW clone/return-to-maker check, 10.9 guest and full feature matrix |
 | ext4 `inline_data` | Read-only mount and `e2fsck -fn` clean; manifest readback passed | Read-only mount: manifest readback passed, write refused. Default mount: one write on a clone survived native remount; `e2fsck -fn` clean | More seeds, 10.9 guest, full E6 acceptance |
 | ext4 `bigalloc`, 16 KiB clusters | Read-only mount and `e2fsck -fn` clean; manifest readback passed | Read-only mount: manifest readback passed, write refused. Default mount: one write on a clone survived native remount; `e2fsck -fn` clean | More cluster sizes, 10.9 guest, full E6 acceptance |
 
@@ -17,6 +17,54 @@ The build directory's `patches.sum` was
 `9a79125dc58beea25a662c5a6eb422369b7da6f4d1f8f9316a36252a37862b83`.
 Its `pin` recorded LKL commit `276e63de237518350ec16a2773e138a2d1dd3ff2`.
 These identify this measured binary, not a current-build result.
+
+## `metadata_csum_seed` read-only trial
+
+The maker command `python3 -B /src/tests/lib/e6-linux-maker.py --variant
+metadata_csum_seed /work/maker` returned a recipe-hashed artifact under
+`/work/maker`. `dumpe2fs -h disk.img` printed a `Filesystem features:` line
+containing `metadata_csum_seed` and `Checksum seed: 0x42ab144d`. The native
+script `tests/lib/e6-linux-native.sh` mounted it read-only, matched the maker
+manifest including file bytes, times, and xattrs, and returned zero from
+`e2fsck -fn` before and after. That bounded maker measurement ran under
+`big-job --cpus 1 --minutes 3` in `linuxfs-gate0-host` with
+`linuxfs-e6-csum-work:/work` and this source worktree at `/src:ro`.
+
+The first focused trial at `/work/e6-csum-trial-v1` was diagnostic: it checked
+`e2fsck -fn` status but could accept a zero status with an unresolved `Fix?
+no` prompt. Synthetic checker controls reproduced that false green for both
+the maker-side and post-FUSE checks. The final code pins `LC_ALL=C` and rejects
+such prompts as well as nonzero status. The revised-source command was:
+
+```sh
+/Users/schmonz/Documents/code/trees/mavergreen-shipyard/.superpowers/tools/big-job --cpus 1 --minutes 6 --name 'E6: checksum seed locale-pinned retest' -- docker run --rm --privileged --device /dev/fuse --security-opt apparmor=unconfined -v linuxfs-e6-csum-work:/work -v linuxfs-gate0-work:/shared:ro -v /Users/schmonz/.paseo/worktrees/2arw6mld/suite-e6-metadata-csum-mount:/src:ro -e TMPDIR=/work linuxfs-gate0-host sh /src/tests/e6-linux-csum-mount-test.sh /shared/e1-bdcc838/lklfuse /work/e6-csum-trial-v5
+```
+
+It printed `ok 1` through `ok 4`, `1..4`, exit 0. A fake checker returning
+zero with `Fix? no` was rejected before the native mount, and another staged
+at the post-FUSE check was rejected there. A fake binary exited zero without
+mounting and the trial refused it with `FUSE mount did not become ready`.
+The final maker image's `dumpe2fs -h` log showed `metadata_csum_seed` and
+`Checksum seed: 0x46b74a18`. The pinned linuxfs binary mounted it read-only;
+`e6-native-readback.py` printed `manifest matches mounted files, times, and
+xattrs`; new-file creation returned `EROFS`; the image SHA-256 remained
+`2eb22979a4dafc5980d47a38e49ced7237183c7ec5f9aeb1bbb8b1bfc87e0a9c`;
+and final `e2fsck -fn` exited 0 without an unresolved prompt. Retained
+per-command logs, result JSON and `replay.sh` are in
+`linuxfs-e6-csum-work:/work/e6-csum-trial-v5/{fake-trial,post-unresolved,real-trial}`.
+The real trial's result records binary SHA-256
+`fcb4071889e950e36fe04c8563c0d3a03133df13d765c7f619b5a0d4ee1d61c9`
+and trial source SHA-256
+`c7b0b9afb4c01babf243b4996e59cb5aea4a7240d23429407454dd826d5e55fc`.
+Running its `replay.sh` under `big-job --cpus 1 --minutes 4` exited 0 and
+created another passing evidence directory at
+`/work/e6-csum-trial-v5/real-trial/replay.E3zQjc`.
+After the shared native checker changed, `big-job --cpus 1 --minutes 6` ran
+`sh /src/tests/e6-linux-maker-test.sh` from this worktree with
+`linuxfs-e6-maker-work:/work`; it printed `ok 1` through `ok 11`, `1..11`,
+exit 0 across the existing maker, inline-data and bigalloc controls.
+This is one pinned RO fixture trial, not a current-build or eight-filesystem
+feature-matrix result.
 
 ## Observed commands and output
 

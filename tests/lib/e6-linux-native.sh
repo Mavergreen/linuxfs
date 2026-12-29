@@ -43,10 +43,22 @@ mnt=$(mktemp -d "${TMPDIR:-/tmp}/e6-native.XXXXXX")
 mounted=0
 finish() { if test "$mounted" -eq 1; then umount "$mnt"; fi; rmdir "$mnt"; }
 trap finish EXIT HUP INT TERM
-e2fsck -fn "$artifact/disk.img"
+check_fs() {
+    if output=$(LC_ALL=C e2fsck -fn "$artifact/disk.img" 2>&1); then rc=0; else rc=$?; fi
+    printf '%s\n' "$output"
+    if test "$rc" -ne 0; then
+        echo "E6 native: e2fsck exited $rc" >&2
+        return 1
+    fi
+    if printf '%s\n' "$output" | grep -Eiq '[?][[:space:]]*no([[:space:]]|$)'; then
+        echo 'E6 native: unresolved e2fsck prompt despite rc0' >&2
+        return 1
+    fi
+}
+check_fs
 mount -o loop,ro "$artifact/disk.img" "$mnt"
 mounted=1
 python3 -B "$root/tests/lib/e6-native-readback.py" "$mnt" "$artifact/manifest.json"
 umount "$mnt"
 mounted=0
-e2fsck -fn "$artifact/disk.img"
+check_fs
