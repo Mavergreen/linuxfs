@@ -21,6 +21,7 @@ cat > "$R/tests/tap-test.sh" <<'S'
 r() { if [ "$1" = 0 ]; then echo "ok - $2"; else echo "not ok - $2"; bad=1; fi; }
 bad=0
 [ "$one" = 1 ]; r $? "one is one"
+[ "$one" = 1 ]; r $? "one → one"
 [ "$two" = 2 ] || exit 3
 r 0 "two is two"
 r 0 "three is three"
@@ -48,6 +49,26 @@ seen() { one "$1"; [ $rc = 0 ] && grep -q "^ok - $1: .*$2" "$T/out"; _o=$?; ok $
 unseen() { one "$1"; [ $rc = 1 ] && grep -q "$2" "$T/out" && ! grep -q '^ok' "$T/out"; _o=$?; ok $_o "$3"; [ $_o = 0 ] || sed "s/^/#   exit $rc: /" "$T/out"; }
 t=tests/tap-test.sh
 mutant seen $t "one is one" one=1 one=9; seen seen 'red - one is one' "a mutant whose named check fails, and passes without it, is seen"
+cp "$R/$t" "$R/tests/utf8-test.sh"
+mutant utf8 tests/utf8-test.sh "one → one" one=1 one=9
+u=0
+for interpreter in "$PY" $(command -v python2.7 2>/dev/null); do
+  PYTHONIOENCODING=ascii "$interpreter" "$R/tests/lib/mutants.py" one utf8 "$T/utf8-scratch" > "$T/utf8-out" 2>&1
+  rc=$?
+  [ "$rc" = 0 ] && grep -q '^ok - utf8:.*one → one' "$T/utf8-out" || { u=1; echo "#   $interpreter exit $rc:"; sed 's/^/#   /' "$T/utf8-out"; }
+done
+ok "$u" "the mutant's Unicode test result prints under an ASCII locale"
+printf 'm-utf8 tests/utf8-test.sh\n' > "$R/tests/mutants/JOBS"
+u=0 i=0
+for interpreter in "$PY" $(command -v python2.7 2>/dev/null); do
+  i=$((i + 1))
+  (cd "$R" && sh tests/lib/evidence.sh start m-utf8 "$T/utf8-ev-$i") || exit 1
+  PYTHONIOENCODING=ascii "$interpreter" "$R/tests/lib/mutants.py" job m-utf8 "$T/utf8-ev-$i" "$T/utf8-job-$i" > "$T/utf8-job-out" 2>&1
+  rc=$?
+  [ "$rc" = 0 ] && grep -q '^ok - utf8:.*one → one' "$T/utf8-job-out" || { u=1; echo "#   $interpreter job exit $rc:"; sed 's/^/#   /' "$T/utf8-job-out"; }
+done
+ok "$u" "a mutant job preserves a Unicode red result under an ASCII locale"
+rm -rf "$R/tests/mutants/utf8"
 "$PY" "$R/tests/lib/mutants.py" one seen "$R/mutants-scratch" > "$T/in-tree" 2>&1
 [ $? = 0 ] && grep -q '^ok - seen:' "$T/in-tree" &&
   [ ! -e "$R/mutants-scratch/unchanged-tap-test.sh/mutants-scratch" ];

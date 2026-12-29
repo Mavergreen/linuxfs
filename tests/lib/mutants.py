@@ -315,7 +315,11 @@ def play(m, top, log, env, stop):
 
 def one(root, name, scratch):
     m = Mutant(root, name)
-    say = lambda ok, what: print('%sok - %s: %s' % ('' if ok else 'not ', name, what.replace('#', ''))) or (0 if ok else 1)
+    def say(ok, what):
+        line = '%sok - %s: %s' % ('' if ok else 'not ', name, what.replace('#', ''))
+        getattr(sys.stdout, 'buffer', sys.stdout).write(line.encode('utf-8') + b'\n')
+        sys.stdout.flush()
+        return 0 if ok else 1
     if m.waits:
         return say(False, 'waits for %s' % m.waits)
     base = os.environ.get('LINUXFS_MUTANT_LKL')
@@ -385,7 +389,7 @@ def job(root, name, ev, scratch, at_once):
                              cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         text = p.communicate()[0]
         with said:
-            sys.stdout.write(text if isinstance(text, str) else text.decode('utf-8', 'replace'))
+            getattr(sys.stdout, 'buffer', sys.stdout).write(text)
             print('mutant %s: %d s' % (m, time.time() - t))
             sys.stdout.flush()
         return p.returncode
