@@ -168,8 +168,8 @@ all() { # FS WHERE FOLDER [ARGUMENT...]
 one() { # NAME: its own volume, from nothing
   fs=$1
   if want full; then
-    if ! mkdir -p "$FULL_FAILURES" || [ -e "$FULL_FAILURES/linux-$fs" ]; then
-      echo "not ok - $fs: a fresh full-volume failure directory"
+    if ! mkdir -p "$FULL_FAILURES" || ! model_full_paths_fresh "$fs" "$OUT" "$FULL_FAILURES"; then
+      echo "not ok - $fs: fresh full-volume failure and operation-log paths"
       return
     fi
     probe=$(mktemp "$FULL_FAILURES/.probe.XXXXXX") || { echo "not ok - $fs: writable full-volume failure directory"; return; }

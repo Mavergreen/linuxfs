@@ -5,6 +5,10 @@ mff_hash() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum
   else shasum -a 256; fi
 }
+model_full_paths_fresh() { # FS OUT BUNDLES: prevent stale or overwritten evidence
+  [ ! -e "$2/linux-$1-full.log" ] && [ ! -L "$2/linux-$1-full.log" ] &&
+    [ ! -e "$3/linux-$1" ] && [ ! -L "$3/linux-$1" ]
+}
 model_full_cleanup_work() { # WORK: keep original images if any bundle failed
   if [ -f "$1/retain-failed" ]; then
     echo "model-linux.sh: original image and logs kept at $1 after evidence retention failed" >&2

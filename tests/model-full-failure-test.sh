@@ -6,6 +6,13 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/model-full-failure-test.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/out"
+mkdir "$T/bundles"
+model_full_paths_fresh ext4 "$T/out" "$T/bundles"
+printf 'old run\n' > "$T/out/linux-ext4-full.log"
+if model_full_paths_fresh ext4 "$T/out" "$T/bundles"; then
+  echo 'not ok - stale operation log admitted' >&2; exit 1
+fi
+rm "$T/out/linux-ext4-full.log"
 printf 'image bytes\000after zero' > "$T/source.img"
 printf 'daemon\n' > "$T/said"
 printf 'checker\n' > "$T/check"
