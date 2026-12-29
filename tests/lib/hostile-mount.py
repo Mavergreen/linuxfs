@@ -117,6 +117,12 @@ def btrfs_checksum_refusal(output):
             output.count(b"can't mount disk:") == 1)
 
 
+def btrfs_daemon_auto_detach(output, mountpoint):
+    """Remove only the measured already-gone line from Btrfs daemon output."""
+    suffix = b'umount: ' + os.fsencode(mountpoint) + b': not mounted.\n'
+    return output[:-len(suffix)] if output.endswith(suffix) else output
+
+
 def cleanup_ok(code, output, mountpoint, allow_auto_detach):
     """Distinguish successful cleanup from the two measured already-gone races."""
     if code is None:
@@ -149,8 +155,10 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
                         disconnected_listing(listing_status, listing_output, mountpoint))
     if not cleanup_ok(cleanup_code, cleanup_output, mountpoint, valid_disconnect):
         return 'unmount failed or emitted unexpected output'
+    btrfs_output = (btrfs_daemon_auto_detach(output, mountpoint)
+                    if fs == 'btrfs' and valid_disconnect else output)
     if (code == 1 and fs == 'btrfs' and (not mounted or valid_disconnect) and
-            btrfs_checksum_refusal(output)):
+            btrfs_checksum_refusal(btrfs_output)):
         return None
     if (code == 1 and fs == 'ext4' and
             (not mounted or valid_disconnect) and ext4_checksum_refusal(output)):
