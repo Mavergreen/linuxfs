@@ -2,7 +2,7 @@
 # platform: host-agnostic -- Linux FUSE build container only
 #   usage: hostile-mount-linux.sh
 #          Bounded E4 native mount slice: mutate traced probe-read bytes of
-#          fresh NTFS/APFS images, then read-only mount and list through lklfuse.
+#          fresh images of all eight root parsers, then read-only mount and list through lklfuse.
 set -u
 [ "$(uname -s)" = Linux ] || { echo 'hostile-mount-linux.sh: Linux only' >&2; exit 77; }
 [ -c /dev/fuse ] || { echo 'hostile-mount-linux.sh: /dev/fuse missing' >&2; exit 77; }
@@ -24,6 +24,15 @@ truncate -s 64M "$W/ntfs.img"
 mkntfs -q -F -Q -L Windows "$W/ntfs.img" > "$W/mkntfs.log" 2>&1 || exit 1
 truncate -s 64M "$W/apfs.img"
 mkapfs -L 'Time Machine' "$W/apfs.img" > "$W/mkapfs.log" 2>&1 || exit 1
+for fs in ext4 btrfs f2fs; do truncate -s 128M "$W/$fs.img" || exit 1; done
+truncate -s 320M "$W/xfs.img" || exit 1
+for fs in exfat vfat; do truncate -s 64M "$W/$fs.img" || exit 1; done
+mkfs.ext4 -q -F "$W/ext4.img" > "$W/mkfs-ext4.log" 2>&1 || exit 1
+mkfs.btrfs -q -f "$W/btrfs.img" > "$W/mkfs-btrfs.log" 2>&1 || exit 1
+mkfs.xfs -q -f "$W/xfs.img" > "$W/mkfs-xfs.log" 2>&1 || exit 1
+mkfs.f2fs -q -f "$W/f2fs.img" > "$W/mkfs-f2fs.log" 2>&1 || exit 1
+mkfs.exfat -L CARD "$W/exfat.img" > "$W/mkfs-exfat.log" 2>&1 || exit 1
+mkfs.vfat -F 32 "$W/vfat.img" > "$W/mkfs-vfat.log" 2>&1 || exit 1
 python3 -I "$ROOT/tests/lib/hostile-mount.py" "$LKLFUSE" "$W/probe" "$W" "$W"
 r=$?
 [ "$r" = 0 ] && good=1

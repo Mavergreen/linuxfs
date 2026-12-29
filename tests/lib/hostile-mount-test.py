@@ -35,6 +35,14 @@ cases = [
                        clean=True, output=b'AddressSanitizer: failure'), False),
     ('unreadable mount', dict(code=0, mounted=True, listed=False, timed_out=False,
                               clean=True, output=b''), False),
+    ('transient mount with named parser refusal', dict(code=1, mounted=True, listed=False,
+             timed_out=False, clean=True, output=b"can't mount disk: Invalid argument\n",
+             disconnected=True), True),
+    ('listed then refused', dict(code=1, mounted=True, listed=False, timed_out=False,
+             clean=True, output=b"can't mount disk: Invalid argument\n", read_ok=True), False),
+    ('unrelated listing error before refusal', dict(code=1, mounted=True, listed=False,
+             timed_out=False, clean=True, output=b"can't mount disk: Invalid argument\n"
+             b"ls: cannot access '/tmp/hostile-mnt-example': Permission denied\n"), False),
 ]
 bad = 0
 for n, (label, state, expected) in enumerate(cases, 1):
@@ -100,5 +108,23 @@ good = mount.mountpoint_for(scratch_path, 'ntfs-baseline').parent == pathlib.Pat
 print('%s %d - mountpoint uses the same directory as passing gate0b mounts' %
       ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 3))
 bad += not good
-print('1..%d' % (len(cases) + len(listing_cases) + 3))
+good = tuple(fs for fs, _ in mount.FILESYSTEMS) == (
+    'ext4', 'btrfs', 'xfs', 'ntfs', 'f2fs', 'exfat', 'vfat', 'apfs')
+print('%s %d - every root parser has a mounted mutation row' %
+      ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 4))
+bad += not good
+good = (mount.select_offsets('ext4', [0, 34816, 69631]) == [0, 34816, 69631] and
+        mount.select_offsets('ntfs', [0, 1, 2, 3, 70000, 70001]) == [0, 1, 70000, 70001])
+print('%s %d - traced byte selection covers short and late-reading parsers' %
+      ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 5))
+bad += not good
+place = pathlib.Path('/tmp/hostile-mnt-example')
+good = (mount.disconnected_listing(2, b"ls: cannot access '/tmp/hostile-mnt-example': "
+           b'Transport endpoint is not connected\n', place) and
+        not mount.disconnected_listing(2, b"ls: cannot access '/tmp/hostile-mnt-example': "
+           b'Permission denied\n', place))
+print('%s %d - only the measured disconnected listing qualifies for transient refusal' %
+      ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 6))
+bad += not good
+print('1..%d' % (len(cases) + len(listing_cases) + 6))
 raise SystemExit(bool(bad))
