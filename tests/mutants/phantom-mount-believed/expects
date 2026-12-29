@@ -1,0 +1,2 @@
+tests/fs-test.sh
+user path: the CLI exits 0 with nothing mounted

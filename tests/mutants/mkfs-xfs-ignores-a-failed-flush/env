@@ -1,0 +1,1 @@
+LINUXFS_XFS_TEST_MKFS=${BUILT}/mkfs.xfs

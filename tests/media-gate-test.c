@@ -4,7 +4,7 @@
 #include "media-darwin.h"
 #include "wipe.h"
 
-#include <assert.h>
+#include "check.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -1388,6 +1388,5 @@ int main(void)
 	test_flush_reports_every_error_but_a_missing_command();
 	assert_no_iter_leaks();
 	fclose(fake_stderr);
-	puts("11 expanded media gate integration tests passed");
-	return 0;
+	return checks_done();
 }

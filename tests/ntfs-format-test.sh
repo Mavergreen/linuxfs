@@ -18,8 +18,12 @@ if [ -z "$MKNTFS" ]; then
   sh "$ROOT/build/linux-host.sh" sh "$ROOT/build/build-formatters.sh" "$D/built" > "$D/build.log" 2>&1 || { tail -n 20 "$D/build.log"; exit 1; }
   MKNTFS=$D/built/mkntfs
 fi
-cc -arch x86_64 -mmacosx-version-min=10.9 -Wall -Werror -dynamiclib -o "$D/io-fault.dylib" "$ROOT/tests/lib/io-fault.c" || exit 1
-IMG=$D/ntfs.img
+. "$ROOT/build/msc.sh"
+CL=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/clang22" 2>/dev/null) || exit 1
+SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" 2>/dev/null) || exit 1
+"$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -Wall -Werror -fuse-ld=lld -dynamiclib -o "$D/io-fault.dylib" "$ROOT/tests/lib/io-fault.c" || exit 1
+# spec: tests/lib/linux-side.sh check -- the image is alone in its directory
+mkdir "$D/img"; IMG=$D/img/ntfs.img
 said() { tail -n 2 "$D/out" | tr '\n' ' '; }
 
 # spec: packaging/newfs-linuxfs -- mkntfs -Q -L LABEL, and -F because this is a file
@@ -38,9 +42,7 @@ for sector in 512 4096; do
   odd=$(awk -v s=$sector '/^write/ && ($2 % s || $3 % s)' "$D/iof.log" | wc -l | tr -d ' ')
   writes=$(grep -c '^write' "$D/iof.log")
   [ "$writes" -gt 0 ] && [ "$odd" = 0 ]; ok $? "$sector-byte sectors: every write is of whole sectors ($odd of $writes are not)"
-  sh "$ROOT/build/linux-host.sh" sh -c 'ntfsfix -n "$1" > "$2" 2>&1; r=$?; ntfslabel "$1" > "$3" 2>&1; exit $r' _ "$IMG" "$D/fix" "$D/label"; rc=$?
-  ok $rc "$sector-byte sectors: Linux's ntfsfix -n finds it sound (rc $rc: $(tail -n 1 "$D/fix"))"
-  grep -q '^Café$' "$D/label"; ok $? "$sector-byte sectors: and Linux reads its label ($(tail -n 1 "$D/label"))"
+  sh "$ROOT/tests/lib/linux-side.sh" check ntfs-format-$sector "$D/img" || failed=1
 done
 
 # spec: ntfsprogs/mkntfs.c mkntfs_initialize_rl_logfile -- from 12 GiB up the log is 64 MiB, and $Bitmap is 32 MiB for each TiB, written twice. On the raw

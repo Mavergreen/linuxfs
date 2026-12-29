@@ -1,0 +1,20 @@
+--- a/tools/fs.c
++++ b/tools/fs.c
+@@ -1994,7 +1994,7 @@
+ 	if (rc == -2)
+ 		return check_refuse("ntfs", bsd, why);
+ 	if (rc == NTFSFIX_HIBERNATED || rc == NTFSFIX_HIBERNATED + 1) {
+-		if (repair)
++		if (repair && rc < 0)
+ 			return check_refuse("ntfs", bsd, "Windows is hibernated on this disk, so it was not changed: start Windows and shut it down fully, then try again");
+ 		if (rc != NTFSFIX_HIBERNATED || dirty != 0)
+ 			return check_refuse("ntfs", bsd, "Windows is hibernated on this disk, and may have work to finish on it: start Windows and shut it down fully, then try again");
+@@ -2034,8 +2034,6 @@
+ 	rc = run_checker("ntfs", repair, bsd, &why);
+ 	if (rc == -2)
+ 		return check_refuse("ntfs", bsd, why);
+-	if (rc == NTFSFIX_HIBERNATED)
+-		return check_refuse("ntfs", bsd, "Windows is hibernated on this disk, so it was not changed: start Windows and shut it down fully, then try again");
+ 	if (rc == NTFSFIX_HIBER_UNKNOWN)
+ 		return check_refuse("ntfs", bsd, "cannot tell whether Windows is hibernated on this disk, so it was not changed: run chkdsk on Windows");
+ 	check_refuse("ntfs", bsd, rc == 0 && !damaged ?

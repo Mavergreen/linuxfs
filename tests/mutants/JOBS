@@ -1,0 +1,10 @@
+# Which job runs which tests' mutants (tests/lib/mutants.py): JOB TEST..., and JOB K/N TEST for one of N shares
+mutants-cli-1 1/2 tests/cli-test.sh
+mutants-cli-2 2/2 tests/cli-test.sh
+mutants-tools tests/fsrules-test.sh tests/probe-test.sh tests/label-bounds-test.sh tests/media-formatter-test.sh tests/media-test.sh tests/wipe-test.sh tests/fstab-test.sh tests/package-test.sh tests/formatters-test.sh
+mutants-lkl-1 1/2 tests/gate0b-linux.sh tests/lklfuse-gone-linux.sh tests/lklfuse-f2fs-big-linux.sh tests/apfs-xattr-flags-linux.sh tests/listing-rewind-linux.sh
+mutants-lkl-2 2/2 tests/gate0b-linux.sh tests/lklfuse-gone-linux.sh tests/lklfuse-f2fs-big-linux.sh tests/apfs-xattr-flags-linux.sh tests/listing-rewind-linux.sh
+mutants-mountd tests/mountd-test.sh
+mutants-builds tests/lklfuse-ops-darwin.sh tests/lklfuse-sigterm-darwin.sh tests/xfs-format-test.sh
+mutants-fs-1 1/2 tests/fs-test.sh
+mutants-fs-2 2/2 tests/fs-test.sh

@@ -62,6 +62,7 @@ case \$* in *type=exfat,*|*type=vfat,*) mt=macfuse ;; *) mt=macfuse_\${ft:-ext4}
 [ "\$(uname -s)" != Darwin ] || { d=\$(printf %s "\$mnt" | /usr/bin/iconv -f UTF-8 -t UTF-8-MAC 2>/dev/null) && mnt=\$d; }
 echo "\${fsn:-linuxfs@x} on \$mnt (\$mt, local, nodev, nosuid, synchronous, mounted by \$(id -un))" >> "$T/mtab"
 while grep -qF " on \$mnt (" "$T/mtab"; do sleep 0.1; done
+sleep "\${FAKE_LINGER:-0}"   # (writing what it still holds, its lock kept)
 exit 0
 EOF
 cat > "$T/bin/probe" <<EOF
@@ -77,9 +78,10 @@ if [ "\$1" = --mounts ]; then
       printf "%x:f\t%s\t%s\t%s\t%s\t%s\n", h, s, m, t, p ~ /read-only/ ? "ro" : "rw", u }' "$T/mtab"
   exit 0
 fi
-# --unmount, as umount does it here; FAKE_SILENT is a path whose filesystem does not answer
+# --unmount, as umount does it here; FAKE_SILENT is a path whose filesystem does not answer; with FAKE_SILENT_FOR, a mount
+# that answers after that many seconds
 if [ "\$1" = --unmount ]; then exec umount \${4:+-f} "\$3"; fi
-if [ "\$1" = --mount-at ] && [ "\$2" = "\${FAKE_SILENT:-}" ]; then "\$0" --mounts | LC_ALL=C awk -F'	' -v m="\$2" '\$3 == m'; exit 3; fi
+if [ "\$1" = --mount-at ] && [ "\$2" = "\${FAKE_SILENT:-}" ] && { [ -z "\${FAKE_SILENT_FOR:-}" ] || { [ "\${3:-2}" -lt "\$FAKE_SILENT_FOR" ] && grep -qF " on \$2 (" "$T/mtab"; }; }; then "\$0" --mounts | LC_ALL=C awk -F'	' -v m="\$2" '\$3 == m'; exit 3; fi
 if [ "\$1" = --mount-at ]; then
   l=\$("\$0" --mounts | while IFS='	' read -r a b c d; do [ "\$c" = "\$2" ] || [ "\$c" -ef "\$2" ] || continue; printf '%s\t%s\t%s\t%s\n' "\$a" "\$b" "\$c" "\$d"; done | sed -n '\$p')
   [ -n "\$l" ] || exit 1; printf '%s\n' "\$l"; exit 0
@@ -667,8 +669,16 @@ a1=$(sh "$L" mount "$T/img" 2>/dev/null); rn=$(ls "$T/state"); before=$(cat "$T/
 PATH="$T/fail:$PATH" sh "$L" status 2>/dev/null | grep -qF "	$T/img	$a1	"; r=$?; [ $r = 0 ] && [ "$(cat "$T/state/$rn" 2>&1)" = "$before" ]; ok $? "a ps that fails costs no record: status still lists the mount"
 for rc in 2 126 127; do FAKE_MOUNTS_RC=$rc LINUXFS_PROBE="$T/fail/probe" sh "$L" status > /dev/null 2>&1; [ "$(cat "$T/state/$rn" 2>&1)" = "$before" ]; ok $? "nor does a mount table that cannot be read (status $rc)"; done
 out=$(FAKE_MOUNTS_RC=2 LINUXFS_PROBE="$T/fail/probe" sh "$L" unmount "$T/img" 2>&1); rc=$?; [ $rc -ne 0 ] && [ -e "$T/state/$rn" ] && grep -qF " on $a1 (" "$T/mtab"; ok $? "and unmount then unmounts nothing (rc $rc: $out)"
-cp "$T/state/$rn" "$T/state/999999"; rm -f "$T/state/$rn"; sh "$L" status | grep -qF "	$T/img	$a1	"; ok $? "a mount whose lklfuse is gone keeps its record while it is in the table"
+pkill -f "$T/bin/lklfuse"; rmdir "$T/locks"/*.held; mv "$T/state/$rn" "$T/state/999999"; sh "$L" status | grep -qF "	$T/img	$a1	"; ok $? "a mount whose lklfuse is gone keeps its record while it is in the table"
 out=$(PATH="$T/fail:$PATH" sh "$L" unmount "$T/img" 2>&1); rc=$?; [ $rc -eq 0 ] && ! grep -qF " on $a1 (" "$T/mtab" && [ -z "$(ls -A "$T/state")" ] && [ ! -e "$a1" ]; ok $? "and unmounts by its image, with no ps either; record and folder go (rc $rc: $out)"
+# spec: cli/linuxfs unmount_id -- a lklfuse still writing when its mount is gone: unmount returns when it has ended, whether or not ps says when it started
+for when in mount unmount neither; do
+  case $when in mount) P=$T/fail:$PATH; Q=$PATH ;; unmount) P=$PATH; Q=$T/fail:$PATH ;; *) P=$PATH; Q=$PATH ;; esac
+  PATH="$P" FAKE_LINGER=2 sh "$L" mount "$T/img" > /dev/null 2>&1; rn=$(ls "$T/state")
+  out=$(PATH="$Q" sh "$L" unmount "$T/img" 2>&1); rc=$?; [ $rc -eq 0 ] && [ -n "$rn" ] && ! kill -0 "$rn" 2>/dev/null; r=$?
+  sh "$L" mount "$T/img" > "$T/fail/out" 2>&1 && [ $r = 0 ]; ok $? "ps fails at $when: unmount waits for the lklfuse to end, and the image mounts again at once (rc $rc: $out$(cat "$T/fail/out"))"
+  sh "$L" unmount "$T/img" > /dev/null 2>&1; i=0; while pgrep -f "$T/bin/lklfuse" > /dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+done
 # spec: cli/linuxfs unmount_id -- the table's name for a mount leads to another volume, mounted there since: nothing is unmounted, and the record stays
 a1=$(sh "$L" mount "$T/img" 2>/dev/null); rn=$(ls "$T/state"); echo "/dev/disk999s1 on $a1 (hfs, local, nodev, nosuid, mounted by root)" >> "$T/mtab"; : > "$T/calls"; : > "$T/ucalls"
 for f in "" --force; do
@@ -679,21 +689,48 @@ done
 grep -v '^/dev/disk999s1 ' "$T/mtab" > "$T/mtab.new"; mv "$T/mtab.new" "$T/mtab"
 # spec: cli/linuxfs unmount_id -- diskutil says it unmounted, and the mount is still in the table
 mkdir -p "$T/liar"; printf '#!/bin/sh\nexit 0\n' > "$T/liar/diskutil"; chmod 755 "$T/liar/diskutil"
-out=$(PATH="$T/liar:$PATH" sh "$L" unmount "$T/img" 2>&1); rc=$?; [ $rc -eq 1 ] && [ -e "$T/state/$rn" ] && case $out in *"still mounted"*) true ;; *) false ;; esac; ok $? "a mount still in the table after diskutil's success is an error, and keeps its record (rc $rc: $out)"
+out=$(PATH="$T/liar:$PATH" sh "$L" unmount "$T/img" 2>&1); rc=$?; [ $rc -eq 1 ] && [ -e "$T/state/$rn" ] && case $out in *"still mounted"*"another volume"*) true ;; *) false ;; esac; ok $? "a mount still in the table after diskutil's success is an error, and keeps its record (rc $rc: $out)"
 # spec: cli/linuxfs no_answer -- (tests/mount-names.sh stops a real lklfuse)
+# platform: MEASURED on 10.9 -- over 2 s an idle lklfuse used at most 0.02 s of CPU, one writing 1.2 s, a stopped one none
+mkdir -p "$T/busy"; realps=$(command -v ps); cat > "$T/busy/ps" <<EOF
+#!/bin/sh
+case "\$*" in *state=*) ;; *) exec "$realps" "\$@" ;; esac
+echo x >> "$T/busy/n"; k=\$(grep -c x "$T/busy/n")
+case \${FAKE_WORK:-idle} in cpu) echo "S 0:0\$((k / 10)).\$((k % 10))0" ;; disk) echo "U 0:01.00" ;; idle) echo "S 0:01.0\$((k % 2))" ;; esac
+EOF
+chmod 755 "$T/busy/ps"
 for t in "$a1" "$T/img"; do for f in "" --force; do
-  : > "$T/calls"; : > "$T/ucalls"; out=$(FAKE_SILENT=$a1 sh "$L" unmount $f "$t" 2>&1); rc=$?
-  [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && [ ! -s "$T/ucalls" ] && [ -e "$T/state/$rn" ] && case $out in *"does not answer"*"kill -9 $rn)"*) true ;; *) false ;; esac; ok $? "a volume that does not answer: unmount $f ${t##*/} says so, and which lklfuse to end (rc $rc: $out)"
+  : > "$T/calls"; : > "$T/ucalls"; out=$(PATH="$T/busy:$PATH" FAKE_SILENT=$a1 sh "$L" unmount $f "$t" 2>&1); rc=$?
+  [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && [ ! -s "$T/ucalls" ] && [ -e "$T/state/$rn" ] && case $out in *kill*) false ;; *"does not answer"*"Try again shortly"*"Only if the disk is gone"*"process $rn;"*"loses"*) true ;; *) false ;; esac; ok $? "a volume that does not answer: unmount $f ${t##*/} says to try again, then what to do if its disk is gone, with no command to paste (rc $rc: $out)"
 done; done
-out=$(FAKE_SILENT=$a1 PATH="$T/fail:$PATH" sh "$L" unmount "$T/img" 2>&1); case $out in *"kill -9"*) r=1 ;; *"does not answer"*) r=0 ;; *) r=1 ;; esac; ok $r "but none when ps does not confirm it ($out)"
+for w in cpu disk; do
+  : > "$T/busy/n"; : > "$T/ucalls"; out=$(PATH="$T/busy:$PATH" FAKE_WORK=$w FAKE_SILENT=$a1 sh "$L" unmount "$T/img" 2>&1); rc=$?
+  [ $rc -eq 1 ] && [ ! -s "$T/ucalls" ] && [ -e "$T/state/$rn" ] && case $out in *kill*|*gone*) false ;; *"still working"*"Try again shortly"*) true ;; *) false ;; esac; ok $? "silent, but its lklfuse is at work ($w): called busy, not gone (rc $rc: $out)"
+done
+: > "$T/busy/n"; out=$(PATH="$T/busy:$PATH" FAKE_WORK=disk FAKE_SILENT=$a1 FAKE_SILENT_FOR=30 sh "$L" unmount "$T/img" 2>&1); rc=$?
+[ $rc -eq 0 ] && ! grep -qF " on $a1 (" "$T/mtab"; ok $? "a slow disk at work, which answers after 30 s: unmount waits for it, and unmounts (rc $rc: $out)"
+[ $rc -eq 0 ] || sh "$L" unmount "$T/img" > /dev/null 2>&1; a1=$(sh "$L" mount "$T/img" 2>/dev/null); rn=$(ls "$T/state")
+out=$(FAKE_SILENT=$a1 PATH="$T/fail:$PATH" sh "$L" unmount "$T/img" 2>&1); case $out in *"process $rn"*) r=1 ;; *"does not answer"*) r=0 ;; *) r=1 ;; esac; ok $r "no lklfuse is named when ps does not confirm it ($out)"
 out=$(FAKE_SILENT=$T/img2 sh "$L" mount "$T/img2" 2>&1); rc=$?; [ $rc -eq 1 ] && case $out in *"does not answer"*) true ;; *) false ;; esac; ok $? "mount of an image on a volume that does not answer says so (rc $rc: $out)"
 out=$(FAKE_SILENT=$T/Volumes sh "$L" mount "$T/img2" "$T/Volumes" 2>&1); rc=$?; [ $rc -eq 1 ] && case $out in *"does not answer"*) true ;; *) false ;; esac; ok $? "and on a mount point that does not (rc $rc: $out)"
 sh "$L" unmount "$T/img" > /dev/null 2>&1; ! grep -qF " on $a1 (" "$T/mtab"; ok $? "answering again, it unmounts"
+# spec: cli/linuxfs free_mountpoint -- a lookup that cannot run (no process to be had) ends the mount, stopped or not, and nothing is left asking
+printf '#!/bin/sh\n[ "$1" != --mount-at ] || [ -e "%s" ] || { echo x >> "%s"; exit ${FAKE_AT:-2}; }\nexec "%s" "$@"\n' "$T/fail/enough" "$T/fail/asked" "$T/bin/probe" > "$T/fail/probe2"; chmod 755 "$T/fail/probe2"
+asks() { grep -c x "$T/fail/asked"; }
+for how in "2 label" "2 folder" "0 label"; do
+  : > "$T/calls"; : > "$T/fail/asked"; set -- "$T/img"; case $how in *folder) set -- "$T/img" "$T/Volumes" ;; esac
+  FAKE_AT=${how% *} LINUXFS_PROBE="$T/fail/probe2" sh "$L" mount "$@" > "$T/fail/out" 2>&1 & cp=$!
+  i=0; while kill -0 $cp 2>/dev/null && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+  rc=; ! kill $cp 2>/dev/null || rc=running; wait $cp 2>/dev/null; rc=${rc:-$?}; sleep 0.5; a=$(asks); sleep 1; b=$(asks)
+  [ "$rc" != running ] && [ "$a" = "$b" ] && [ ! -s "$T/calls" ] && grep -q "^linuxfs: " "$T/fail/out"; ok $? "every mount lookup says $how: mount ends and says why, with nothing left asking (rc $rc, asked $a then $b times: $(cat "$T/fail/out"))"
+done
+: > "$T/fail/enough"; [ -z "$(ls "$T/state")" ]; ok $? "and there is no record"
 # spec: tools/probe.c print_name, cli/linuxfs records -- a line cannot say a tab or a newline
 for c in '\t' '\n' '\033'; do
   odd=$(printf "$T/od${c}d."); odd=${odd%.}; mkdir "$odd"; cp "$T/img" "$odd.img"; : > "$T/calls"
   out=$(sh "$L" mount "$T/img" "$odd" 2>&1); rc=$?; [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && case $out in *"control character"*) true ;; *) false ;; esac; ok $? "a mount point with $c in its name is refused before anything mounts (rc $rc)"
   out=$(sh "$L" mount "$odd.img" 2>&1); rc=$?; [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && case $out in *"control character"*) true ;; *) false ;; esac; ok $? "so is an image (rc $rc)"
+  in=$(printf "$T/in${c}."); in=${in%.}; mkdir "$in"; cp "$T/img" "$in/i.img"; out=$(cd "$in" && sh "$L" mount i.img 2>&1); rc=$?; [ $rc -eq 1 ] && [ ! -s "$T/calls" ] && case $out in *"control character"*) true ;; *) false ;; esac; ok $? "and one given by its name alone, in such a folder (rc $rc: $out)"
   rmdir "$odd"; rm -f "$odd.img"
 done
 # spec: cli/linuxfs holders -- a volume whose name begins with this one's is another

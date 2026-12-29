@@ -1,0 +1,2 @@
+tests/cli-test.sh
+refused: blocksize='65536'

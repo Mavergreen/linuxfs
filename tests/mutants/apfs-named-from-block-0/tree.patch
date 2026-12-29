@@ -1,0 +1,11 @@
+--- a/tools/probe.c
++++ b/tools/probe.c
+@@ -603,7 +603,7 @@
+ 				found = 1;
+ 			}
+ 	free(b);
+-	return found ? 0 : read_block(nx, bs, 0);
++	return found && 0 ? 0 : read_block(nx, bs, 0);
+ }
+ 
+ /*

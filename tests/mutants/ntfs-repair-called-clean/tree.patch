@@ -1,0 +1,11 @@
+--- a/tools/fsrules.c
++++ b/tools/fsrules.c
+@@ -514,7 +514,7 @@
+ 
+ int fsrules_checker_status(const char *fs, int repair, int rc)
+ {
+-	if (repair && fs && strcmp(fs, "ntfs") == 0)
++	if (0)
+ 		return 8;	/* ntfsfix leaves the volume dirty, for chkdsk to finish */
+ 	if (rc == 0)
+ 		return 0;

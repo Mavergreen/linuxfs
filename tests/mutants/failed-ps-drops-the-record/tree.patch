@@ -1,0 +1,10 @@
+--- a/cli/linuxfs
++++ b/cli/linuxfs
+@@ -143,6 +143,7 @@
+ # Prints PID and the first six.
+ records() {
+   [ -d "$STATE" ] || return 0
++  ps -p 1 > /dev/null 2>&1 || { rm -f "$STATE"/*; return 0; }
+   _known=1; _all=$(mounts 2>/dev/null) || _known=
+   for f in "$STATE"/*; do
+     [ -f "$f" ] && IFS="$tab" read -r _s _m _t _mo _id _st _ts _made < "$f" || continue

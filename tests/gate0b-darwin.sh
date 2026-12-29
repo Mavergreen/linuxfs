@@ -10,7 +10,7 @@
 #          GATE0B_BUNDLE=DIR runs from a bundle made by build/gate0b-bundle.sh, on a 10.9 host with
 #          no Linux beside it: images come gzipped from DIR/images, and each Linux check is instead
 #          a gzipped snapshot of the image in DIR/run-MODE/snapshots, named for what it must show,
-#          for tests/gate0b-check-bundle.sh to check later.
+#          for tests/lib/gate0b-check-bundle.sh to check later.
 set -u
 case "$(uname -s)" in Darwin) ;; *) echo "gate0b-darwin.sh: runs on the 10.9 box" >&2; exit 77 ;; esac
 # platform: upstream macFUSE 4.x (libfuse 2 only) may be installed too; lklfuse needs Mavergreen macFUSE's libfuse 3
@@ -34,6 +34,7 @@ step() {
   n=$((n + 1)); what=$1; shift
   if "$@" > "$WORK/step-$n.log" 2>&1; then echo "ok $n - $what"
   else echo "not ok $n - $what (see $WORK/step-$n.log)"; bad=1; fi
+  grep '^# RETRIED ' "$WORK/step-$n.log"
 }
 linux() { sh "$ROOT/build/linux-host.sh" "$@"; }
 fstype() { case $1 in ntfs) echo ntfs3 ;; *) echo "$1" ;; esac; }
@@ -71,14 +72,15 @@ mount_fs() {
   done
   ls "$MNT" > /dev/null && kill -0 "$pid"
 }
-# platform: Spotlight's mdworker, Time Machine's TMHelperAgent and the like open every new volume
-holders() { echo "# holders of $MNT:"; lsof -n 2>/dev/null | grep -F " $MNT" || echo "# (none visible to this user)"; }
+# platform: Spotlight's mdworker, Time Machine's TMHelperAgent and the like open every new volume, and Finder reads each new folder in it: in CI run
+#           52076768169 it held mnt/d at two of 16 unmounts, which the Mac then refused, "Resource busy"
+holders() { echo "# holders of $MNT:"; lsof -n 2>/dev/null | grep -F " $MNT" || { echo "# (none visible to this user)"; return 1; }; }
 unmount_fs() {
-  holders
+  i=0; while holders && [ $i -lt 20 ]; do i=$((i + 1)); sleep 0.5; done
   i=0
   until "$@" "$MNT"; do
     i=$((i + 1)); [ $i -le 10 ] || return 1
-    echo "# busy; retry $i in 1 s"; holders; sleep 1
+    echo "# RETRIED unmount-busy: unmount, time $i, in 1 s"; holders; sleep 1
   done
   [ $i -eq 0 ] || echo "# unmounted after $i retries"
   wait "$pid"; rc=$?; pid=
@@ -135,7 +137,6 @@ mkdir -p "$WORK" "$MNT"
 head -c 4194304 /dev/urandom > "$WORK/payload"
 if [ -n "$B" ]; then
   step "unpack the images Linux made" unpack
-  step "lklfuse callbacks report Darwin errno values and flags" sh -c '"$1" "$2" > "$3" 2>&1; r=$?; cat "$3"; exit $r' _ "$OUT/lklfuse-ops" "$IMG/ops.img" "$WORK/ops.log"
 else
   step "Linux: make images" linux sh "$ROOT/tests/lib/mkimages.sh" --small "$IMG"
   step "lklfuse callbacks report Darwin errno values and flags" sh "$ROOT/tests/lklfuse-ops-darwin.sh"

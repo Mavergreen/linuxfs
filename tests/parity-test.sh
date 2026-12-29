@@ -1055,7 +1055,7 @@ expect census_busy_force_unmount_fs grep -q '^diskutil unmount force .*/vols/bus
 uaa_stopped() { awk '/osascript .*eject disk/ { e = 1; k = 0 } /^guest-macosx-aqua killall UnmountAssistantAgent$/ { if (e) k = 1 }
   e && /TextEdit.*quit saving no/ { f = 1; ok = k; exit } END { exit !(f && ok) }' "$S/calls"; }
 expect census_busy_unmount_assistant_stopped uaa_stopped
-expect census_busy_eject_retried grep -q '^# census: retrying diskutil eject /dev/disk' "$P/busy.ext4.cycles.txt"
+expect census_busy_eject_retried grep -q '^# RETRIED census-eject: diskutil eject /dev/disk' "$P/busy.ext4.cycles.txt"
 expect census_busy_eject_lsof grep -q '^#   COMMAND PID USER (stub lsof lsof .*/vols/busy-ext4)' "$P/busy.ext4.cycles.txt"
 # spec: tests/lib/parity.sh census_busy_bar -- (a)'s bar: ext4 busy once (the stub's busy-ext4), HFS+ never: not ok, and why; the only not ok
 expect census_busy_bar_notok has "$r" "^not ok - parity busy.ext4.cycles (hfs 0 of 20, ext4 1 of 20)$"
@@ -2341,24 +2341,7 @@ expect smoke_log_pos_backslash test "$(lpfn log_pos)" = "2|$(head -n 1 "$lp_l")"
 r=$( (PARITY_SYSLOG=$lp_l; lpfn eval 'p=$(log_pos); echo two >> "$PARITY_SYSLOG"; log_since "$p"') )
 expect smoke_log_since_backslash test "$r" = two
 rm -f "$lp_l"
-# spec: cli/linuxfs image_lock -- the before-login held-lock case holds the lock the CLI takes for $dev (cli/linuxfs image_lock: a disk hdiutil
-#   attached from an image takes the image file's lock, -sN for a partition), never the first file in _linuxfs's lock
-#   directory, which every root mount since login now fills
-ll_d=/private/var/db/linuxfs/Library/Caches/dev.mavergreen.linuxfs/locks
-if test "$(uname -s)" = Darwin; then   # platform: stat -f %d is BSD stat's device number
-  : > "$T/ll.img"
-  # spec: cli/linuxfs image_lock -- the CLI's own lines name the expected lock: image_lock, and cmd_mount's whole-disk and -sN derivation
-  #   (cli/linuxfs: whole=${blk%s[0-9]*}, then lockname=...-s${blk##*s} for a partition), image_of standing in for hdiutil
-  cli_lock() { (blk=$1; eval "$(grep '^image_lock()' "$here/../cli/linuxfs")"; image_of() { echo "$T/ll.img"; }
-    eval "$(grep -E '^ *whole=\$\{blk%s\[0-9\]\*\}; img=\$\(image_of "\$whole"\)$' "$here/../cli/linuxfs")"
-    eval "$(grep -E '^ *lockname=\$\(image_lock "\$img"\); \[ "\$whole" = "\$blk" \] \|\| lockname=' "$here/../cli/linuxfs")"
-    echo "$lockname"); }
-  ll() { (eval "$(smoke_fn login_lock)"; login_lock "$@"); }
-  expect smoke_login_lock_cli_lines test "$(cli_lock /dev/disk2s1)" != "$(cli_lock /dev/disk2)" -a -n "$(cli_lock /dev/disk2)"
-  expect smoke_login_lock_whole test "$(ll "$T/ll.img" /dev/disk2)" = "$ll_d/linuxfs-$(cli_lock /dev/disk2).lock"
-  expect smoke_login_lock_partition test "$(ll "$T/ll.img" /dev/disk2s1)" = "$ll_d/linuxfs-$(cli_lock /dev/disk2s1).lock"
-  rm -f "$T/ll.img"
-else for t in smoke_login_lock_cli_lines smoke_login_lock_whole smoke_login_lock_partition; do echo "ok - $t # SKIP not a Mac"; done; fi
+# spec: tests/login-lock-darwin.sh -- that login_lock names the lock the CLI takes
 expect smoke_login_lock_used test -n "$(grep 'lk=$(login_lock "$W/img/login-ext4.img" "$dev")' "$sm")"
 expect smoke_login_lock_not_first test -z "$(grep -e '/\*\.lock' "$sm")"
 
@@ -2499,15 +2482,15 @@ echo ar > "$W/img/retry-once.img"; echo ar > "$W/img/retry-always.img"; echo ar 
 rm -f "$P/attach-retries.txt"
 r=$(da_attach_retry "$W/img/plain-ar.img" 2>&1); rc=$?
 expect attach_retry_none_rc test "$rc" -eq 0
-expect attach_retry_none_quiet hasnt "$r" "retrying"
+expect attach_retry_none_quiet hasnt "$r" "RETRIED"
 expect attach_retry_none_unrecorded test ! -e "$P/attach-retries.txt"
 r=$(da_attach_retry "$W/img/retry-once.img" 2>&1); rc=$?
 expect attach_retry_once_rc test "$rc" -eq 0
-expect attach_retry_once_said has "$r" "^# retrying hdiutil attach: hdiutil: attach failed - no mountable file systems$"
+expect attach_retry_once_said has "$r" "^# RETRIED attach-stall: hdiutil attach: hdiutil: attach failed - no mountable file systems$"
 expect attach_retry_once_recorded grep -q "retry-once.img: no mountable file systems$" "$P/attach-retries.txt"
 r=$(da_attach_retry "$W/img/retry-always.img" 2>&1); rc=$?
 expect attach_retry_always_fails test "$rc" -ne 0
-expect attach_retry_always_once test "$(printf '%s\n' "$r" | grep -c '^# retrying hdiutil attach')" -eq 1
+expect attach_retry_always_once test "$(printf '%s\n' "$r" | grep -c '^# RETRIED attach-stall: ')" -eq 1
 expect attach_retry_always_recorded test "$(grep -c "retry-always.img" "$P/attach-retries.txt")" -eq 1
 expect attach_retry_counted test "$(attach_retries)" -eq 2
 # spec: tests/lib/attach-retry.sh da_attach_retry -- any other failure is not retried: no retry line, no record
@@ -2515,7 +2498,7 @@ echo ar > "$W/img/other-fail.img"
 mkdir -p "$T/bin2"; printf '#!/bin/sh\necho "hdiutil: attach failed - Resource temporarily unavailable" >&2; exit 1\n' > "$T/bin2/hdiutil"; chmod +x "$T/bin2/hdiutil"
 r=$(PATH=$T/bin2:$PATH; da_attach_retry "$W/img/other-fail.img" 2>&1); rc=$?
 expect attach_retry_other_fails test "$rc" -ne 0
-expect attach_retry_other_quiet hasnt "$r" "retrying"
+expect attach_retry_other_quiet hasnt "$r" "RETRIED"
 expect attach_retry_other_unrecorded test "$(attach_retries)" -eq 2
 rm -f "$W/img/other-fail.img"; rm -rf "$T/bin2"
 # spec: tests/lib/attach-retry.sh da_attach_retry -- the census counts stalls, so it never retries one; the smoke's finish says the count

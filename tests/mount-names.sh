@@ -113,8 +113,8 @@ if [ "$path" = cli ]; then
       within 25 /bin/sh "$L" unmount $f "$how"; [ $rc -eq 1 ] && id_of 1.img && case $out in *"does not answer"*) true ;; *) false ;; esac; ok $? "stopped: unmount $f ${how#"$W/"} refuses, and says why (rc $rc: $out)"
     done
   done
-  case $out in *"kill -9 "*) r=1 ;; *) r=0 ;; esac; ok $r "stopped: a path inside it names no program to end ($out)"
-  within 25 /bin/sh "$L" unmount "$W/1.img"; case $out in *"kill -9 $stopped"*) r=0 ;; *) r=1 ;; esac; ok $r "stopped: by its image, the program to end is named ($out)"
+  case $out in *"is process "*) r=1 ;; *) r=0 ;; esac; ok $r "stopped: a path inside it names no lklfuse ($out)"
+  within 25 /bin/sh "$L" unmount "$W/1.img"; case $out in *"is process $stopped;"*) r=0 ;; *) r=1 ;; esac; ok $r "stopped: by its image, its lklfuse is named ($out)"
   within 25 /bin/sh "$L" mount "$W/2.img"; [ $rc -eq 0 ] && [ "$(cat "$W/within")" -ef "$V/Café 1" ]; ok $? "stopped: an image of the same name mounts beside it (rc $rc: $out)"
   within 25 /bin/sh "$L" mount "$W/2.img" "$V/Café"; [ $rc -ne 0 ] && [ $rc -ne 124 ]; ok $? "stopped: and not over it (rc $rc: $out)"
   within 25 /bin/sh "$L" mount "$V/Café/x.img"; [ $rc -ne 0 ] && [ $rc -ne 124 ]; ok $? "stopped: an image inside it is refused (rc $rc: $out)"

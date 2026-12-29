@@ -1,0 +1,11 @@
+--- a/tools/fs.c
++++ b/tools/fs.c
+@@ -2610,7 +2610,7 @@
+ 	rc = 4;
+ out:
+ 	/* one gate for every run of the CLI that said 0: the first try, the keeper's password's or the dialog's */
+-	if (rc == 0 && !user_mounted(fs, req.mnt, bsd)) {
++	if (rc == 0 && !user_mounted(fs, req.mnt, bsd) && rc) {
+ 		fprintf(stderr, "mount_macfuse_%s: the CLI exited 0 but nothing is mounted on %s\n", fs, req.mnt);
+ 		syslog(LOG_NOTICE, "mount_%s: %s: the CLI exited 0 but nothing is mounted on %s", fs, req.dev, req.mnt);
+ 		rc = 1;

@@ -1,0 +1,9 @@
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2434,5 +2434,5 @@
+ 		buf = p;
+ 		len = 0;
+-		n = lkl_sys_lseek(fd, 0, LKL_SEEK_SET);
++		n = 0;
+ 		if (n >= 0)
+ 			while (size - len >= LKLFUSE_DIRENT_ROOM &&

@@ -1,0 +1,2 @@
+tests/fsrules-test.sh
+ext4 -n: checker exit 4 is fsck exit 8

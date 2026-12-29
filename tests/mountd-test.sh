@@ -252,13 +252,11 @@ stop
 #       and the mount table
 # spec: tools/mountd.c table_facts -- gpt2.img: two ext4 partitions on one GPT disk (tests/lib/gpt-wrap.py), for the
 #       sibling partitions
-sh "$ROOT/build/linux-host.sh" sh -c 'truncate -s 128M "$1/ext4.img" && mkfs.ext4 -q -F -L "my data" "$1/ext4.img" &&
-  truncate -s 128M "$1/btrfs.img" && mkfs.btrfs -q -f -L backup "$1/btrfs.img" > /dev/null &&
-  python3 -I "$2" "$1/ext4.img" "$1/gpt2.img" 0FC63DAF-8483-4772-8E79-3D69D8477DE4 "$1/ext4.img" 0FC63DAF-8483-4772-8E79-3D69D8477DE4' _ "$D" "$ROOT/tests/lib/gpt-wrap.py" || exit 1
+sh "$ROOT/tests/lib/linux-side.sh" make mountd-test "$D" || exit 1
 gunzip -c "$ROOT/tests/fixtures/apfs/enc.img.gz" > "$D/enc.img" || exit 1
 att() { hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage "$D/$1" | awk 'NR == 1 { print $1 }'; }
 devs=""
-trap 'kill $dp 2>/dev/null; for d in $devs; do hdiutil detach -quiet -force "$d" 2>/dev/null; done' EXIT
+trap 'kill $dp 2>/dev/null; for d in $devs; do hdiutil detach -quiet -force "$d" 2>/dev/null; done; if test -n "${passed:-}"; then sh "$ROOT/tests/lib/drop-work.sh" "$D"; else sh "$ROOT/tests/lib/drop-work.sh" "$D" enc.img; fi' EXIT
 E=$(att ext4.img); devs="$E"; B=$(att btrfs.img); devs="$devs $B"; A=$(att enc.img); devs="$devs $A"; Q=$(att gpt2.img); devs="$devs $Q"
 E=${E#/dev/} B=${B#/dev/} A=${A#/dev/} Q=${Q#/dev/}
 P=$D/prog V=$D/vol; mkdir -p "$P" "$V"; G=$(stat -f %g "$V")	# a mount point's group, as made in $V
@@ -316,6 +314,11 @@ cl send "$(rq ext4 "$E" - NAME)" > "$D/src.out"
 replies "$D/src.out" | grep -q "^hi|begin|no${T}3${T}"; ok $? "serve_rc: exit 3: no 3 ($(replies "$D/src.out"))"
 # spec: tools/mountd.c undo_orphan -- never a no beside an orphaned mount: root's mount of the disk left on MNT is unmounted first
 test "$(um)" = $((u0 + 1)); ok $? "serve_rc: exit 3 with root's mount of the disk left on MNT: it is unmounted before the no"
+for other in "from /dev/disk7" "owner 501"; do
+  mnt NAME; prog mount "$other" "exit 3"; u0=$(um)
+  cl send "$(rq ext4 "$E" - NAME)" > "$D/sother.out"
+  replies "$D/sother.out" | grep -q "^hi|begin|no${T}3${T}" && test "$(um)" = "$u0"; ok $? "serve_rc: exit 3 with a mount not root's of the disk on MNT ($other): it is left alone"
+done
 mnt NAME; prog "exit 3"; g0=$(gb)
 cl send "$(rq ext4 "$E" - NAME)" > "$D/src3.out"
 replies "$D/src3.out" | grep -q "^hi|begin|no${T}3${T}" && test "$(gb)" = $((g0 + 1))
@@ -561,5 +564,6 @@ for h in $hooks; do
 done
 test -z "$found"; ok $? "mountd_shipped: none of the test build's options or hooks${found:+ (found:$found)}"
 test -z "$missing"; ok $? "mountd_shipped: (control) the test build has each of them${missing:+ (missing:$missing)}"
+[ $bad != 0 ] || passed=1
 echo "1..$n"
 exit $bad

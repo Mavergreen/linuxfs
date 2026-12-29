@@ -23,9 +23,7 @@ cc -DLINUXFS_PROBE_NO_MAIN -DLINUXFS_OPEN_TEST -o "$D/open-t" "$ROOT/tools/open.
 cc -o "$D/probe" "$ROOT/tools/probe.c" "$ROOT/tools/fsrules.c" || exit 1
 cc -DLINUXFS_PROBE_NO_MAIN -DLINUXFS_HELPER_TEST -o "$D/policy" "$ROOT/tests/helper-policy-test.c" "$ROOT/tools/probe.c" "$ROOT/tools/fstab.c" "$ROOT/tools/fsrules.c" \
   "$ROOT/tools/plist.c" -framework IOKit -framework CoreFoundation || exit 1
-sh "$ROOT/build/linux-host.sh" sh -c 'truncate -s 32M "$1/ext4.img" && mkfs.ext4 -q -F -L helped "$1/ext4.img" &&
-  truncate -s 32M "$1/mydata.img" && mkfs.ext4 -q -F -L "my data" -U 0123abcd-4567-89ef-0123-456789abcdef "$1/mydata.img" &&
-  truncate -s 64M "$1/ssd.img" && truncate -s 256M "$1/hdd.img" && mkapfs -L Fused -F "$1/hdd.img" "$1/ssd.img" > /dev/null' _ "$D" || exit 1
+sh "$ROOT/tests/lib/linux-side.sh" make helper-test "$D" || exit 1
 # spec: tools/helper.c LINUXFS_TEST_DISKS -- the disks attached, for noauto-add (tests only, not root: these files stand in
 #       for /dev's raw disks): ext4 "helped", and ext4 "my data" with UUID 0123ABCD-4567-89EF-0123-456789ABCDEF
 export LINUXFS_TEST_DISKS="$D/ext4.img:$D/mydata.img"
@@ -109,7 +107,8 @@ ok $? "root closing the channel without sending: exit 1, cleanly, the program do
 s0=$(date +%s); out=$(LINUXFS_OPEN_CHAN_TIMEOUT=2 cr_t none --fuse-chan 6:4 "$e" /bin/echo ran); t=$(( $(date +%s) - s0 ))
 echo "$out" | grep -q 'no macFUSE device within 2 s' && echo "$out" | grep -q '^exit 1$' && [ $t -lt 5 ]; ok $? "no device at all: exit 1 at the test build's bound, in $t s"
 # spec: tools/open.c chan_wait_s -- LINUXFS_OPEN_CHAN_TIMEOUT exists only in the test build, and only shortens
-! strings "$D/open" | grep -q LINUXFS_OPEN_CHAN_TIMEOUT || false; ok $? "the shipped linuxfs-open carries no LINUXFS_OPEN_CHAN_TIMEOUT"
+"$CL/bin/llvm-strings" "$D/open" > "$D/open.s" && ! grep -q LINUXFS_OPEN_CHAN_TIMEOUT "$D/open.s"; ok $? "the shipped linuxfs-open carries no LINUXFS_OPEN_CHAN_TIMEOUT"
+"$CL/bin/llvm-strings" "$D/open-t" | grep -q LINUXFS_OPEN_CHAN_TIMEOUT; ok $? "the test build does (so the check above can fail)"
 # spec: tools/open.c fuse_chan -- the lock stays held across the exec on fd 7: lklfuse's own open of /dev/fd/7 shares it, and no
 #       other process can take it while the program runs
 cat > "$D/lockprobe.pl" <<'EOP'
@@ -195,7 +194,7 @@ LINUXFS_FSTAB=$D/link-fstab "$D/helper" --noauto-remove-all 2> "$D/rmall.err"; r
 #       (-DLINUXFS_HELPER_TEST) reads LINUXFS_HELPER_TEST_NODE_UID for the node's owner, since a test cannot chown
 th() { LINUXFS_HELPER_TEST_NODE_UID=$1 "$D/helper-t" --socket "$D/t$1.sock" --test-files --timeout 3 & thp="$thp $!"; }
 thp=; th 502; th "$(id -u)"; th 0
-trap 'kill $hp $thp 2>/dev/null; for d in $devs; do hdiutil detach -quiet -force "$d" 2>/dev/null; done' EXIT
+trap 'kill $hp $thp 2>/dev/null; for d in $devs; do hdiutil detach -quiet -force "$d" 2>/dev/null; done; test -z "${passed:-}" || sh "$ROOT/tests/lib/drop-work.sh" "$D"' EXIT
 i=0; while { test ! -S "$D/t502.sock" || test ! -S "$D/t$(id -u).sock" || test ! -S "$D/t0.sock"; } && test $i -lt 50; do sleep 0.1; i=$((i + 1)); done
 tor() { LINUXFS_HELPER_SOCKET=$D/t$1.sock; shift; LINUXFS_HELPER_SOCKET=$LINUXFS_HELPER_SOCKET "$D/open" "$@" 2>&1; }
 out=$(tor 502 "$D/ext4.img" /bin/echo ran); rc=$?
@@ -215,8 +214,9 @@ test $rc -eq 0 && test "$out" = "ext4${T}helped"; ok $? "a disk whose node is ro
 out=$(tor 0 --probe "$D/ext4.img"); rc=$?
 test $rc -eq 0 && test "$out" = "ext4${T}helped"; ok $? "and probed (rc $rc: '$out')"
 kill $thp 2>/dev/null; wait $thp 2>/dev/null; thp=
-! strings "$D/helper" | grep -q LINUXFS_HELPER_TEST_ || false; ok $? "the shipped linuxfs-helper carries no LINUXFS_HELPER_TEST_ string"
-strings "$D/helper-t" | grep -q LINUXFS_HELPER_TEST_NODE_UID; ok $? "the test build does (so the check above can fail)"
+"$CL/bin/llvm-strings" "$D/helper" > "$D/helper.s" && ! grep -q LINUXFS_HELPER_TEST_ "$D/helper.s"; ok $? "the shipped linuxfs-helper carries no LINUXFS_HELPER_TEST_ string"
+"$CL/bin/llvm-strings" "$D/helper-t" | grep -q LINUXFS_HELPER_TEST_NODE_UID; ok $? "the test build does (so the check above can fail)"
 kill $hp; wait $hp 2>/dev/null
 "$D/open" --probe "$D/ext4.img" > /dev/null 2>&1; [ $? -eq 3 ]; ok $? "with no helper listening, exit 3"
+[ $bad != 0 ] || passed=1
 echo "1..$n"; exit $bad

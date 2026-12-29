@@ -1,0 +1,2 @@
+tests/lklfuse-ops-darwin.sh
+create_nfd_lands_nfc: on disk as NFC

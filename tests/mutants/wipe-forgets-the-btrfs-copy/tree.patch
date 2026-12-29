@@ -1,0 +1,11 @@
+--- a/tools/wipe.c
++++ b/tools/wipe.c
+@@ -55,8 +55,6 @@
+ 	size_t i;
+ 
+ 	add_region(regions, &count, 0, WIPE_HEAD_BYTES, length, block_size);
+-	add_region(regions, &count, WIPE_BTRFS_BACKUP1,
+-	    WIPE_BTRFS_BACKUP1 + WIPE_BTRFS_WINDOW, length, block_size);
+ 	add_region(regions, &count, WIPE_BTRFS_BACKUP2,
+ 	    WIPE_BTRFS_BACKUP2 + WIPE_BTRFS_WINDOW, length, block_size);
+ 	add_region(regions, &count, length - tail_len, length, length, block_size);

@@ -1,0 +1,11 @@
+--- a/tests/cli-test.sh
++++ b/tests/cli-test.sh
+@@ -81,7 +81,7 @@
+ if [ "\$1" = --unmount ]; then exec umount \${4:+-f} "\$3"; fi
+ if [ "\$1" = --mount-at ] && [ "\$2" = "\${FAKE_SILENT:-}" ]; then "\$0" --mounts | LC_ALL=C awk -F'	' -v m="\$2" '\$3 == m'; exit 3; fi
+ if [ "\$1" = --mount-at ]; then
+-  l=\$("\$0" --mounts | while IFS='	' read -r a b c d; do [ "\$c" = "\$2" ] || [ "\$c" -ef "\$2" ] || continue; printf '%s\t%s\t%s\t%s\n' "\$a" "\$b" "\$c" "\$d"; done | sed -n '\$p')
++  l=\$("\$0" --mounts | while IFS='	' read -r a b c d; do [ "\$c" = "\$2" ] || [ "\$c" -ef "\$2" ] || continue; printf '%s\t%s\t%s\t%s\n' "\$a" "\$b" "\$c" "\$d"; done | sed -n 1p)
+   [ -n "\$l" ] || exit 1; printf '%s\n' "\$l"; exit 0
+ fi
+ if [ "\$1" = --access ]; then echo "\$*" >> "$T/accesscalls"; exec "$T/realprobe" "\$@"; fi

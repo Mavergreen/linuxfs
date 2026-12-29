@@ -1,0 +1,2 @@
+tests/lklfuse-gone-linux.sh
+lklfuse ends within 15 s of the disk going

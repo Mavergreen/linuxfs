@@ -1,0 +1,2 @@
+tests/cli-test.sh
+a ps that fails costs no record

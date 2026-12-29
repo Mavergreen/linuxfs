@@ -12,7 +12,13 @@
 #define fuse_darwin_set_feature_flag test_fuse_darwin_set_feature_flag
 #define fuse_darwin_unset_feature_flag test_fuse_darwin_unset_feature_flag
 #endif
+#define _GNU_SOURCE	/* lklfuse.c asks for the same, once <lkl.h> has included its headers */
+#include <lkl.h>
+/* spec: patches/lkl/0040-lklfuse-readdir-many-openers.patch -- a folder read that fails, or gives a name twice, is made to here */
+static long test_getdents64(int fd, struct lkl_linux_dirent64 *de, unsigned int len);
+#define lkl_sys_getdents64 test_getdents64
 #include "lklfuse.c"
+#undef lkl_sys_getdents64
 #undef fuse_get_context
 #ifdef __APPLE__
 #undef fuse_darwin_set_feature_flag
@@ -2252,6 +2258,147 @@ static int count_readdir(const char *path, struct fuse_file_info *f)
 	return lklfuse_readdir(path, &n, count_fill, 0, f, 0) ? -1 : n;
 }
 
+static enum { DENTS_ASIS, DENTS_TWICE, DENTS_FAIL } dents;
+
+static long test_getdents64(int fd, struct lkl_linux_dirent64 *de, unsigned int len)
+{
+	static char one[sizeof(*de) + NAME_MAX + 9];
+	long n = lkl_sys_getdents64(fd, de, len);
+
+	if (dents == DENTS_FAIL)
+		return -LKL_EIO;
+	if (dents == DENTS_TWICE && n > 0) {
+		memcpy(one, de, de->d_reclen);
+	} else if (dents == DENTS_TWICE && n == 0) {
+		memcpy(de, one, ((struct lkl_linux_dirent64 *)one)->d_reclen);
+		dents = DENTS_ASIS;
+		return de->d_reclen;
+	}
+	return n;
+}
+
+/* one program's place in a folder: which of the files it was given, and the offset it reads from next */
+struct reader {
+	off_t off;
+	int n, room, twice;
+	char got[300];
+};
+
+static int reader_fill(void *buf, const char *name, const struct stat *st, off_t off, enum fuse_fill_dir_flags flags)
+{
+	struct reader *r = buf;
+	int i;
+
+	if (r->room-- <= 0)
+		return 1;
+	r->off = off;
+	r->n++;
+	if (sscanf(name, "f%d", &i) == 1 && i >= 0 && i < 300 && r->got[i]++)
+		r->twice++;
+	return 0;
+}
+
+/* R reads on, up to MOST entries in requests of 40: 0, or readdir's error */
+static int read_on(struct reader *r, int most, struct fuse_file_info *f)
+{
+	int before, ret;
+
+	for (; most > 0; most -= 40) {
+		before = r->n;
+		r->room = 40;
+		if ((ret = lklfuse_readdir("/many", r, reader_fill, r->off, f, 0)))
+			return ret;
+		if (r->n == before)
+			break;
+	}
+	return 0;
+}
+
+static int holds(const struct reader *r, int from, int to)
+{
+	int i, n = 0;
+
+	for (i = from; i < to; i++)
+		n += r->got[i] != 0;
+	return n;
+}
+
+/* spec: patches/lkl/0040-lklfuse-readdir-many-openers.patch -- macFUSE gives all openers of a folder one handle */
+static void many_readers_tests(void)
+{
+	struct fuse_file_info f = { 0 };
+	struct reader a = { 0 }, b = { 0 }, c = { 0 }, paused = { 0 };
+	struct lklfuse_dirh *h;
+	char path[32];
+	int i, bad = 0, had;
+
+	is(lklfuse_mkdir("/many", 0755), 0, "many readers: a folder");
+	for (i = 0; i < 300; i++) {
+		snprintf(path, sizeof(path), "/many/f%d", i);
+		bad += lkl_sys_close(lkl_sys_open(path, LKL_O_CREAT | LKL_O_WRONLY, 0644)) != 0;
+	}
+	is(bad, 0, "many readers: of 300 files");
+	if (lklfuse_opendir("/many", &f)) {
+		is(0, 1, "many readers: opendir");
+		return;
+	}
+	is(read_on(&a, 120, &f), 0, "many readers: one reads 120 entries");
+	is(a.n, 120, "many readers: and no more");
+	for (i = 0; i < 100; i++) {
+		snprintf(path, sizeof(path), "/many/f%d", i);
+		bad += lkl_sys_unlink(path) != 0;
+	}
+	is(bad, 0, "many readers: 100 files deleted");
+	is(read_on(&b, 1000, &f), 0, "many readers: another reads the folder on the same handle");
+	is(b.n, 202, "many readers: and has what is there, and nothing else");
+	is(holds(&b, 100, 300), 200, "many readers: every file of it");
+	is(read_on(&a, 1000, &f), 0, "many readers: the first reads on");
+	is(holds(&a, 100, 300), 200, "many readers: and misses no file that was there all along");
+	is(a.twice, 0, "many readers: and has none twice");
+
+	h = (struct lklfuse_dirh *)(uintptr_t)f.fh;
+	is(read_on(&paused, 40, &f), 0, "many readers: pause before a failed refresh");
+	dents = DENTS_FAIL;
+	is(read_on(&c, 40, &f), -EIO, "many readers: a read of the folder that fails says so");
+	dents = DENTS_ASIS;
+	is(read_on(&paused, 40, &f), 0, "many readers: continue after EIO");
+	is(paused.n, 80, "many readers: another 40 entries after EIO");
+
+	h->last = INT_MAX - 1;
+	is(lklfuse_mkdir("/many/new1", 0755), 0, "many readers: one more name would fit");
+	is(lklfuse_mkdir("/many/new2", 0755), 0, "many readers: a second would overflow");
+	is(read_on(&c, 40, &f), -EOVERFLOW, "many readers: refuse an unrepresentable cookie");
+	is(h->last, INT_MAX - 1, "many readers: a failed refresh spends no cookies");
+	is(read_on(&paused, 1000, &f), 0, "many readers: continue after EOVERFLOW");
+	is(paused.n, 202, "many readers: the previous listing survives");
+	is(holds(&paused, 100, 300), 200, "many readers: continuation misses nothing");
+	is(paused.twice, 0, "many readers: continuation repeats nothing");
+	is(lklfuse_rmdir("/many/new2"), 0, "many readers: remove the excess name");
+	is(read_on(&c, 1000, &f), 0, "many readers: retry succeeds");
+	is(c.off == INT_MAX, 1, "many readers: last representable cookie");
+	is(lklfuse_rmdir("/many/new1"), 0, "many readers: remove the last name");
+	had = b.n;
+	b.off = 0;
+	is(read_on(&b, 1000, &f), 0, "many readers: and the next one is right");
+	is(b.n - had, 202, "many readers: with every entry");
+	lklfuse_releasedir("/many", &f);
+
+	memset(&c, 0, sizeof(c));
+	if (lklfuse_opendir("/many", &f) == 0) {
+		dents = DENTS_TWICE;
+		read_on(&c, 1000, &f);
+		is(dents, DENTS_ASIS, "many readers: the folder gives a name twice, as when a file comes while it is read");
+		is(c.n, 202, "many readers: a listing has it once");
+		dents = DENTS_ASIS;
+		lklfuse_releasedir("/many", &f);
+	}
+	for (i = 100; i < 300; i++) {
+		snprintf(path, sizeof(path), "/many/f%d", i);
+		bad += lkl_sys_unlink(path) != 0;
+	}
+	is(bad + (lklfuse_rmdir("/many") != 0), 0, "many readers: all removed again");
+}
+
 int main(int argc, char **argv)
 {
 	char longname[NAME_MAX + 8];
@@ -2498,7 +2645,7 @@ int main(int argc, char **argv)
 		struct fuse_file_info f = { 0 };
 		int first, again, third;
 
-		/* with no handle, the reads would crash the run (lkl_rewinddir of NULL): each is said not ok instead */
+		/* spec: patches/lkl/0040-lklfuse-readdir-many-openers.patch -- with no handle the reads would crash the run */
 		int opened = lklfuse_opendir("/", &f) == 0;
 
 		is(opened, 1, "readdir again: opendir /");
@@ -2513,6 +2660,7 @@ int main(int argc, char **argv)
 			lklfuse_releasedir("/", &f);
 		is(lklfuse_rmdir("/readdir-again"), 0, "readdir again: the directory removed, so later tests see the root as before");
 	}
+	many_readers_tests();
 #ifdef __APPLE__
 	caller_owner_tests();
 	unicode_tests();

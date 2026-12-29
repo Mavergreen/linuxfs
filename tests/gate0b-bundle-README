@@ -16,8 +16,6 @@ Send back: results.txt, sha.log, run-file/ and run-rdisk/ minus their images/ an
            (snapshots/ and the logs are what's needed), plus system.log and any panic reports.
 
 What each check means (per mode; the numbers vary):
-- lklfuse callbacks report Darwin errno values and flags: no FUSE involved; LKL's errors and xattr/
-  rename flags translated for macOS (15 sub-checks in ops.log).
 - lklfuse mounts FS: the volume appears, and a listing through it works.
 - write through the FS mount: cp 4 MiB, mkdir, 200 small files, mv, `xattr -w user.k v`, touch -t.
 - umount / diskutil unmount FS; lklfuse exits 0: unmounting ends lklfuse cleanly.

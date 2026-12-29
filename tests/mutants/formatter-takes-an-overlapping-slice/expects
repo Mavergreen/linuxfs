@@ -1,0 +1,2 @@
+tests/media-test.sh
+media_mount_overlap(whole, &mounted, 1) == MEDIA_OVERLAP

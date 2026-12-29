@@ -1,0 +1,11 @@
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2321,7 +2321,7 @@
+ 	    lklfuse_volicon_on())
+ 		return lklfuse_volicon_setfinderinfo(val, lklfuse_xattr_flags(flags));
+ 	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
+-	return ret ? ret : lklfuse_xset(path, name, val, size, lklfuse_xattr_flags(flags));
++	return ret;
+ }
+ 
+ static int lklfuse_getxattr(const char *path, const char *name, char *val,

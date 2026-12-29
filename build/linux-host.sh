@@ -8,7 +8,7 @@
 #          install action puts it, mounted read-only), is the container's; otherwise the sibling checkout
 #          ../mavergreen-shipyard/scripts is. CI sets LINUX_HOST_SHARE to the runner's home, which holds the
 #          workspace, the shipyard action's checkout and RUNNER_TEMP. LINUX_HOST_FUSE=1 also gives the container
-#          /dev/fuse and the right to mount it.
+#          /dev/fuse and the right to mount it. LINUX_HOST_WORK names another docker volume for /work, for a run of its own.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SHARE=${LINUX_HOST_SHARE:-/Users}
@@ -27,10 +27,11 @@ case ${SHIPYARD_SCRIPTS:-}/ in
   *) sy=$(cd "$ROOT/../mavergreen-shipyard/scripts" 2>/dev/null && pwd) ||
        { echo "linux-host.sh: SHIPYARD_SCRIPTS is not under $where, and there is no ../mavergreen-shipyard checkout" >&2; exit 2; } ;;
 esac
+VOL=${LINUX_HOST_WORK:-linuxfs-gate0-work}
 img=linuxfs-gate0-host
 docker build -q -t "$img" "$ROOT/build/linux-host" >/dev/null 2>&1
-docker volume create linuxfs-gate0-work >/dev/null
-docker run --rm -v linuxfs-gate0-work:/work "$img" sh -c "mkdir -p /work/tmp && chown $(id -u):$(id -g) /work /work/tmp"
+docker volume create "$VOL" >/dev/null
+docker run --rm -v "$VOL":/work "$img" sh -c "mkdir -p /work/tmp && chown $(id -u):$(id -g) /work /work/tmp"
 fuse=
 if [ "${LINUX_HOST_FUSE:-0}" = 1 ]; then
   # platform: fusermount3 refuses a user with no passwd entry, so the host user gets one, written under the shared tree
@@ -42,7 +43,7 @@ if [ "${LINUX_HOST_FUSE:-0}" = 1 ]; then
   fuse="--device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v $pw:/etc/passwd:ro"
 fi
 # shellcheck disable=SC2086  # $fuse and $fam are deliberately split into options
-exec docker run --rm $fuse $fam -u "$(id -u):$(id -g)" -v "$SHARE:$SHARE" -v linuxfs-gate0-work:/work -w "$PWD" \
+exec docker run --rm $fuse $fam -u "$(id -u):$(id -g)" -v "$SHARE:$SHARE" -v "$VOL":/work -w "$PWD" \
   -e HOME="$HOME" -e TMPDIR=/work/tmp \
   -e MAVERICKS_BUILD_ROOT="$HOME/Library/Caches/mm-build" \
   -e SHIPYARD_SCRIPTS="$sy" -e SHIPYARD_VERSION \

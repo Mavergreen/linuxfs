@@ -1,0 +1,11 @@
+--- a/tools/fsrules.c
++++ b/tools/fsrules.c
+@@ -410,7 +410,7 @@
+ {
+ 	int n;
+ 
+-	if (!nm || !vol || !bsd || !out || outlen == 0 || strpbrk(vol, ",\\") || strpbrk(bsd, ",\\"))
++	if (!nm || !vol || !bsd || !out || outlen == 0  || strpbrk(bsd, ",\\"))
+ 		return -1;
+ 	n = snprintf(out, outlen, "allow_other,nosuid,nodev%s,local,volname=%s,fsname=/dev/%s,noappledouble,blocksize=4096,fstypename=%s,fssubtype=%d%s",
+ 		     owners ? ",default_permissions" : "", vol, bsd, nm->fstypename, nm->subtype, ro ? ",rdonly" : "");
