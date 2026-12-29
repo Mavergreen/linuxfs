@@ -301,6 +301,39 @@ cases.extend([
           output=ext4_orphan_refusal, listing_output=enotconn,
           listing_status=2, mountpoint=mountpoint), False),
 ])
+ext4_group_bitmap_refusal = (
+    b'[    0.106259] Run /init as init process\n'
+    b'[    0.110602] EXT4-fs (vda): ext4_check_descriptors: Block bitmap for group 4 '
+    b'not in group (block 8589934855)!\n'
+    b'[    0.110636] EXT4-fs (vda): group descriptors corrupted!\n'
+    b"can't mount disk: Structure needs cleaning\n"
+    b'[    0.111543] reboot: Restarting system\n')
+cases.extend([
+    ('measured full-gate ext4 group bitmap EUCLEAN refusal',
+     dict(base_refusal, mounted=True, disconnected=True, output=ext4_group_bitmap_refusal,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint,
+          cleanup_output=b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Invalid argument\n',
+          cleanup_code=1), True),
+    ('ext4 group bitmap refusal from wrong filesystem',
+     dict(base_refusal, fs='btrfs', output=ext4_group_bitmap_refusal), False),
+    ('ext4 group bitmap refusal from different block',
+     dict(base_refusal, output=ext4_group_bitmap_refusal.replace(b'8589934855', b'8589934856')), False),
+    ('ext4 group bitmap refusal without corrupted descriptor',
+     dict(base_refusal, output=ext4_group_bitmap_refusal.replace(
+          b'[    0.110636] EXT4-fs (vda): group descriptors corrupted!\n', b'')), False),
+    ('ext4 group bitmap refusal with earlier denial',
+     dict(base_refusal, output=b'[    0.101000] Permission denied\n' + ext4_group_bitmap_refusal), False),
+    ('ext4 group bitmap refusal with extra error',
+     dict(base_refusal, output=ext4_group_bitmap_refusal + b'Permission denied\n'), False),
+    ('ext4 group bitmap refusal after successful read',
+     dict(base_refusal, mounted=True, disconnected=True, read_ok=True,
+          output=ext4_group_bitmap_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+    ('ext4 group bitmap refusal with image write or residual mount',
+     dict(base_refusal, mounted=True, disconnected=True, clean=False,
+          output=ext4_group_bitmap_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+])
 btrfs_refusal = (b'[    0.106920] Run /init as init process\n'
                  b'[    0.111099] BTRFS: device fsid 885a7196-26ac-4f81-a918-cf6d28129cbf '
                  b'devid 1 transid 8 /dev/0000fe00 (254:0) scanned by host1 (28)\n'
