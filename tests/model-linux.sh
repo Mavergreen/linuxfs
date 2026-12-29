@@ -108,10 +108,8 @@ want() { case ${MODEL_ONLY:-$1} in "$1") ;; *) false ;; esac; }
 all() { # FS WHERE FOLDER [ARGUMENT...]
   f=$1 w=$2 d=$3; shift 3
   if want regressions; then for r in "$ROOT"/tests/regressions/model/*.ops; do [ ! -f "$r" ] || model replay "$f" "$w" "$@" "$d" "$r"; done; fi
-  # spec: tests/regressions/model/deleted-while-open.ops, two-names.ops (NTFS and APFS) -- until those pass, the random operations go around
-  #       them (MODEL_AROUND= does not)
-  known=fuse-hidden; case $f in ntfs|apfs) known=$known,hard-links ;; esac
-  ! want random || model run "$f" "$w" ${MODEL_AROUND---around $known} --seeds "${MODEL_SEEDS:-$ROOT/tests/seeds/model}" ${SHA:+--commit "$SHA"} --ops "${MODEL_OPS:-2000}" --procs "${MODEL_PROCS:-3}" \
+  # MODEL_AROUND is an explicit diagnostic bypass of known faults, never the release default.
+  ! want random || model run "$f" "$w" ${MODEL_AROUND:+--around "$MODEL_AROUND"} --seeds "${MODEL_SEEDS:-$ROOT/tests/seeds/model}" ${SHA:+--commit "$SHA"} --ops "${MODEL_OPS:-2000}" --procs "${MODEL_PROCS:-3}" \
     ${MODEL_ALSO:+--also "$MODEL_ALSO"} "$@" "$d"
 }
 one() { # NAME: its own volume, from nothing

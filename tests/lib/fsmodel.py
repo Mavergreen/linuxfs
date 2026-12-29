@@ -364,7 +364,8 @@ class Worker(object):
         try:
             os.close(fd)
         except (OSError, IOError) as e:
-            stage, err = 'close', errname(e.errno)
+            if err is None:
+                stage, err = 'close', errname(e.errno)
         if self.plant == 'room-lies' and err == 'ENOSPC':
             return (None, None, n)
         return (stage, err, done)
@@ -506,6 +507,7 @@ def meet(a, b):
 class Model(object):
     def __init__(self, caps, around=None):
         self.root, self.caps, self.handles, self.hiding = Node('d'), caps, {}, set()
+        self.hidden_dirs = {}
         self.around, self.one_name = 'fuse-hidden' in (around or ''), 'hard-links' in (around or '')
         self.outward = 'into-itself' in (around or '')
 
@@ -718,7 +720,15 @@ class Model(object):
     def p_close(self, p, who, h):
         if not self.handle(who, h):
             return None
-        p.apply = lambda: self.handles.pop((who, h))
+        node = self.handles[who, h][0]
+        def apply():
+            self.handles.pop((who, h))
+            if node.id in self.hidden_dirs and not any(n is node for n, f in self.handles.values()):
+                d = self.hidden_dirs.pop(node.id)
+                self.hiding.discard(node.id)
+                if d not in self.hidden_dirs.values():
+                    self.hiding.discard(d)
+        p.apply = apply
         return p
 
     def about(self, p, node):
@@ -767,7 +777,7 @@ class Model(object):
 
         def check(got, changed):
             touched = set(k[2] for k in changed if k[0] == 'n' and k[1] == node.id)
-            listed(self.seen(got), (before & set(node.names)) - touched, before | set(node.names) | touched)
+            listed(got, (before & set(node.names)) - touched, before | set(node.names) | touched)
         p.check = check
         return p
 
@@ -796,14 +806,12 @@ class Model(object):
 
     def drop(self, node, d):
         node.links -= 1
-        if self.around and any(n is node for n, f in self.handles.values()):
+        if self.around and node.links == 0 and any(n is node for n, f in self.handles.values()):
             self.hiding.update((d.id, node.id))
+            self.hidden_dirs[node.id] = d.id
 
     def hides(self, d):
         return any(x.id in self.hiding for x in self.below(d))
-
-    def seen(self, names):
-        return [n for n in names if not n.startswith(u'.fuse_hidden')] if self.around else names
 
     def p_unlink(self, p, who, path):
         d, name, node = self.look(p, path)
@@ -1055,7 +1063,6 @@ class Model(object):
     def compare(self, got):
         """The whole tree, as one process walked it."""
         want = dict(self.paths())
-        got = [g for g in got if self.seen([g[0].rsplit(u'/', 1)[-1]])]
         listed([g[0] for g in got], set(want), set(want), 'the whole tree')
         for path, a in got:
             n = want[path]
@@ -1168,6 +1175,8 @@ class Run(object):
             if how == 'err':
                 raise Wrong('close: ' + what, 'closing every file failed: ' + what)
         self.model.handles.clear()
+        self.model.hiding.clear()
+        self.model.hidden_dirs.clear()
 
     def remount(self):
         self.closeall()
@@ -1175,6 +1184,7 @@ class Run(object):
         if self.opt.remount:
             remount(self.opt)
             self.model.hiding.clear()
+            self.model.hidden_dirs.clear()
             self.walk('remounted')
 
     def end(self):
@@ -1353,8 +1363,8 @@ def play(opt, name, procs, ops):
         for op in ops:
             run.do(op[0], tuple(op[1:]))
         run.flush()
-        if not ops or ops[-1][1] not in ('walk', 'remount'):
-            run.walk()
+        if not ops or ops[-1][1] != 'remount':
+            run.remount()
     except Wrong as e:
         fault = e
     finally:
@@ -1471,33 +1481,51 @@ class Full(object):
         _, p, flags, off, n, tag, sync = op
         stage, err, done = r[1]
         self.room(('big',) + op[1:], err)
+        if stage == 'open':
+            return False
         if flags == 'new':
-            if stage == 'open':
-                return False
             old = ([0, 0], [])
         else:
             old = self.files[p]
+        if stage == 'write' and done == 0:
+            if flags == 'new':
+                self.files[p] = old
+            return False
         size, parts = [list(old[0]), list(old[1])]
         end = off + n
         if err is None:
             keep, may = end, end
         elif stage == 'write':
-            keep, may = off + done, end
+            keep, may = off, off + done
+        elif stage == 'close' and sync:
+            keep, may = end, end
         else:
             keep, may = off, end
-        size = [max(size[0], keep), max(size[1], may)]
+        promised = err is None or stage == 'close' and sync
+        size = [max(size[0], end) if promised else size[0], max(size[1], may)]
         cut = []
         for a, b, tags in parts:
             if a < off:
                 cut.append((a, min(b, off), tags))
-            if b > end:
-                cut.append((max(a, end), b, tags))
-        before = [t for a, b, tags in parts if a < end and b > off for t in tags] or [0]
+            if b > may:
+                cut.append((max(a, may), b, tags))
         if keep > off:
             cut.append((off, keep, [tag]))
         if may > keep:
-            cut.append((keep, may, [tag] + before + ([0] if 0 not in before else [])))
-        self.files[p] = (size, sorted(cut))
+            edges = sorted(set([keep, may] + [x for a, b, _ in parts for x in (a, b) if keep < x < may]))
+            for a, b in zip(edges, edges[1:]):
+                before = next((tags for x, y, tags in parts if x <= a < y), [0])
+                cut.append((a, b, [tag] + [t for t in before if t != tag]))
+        cut.sort()
+        complete, at = [], 0
+        for a, b, tags in cut:
+            if a > at:
+                complete.append((at, a, [0]))
+            complete.append((a, b, tags))
+            at = max(at, b)
+        if at < size[1]:
+            complete.append((at, size[1], [0]))
+        self.files[p] = (size, complete)
         return err is None
 
     def check(self, when):

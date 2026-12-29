@@ -1,0 +1,120 @@
+#!/bin/sh
+# platform: host-agnostic -- focused E2 oracle checks, no mounted filesystem
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+PY=$(command -v python2.7 || command -v python3) || exit 77
+"$PY" -B - "$ROOT/tests/lib/fsmodel.py" <<'PY'
+from __future__ import print_function
+import hashlib, imp, os, shutil, sys, tempfile
+m = imp.load_source('fsmodel', sys.argv[1])
+n = [0, 0]
+def check(ok, label):
+    n[0] += 1
+    print('%s %d - %s' % ('ok' if ok else 'not ok', n[0], label))
+    if not ok:
+        n[1] = 1
+
+full = m.Full.__new__(m.Full)
+full.files = {u'f': ([4096, 4096], [(0, 4096, [11])])}
+full.refused = {}
+full.wrote(('big', u'f', 'old', 0, 4096, 12, True), ('ok', ('fsync', 'ENOSPC', 4096)))
+scratch = tempfile.mkdtemp(prefix='fsmodel-oracle.')
+try:
+    with open(os.path.join(scratch, 'f'), 'wb') as f:
+        f.write(b'\0' * 4096)
+    worker = m.Worker(scratch, None, 'user.')
+    result = worker.do_same(u'f', full.files[u'f'][0], full.files[u'f'][1], False)
+    check(result is not None, 'failed overwrite cannot turn saved bytes into zeros')
+finally:
+    shutil.rmtree(scratch)
+
+model = m.Model(m.CAPS['ext4'], 'fuse-hidden')
+try:
+    model.compare([(u'.fuse_hidden123', {'kind': 'f'})])
+except m.Wrong:
+    leaked = False
+else:
+    leaked = True
+check(not leaked, 'a hidden file left after remount cannot disappear from the census')
+
+full.files = {u'f': ([4096, 4096], [(0, 2048, [11]), (2048, 4096, [22])])}
+full.wrote(('big', u'f', 'old', 0, 4096, 12, True), ('ok', ('fsync', 'ENOSPC', 4096)))
+parts = full.files[u'f'][1]
+check(parts == [(0, 2048, [12, 11]), (2048, 4096, [12, 22])],
+      'failed overwrite keeps each old byte range separate')
+
+full.files = {u'f': ([4096, 4096], [(0, 4096, [11])])}
+full.wrote(('big', u'f', 'old', 0, 4096, 12, True), ('ok', ('open', 'ENOSPC', 0)))
+check(full.files[u'f'][1] == [(0, 4096, [11])],
+      'refused open cannot change an existing file')
+
+full.files = {u'f': ([4096, 4096], [(0, 4096, [11])])}
+full.wrote(('big', u'f', 'old', 0, 4096, 12, True), ('ok', ('write', 'ENOSPC', 2048)))
+check(full.files[u'f'][1] == [(0, 2048, [12, 11]), (2048, 4096, [11])],
+      'failed partial write permits old bytes only where accepted')
+
+full.files = {u'f': ([4096, 4096], [(0, 4096, [11])])}
+full.wrote(('big', u'f', 'old', 0, 4096, 12, True), ('ok', ('close', 'ENOSPC', 4096)))
+check(full.files[u'f'][1] == [(0, 4096, [12])],
+      'failed close cannot erase bytes already acknowledged by fsync')
+
+full.files = {}
+full.wrote(('big', u'new', 'new', 4096, 4096, 12, True), ('ok', ('write', 'ENOSPC', 0)))
+check(full.files[u'new'] == ([0, 0], []),
+      'a failed write beyond EOF does not promise an unwritten hole')
+
+full.files = {}
+full.wrote(('big', u'new', 'new', 4096, 4096, 12, True), ('ok', (None, None, 4096)))
+scratch = tempfile.mkdtemp(prefix='fsmodel-hole.')
+try:
+    with open(os.path.join(scratch, 'new'), 'wb') as f:
+        f.write(b'X' * 4096 + m.filler(12, 4096, 4096))
+    worker = m.Worker(scratch, None, 'user.')
+    result = worker.do_same(u'new', full.files[u'new'][0], full.files[u'new'][1], False)
+    check(result is not None, 'a new file cannot contain nonzero bytes in an unwritten hole')
+finally:
+    shutil.rmtree(scratch)
+
+node = m.Node('f')
+model.handles[0, 'h'] = (node, 'r')
+model.hidden_dirs[node.id] = model.root.id
+model.hiding.update((node.id, model.root.id))
+try:
+    model.compare([(u'.fuse_hidden-stale', {'kind': 'f', 'ino': 456})])
+except m.Wrong:
+    stale = False
+else:
+    stale = True
+check(not stale, 'a stale hidden file cannot vanish from the tree census')
+known = {'kind': 'f', 'size': 0, 'sha1': hashlib.sha1(b'').hexdigest()}
+try:
+    model.compare([(u'.fuse_hidden-live', known)])
+except m.Wrong:
+    matching = False
+else:
+    matching = True
+check(not matching, 'even a live hidden file fails the exact tree census')
+plan = m.Plan()
+model.p_list(plan, 0, u'')
+try:
+    plan.check([u'.fuse_hidden-stale'], {})
+except m.Wrong:
+    stale_listed = False
+else:
+    stale_listed = True
+check(not stale_listed, 'a directory listing cannot hide a stale hidden name')
+model.handles.clear()
+
+scratch = tempfile.mkdtemp(prefix='fsmodel-replay.')
+try:
+    opt = m.Options()
+    opt.dir, opt.out, opt.procs, opt.limit = scratch, scratch, 1, 10
+    marker = os.path.join(scratch, 'remounted')
+    opt.remount = '/usr/bin/touch ' + marker
+    fault = m.play(opt, u'probe', 1, [])
+    check(fault is None and os.path.exists(marker), 'a replay finishes with an actual remount')
+finally:
+    shutil.rmtree(scratch)
+print('1..%d' % n[0])
+sys.exit(n[1])
+PY

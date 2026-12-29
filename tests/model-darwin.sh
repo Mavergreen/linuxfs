@@ -108,10 +108,9 @@ all() { # FS FOLDER [ARGUMENT...]
     if [ "${MODEL_PROCS:-3}" = 1 ] && ! grep -q '^{.*"procs": 1}' "$r"; then echo "# not run, as it needs two programs: ${r##*/}"; continue; fi
     model replay "$f" --procs 1 "$@" "$d" "$r"
   done; fi
-  # spec: tests/regressions/model/deleted-while-open.ops, two-names.ops, into-itself.ops -- until those pass, the random operations go around them
-  #       (MODEL_AROUND= does not)
+  # MODEL_AROUND is an explicit diagnostic bypass of known faults, never the release default.
   # shellcheck disable=SC2086 # an option and its value
-  ! want random || model run "$f" ${MODEL_AROUND---around fuse-hidden,hard-links,into-itself} --seeds "${MODEL_SEEDS:-$HERE/seeds/model}" ${SHA:+--commit "$SHA"} \
+  ! want random || model run "$f" ${MODEL_AROUND:+--around "$MODEL_AROUND"} --seeds "${MODEL_SEEDS:-$HERE/seeds/model}" ${SHA:+--commit "$SHA"} \
     --ops "${MODEL_OPS:-2000}" --procs "${MODEL_PROCS:-3}" ${MODEL_ALSO:+--also "$MODEL_ALSO"} "$@" "$d"
 }
 volumes() {
