@@ -92,7 +92,59 @@ class Listings(unittest.TestCase):
         self.assertTrue(listing.command_problem('cp', 1, 'Permission denied', []))
         self.assertTrue(listing.command_problem('cp', 0, 'Permission denied', []))
         self.assertTrue(listing.command_problem('find', 1, 'I/O error', []))
-        self.assertFalse(listing.command_problem('find', 1, 'No such file or directory', []))
+        self.assertTrue(listing.command_problem('find', 1, 'No such file or directory', []))
+        self.assertTrue(listing.command_problem('cp', 1, 'cp: Permission denied; No such file or directory', []))
+        self.assertTrue(listing.command_problem('find', 1, 'find: Permission denied; No such file or directory', []))
+        self.assertTrue(listing.command_problem('cp', 0,
+                        "cp: cannot stat '/tmp/does-not-exist': No such file or directory", []))
+        self.assertTrue(listing.command_problem('find', 0,
+                        "find: '/tmp/does-not-exist': No such file or directory", []))
+        self.assertTrue(listing.command_problem('cp', 0, '\n', []))
+        self.assertTrue(listing.command_problem('find', 0, '\n', []))
+        self.assertTrue(listing.command_problem('rm', 0, 'Permission denied', []))
+        self.assertTrue(listing.command_problem('rm', 0, '\n', []))
+
+    def test_linux_missing_path_messages_are_exact(self):
+        old = listing.MAC
+        listing.MAC = False
+        try:
+            self.assertTrue(listing.command_problem('cp', 1,
+                            "cp: cannot stat '/tmp/cmd/0000-keep-000000': No such file or directory", [], '/tmp/cmd'))
+            self.assertTrue(listing.command_problem('find', 1,
+                            "find: '/tmp/cmd': No such file or directory", [], '/tmp/cmd'))
+            self.assertFalse(listing.command_problem('cp', 1,
+                             "cp: cannot stat '/tmp/cmd/0000-churn-12345678': No such file or directory", [], '/tmp/cmd'))
+            self.assertFalse(listing.command_problem('find', 1,
+                             "find: '/tmp/cmd/0000-churn-12345678': No such file or directory", [], '/tmp/cmd'))
+            self.assertTrue(listing.command_problem('find', 1,
+                            "find: '/tmp/other/0000-churn-12345678': No such file or directory", [], '/tmp/cmd'))
+            self.assertTrue(listing.command_problem('cp', 1,
+                            "cp: cannot stat '/tmp/cmd/0000-churn-12345678': No such file or directory", []))
+            self.assertTrue(listing.command_problem('cp', 1,
+                            "cp: cannot stat '/tmp/x': Permission denied; No such file or directory", []))
+        finally:
+            listing.MAC = old
+
+    def test_mac_missing_path_messages_are_exact(self):
+        old = listing.MAC
+        listing.MAC = True
+        try:
+            self.assertTrue(listing.command_problem('cp', 1,
+                            'cp: /private/tmp/cmd/0000-keep-000000: No such file or directory', [], '/private/tmp/cmd'))
+            self.assertTrue(listing.command_problem('find', 1,
+                            'find: /private/tmp/cmd: No such file or directory', [], '/private/tmp/cmd'))
+            self.assertFalse(listing.command_problem('cp', 1,
+                             'cp: /private/tmp/cmd/0000-churn-12345678: No such file or directory', [], '/private/tmp/cmd'))
+            self.assertFalse(listing.command_problem('find', 1,
+                             'find: /private/tmp/cmd/0000-churn-12345678: No such file or directory', [], '/private/tmp/cmd'))
+            self.assertTrue(listing.command_problem('find', 1,
+                            'find: /private/tmp/other/0000-churn-12345678: No such file or directory', [], '/private/tmp/cmd'))
+            self.assertTrue(listing.command_problem('cp', 1,
+                            'cp: /private/tmp/x: Permission denied; No such file or directory', []))
+            self.assertTrue(listing.command_problem('find', 0,
+                            'find: /private/tmp/linuxfs-listing-does-not-exist: No such file or directory', []))
+        finally:
+            listing.MAC = old
 
 
 class Window(unittest.TestCase):

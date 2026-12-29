@@ -388,15 +388,25 @@ def command(argv, workers):
         return p.returncode, err.read().decode('utf-8', 'replace')
 
 
-def command_problem(name, status, err, left):
+def command_problem(name, status, err, left, root=None):
     """Only a disappearing path during cp/find is expected while another process deletes it."""
-    unexpected = [line for line in err.splitlines() if 'No such file or directory' not in line]
     if name in ('cp', 'find'):
-        if status and (status != 1 or not err.strip() or unexpected):
+        # Admit only a whole-line report about a churn file directly in the
+        # command's tree. Other paths and messages remain failures.
+        if MAC:
+            missing = r"%s: (?P<path>/[^:\n]+): No such file or directory\Z" % name
+        else:
+            missing = (r"cp: cannot stat '(?P<path>/[^'\n]+)': No such file or directory\Z" if name == 'cp'
+                       else r"find: '(?P<path>/[^'\n]+)': No such file or directory\Z")
+        matches = [re.match(missing, line) for line in err.splitlines()]
+        unexpected = [line for line, match in zip(err.splitlines(), matches)
+                      if not (match and root and os.path.dirname(match.group('path')) == root and
+                              churned(os.path.basename(match.group('path'))))]
+        if status not in (0, 1) or (status == 1 and (not err.strip() or unexpected)):
             return '%s exited %d: %s' % (name, status, err[:200])
-        if unexpected:
-            return '%s reported: %s' % (name, unexpected[0][:200])
-    elif status:
+        if status == 0 and err:
+            return '%s reported: %s' % (name, err[:200])
+    elif status or err:
         return '%s exited %d: %s' % (name, status, err[:200])
     if name == 'find' and left:
         return 'find left %d entries, first %s' % (len(left), left[0])
@@ -682,7 +692,7 @@ class Checks(object):
             copied_churn = [n for n in copied if churned(n)]
             made = set(initial_churn) | set(n for c in said['churn'] for n in c.get('made', []))
             source_known = sorted(made)
-            copy = copy or command_problem('cp', cp_status, cp_err, []) or wrong(copied, keep, dots=False, changing=True) or \
+            copy = copy or command_problem('cp', cp_status, cp_err, [], d) or wrong(copied, keep, dots=False, changing=True) or \
                 ('copied a churn name never made' if set(copied_churn) - made else '') or \
                 worker_error(said, self.o['listers'], 1, 1, command=True)
             for gone, role, cmd in ((d, None, ['rm', '-rf', d]), (to, 'delete', ['find', to, '-delete'])):
@@ -699,7 +709,7 @@ class Checks(object):
                     rm = rm or why
                 else:
                     # find may stop short of the folder itself over a file someone else deleted first
-                    find = find or why or command_problem('find', status, err, left)
+                    find = find or why or command_problem('find', status, err, left, to)
                 shutil.rmtree(gone, ignore_errors=True)
         few = '' if lists >= 2 * self.o['rounds'] else 'too little happened: %d listings' % lists
         self.ok(copy or few, 'cp -R of a folder others list and change copies every untouched file')
