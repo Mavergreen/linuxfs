@@ -1,4 +1,5 @@
 #!/usr/bin/python
+# platform: host-agnostic
 """Write or verify the exact detached image and manifest set: MODE DIR FS [WHERE]."""
 from __future__ import print_function
 import hashlib

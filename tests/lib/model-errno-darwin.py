@@ -1,5 +1,6 @@
 #!/usr/bin/python
 # -*- coding: utf-8 -*-
+# platform: macOS-only -- normal mode requires Darwin and an HFS+ control volume; self-test uses ordinary folders
 """Compare raw errno from one committed model operation list on HFS+ and linuxfs.
 
 usage: model-errno-darwin.py CONTROL MOUNT FILE.ops LOG.json [--self-test]
