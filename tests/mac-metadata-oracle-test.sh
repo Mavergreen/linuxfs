@@ -189,6 +189,38 @@ if fractional:
         import shutil
         shutil.rmtree(control); shutil.rmtree(volume)
 
+post2038 = [fn for name, fn, when in m.ROWS if name == 'atime and mtime after signed 2038 limit']
+check('post-2038 atime and mtime is an E5 parity row', len(post2038) == 1)
+if post2038:
+    control = tempfile.mkdtemp(prefix='metadata-2038-control.')
+    volume = tempfile.mkdtemp(prefix='metadata-2038-volume.')
+    old_rows, old_stat = m.ROWS, os.stat
+    try:
+        m.ROWS = [('atime and mtime after signed 2038 limit', post2038[0], None)]
+        class WrappedTime(object):
+            def __init__(self, actual):
+                self.actual = actual
+            def __getattr__(self, name):
+                if name == 'st_mtime':
+                    return self.actual.st_mtime - 4294967296
+                return getattr(self.actual, name)
+        def signed_32_bit_stat(path):
+            actual = old_stat(path)
+            return WrappedTime(actual) if path.startswith(volume + '/') else actual
+        m.os.stat = signed_32_bit_stat
+        out, sys.stdout = sys.stdout, StringIO()
+        try:
+            rc = m.main([control, volume, '/dev/null', 'ext4'])
+            said = sys.stdout.getvalue()
+        finally:
+            sys.stdout = out
+        check('signed 32-bit mtime wrap makes 2038 parity red', rc == 1 and
+              'not ok 1 - ext4: atime and mtime after signed 2038 limit' in said)
+    finally:
+        m.ROWS, m.os.stat = old_rows, old_stat
+        import shutil
+        shutil.rmtree(control); shutil.rmtree(volume)
+
 many = [fn for name, fn, when in m.ROWS if name == '32 xattrs on one file, then remove half']
 if many:
     scratch = tempfile.mkdtemp(prefix='metadata-many.')

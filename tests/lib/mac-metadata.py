@@ -845,6 +845,17 @@ def _(d, s):
     return '%s, atime %.9f, mtime %.9f' % (changed, got.st_atime, got.st_mtime)
 
 
+# E5 item 19: exercise time_t values just beyond the signed 32-bit limit.
+# Local 10.9.5 HFS+ was measured; CI guest and mounted volumes remain UNVERIFIED.
+@row('atime and mtime after signed 2038 limit')
+def _(d, s):
+    f = d + '/f'
+    write(f)
+    changed = attempt(os.utime, f, (2147483648.125, 2147483649.625))
+    got = os.stat(f)
+    return '%s, atime %.9f, mtime %.9f' % (changed, got.st_atime, got.st_mtime)
+
+
 @row('.DS_Store and ._ files made and listed')
 def _(d, s):
     return '%s, %s, %s' % (attempt(write, d + '/.DS_Store'), attempt(write, d + '/._x'), sorted(os.listdir(d)))
