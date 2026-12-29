@@ -612,8 +612,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [suites, suites-mounts, suites-listing, mutants-mountd, mutants-builds, mutants-fs-1, mutants-fs-2]
-    timeout-minutes: ${{ matrix.part == 'suites-listing' && 150 || 75 }}
+        part: [suites, suites-mounts, suites-listing, suites-metadata, suites-model, mutants-mountd, mutants-builds, mutants-fs-1, mutants-fs-2]
+    timeout-minutes: ${{ (matrix.part == 'suites-listing' || matrix.part == 'suites-metadata' || matrix.part == 'suites-model') && 150 || 75 }}
     permissions:
       contents: read
       packages: write
@@ -679,7 +679,19 @@ jobs:
             rc=0
             case $SUITE_PART in
             suites) sh tests/lib/evidence.sh suite "$E" sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" || rc=1 ;;
-            suites-listing) sh tests/lib/evidence.sh run "$E" tests/listing-darwin.sh "$W/linux-made/fs-test" || rc=1 ;;
+            suites-listing)
+              LINUXFS_PREFIX="$W/p3" LINUXFS_LKLFUSE="$W/p3/bin/lklfuse" \
+              LINUXFS_PROBE="$W/p3/bin/linuxfs-probe" LINUXFS_OPEN="$W/p3/bin/linuxfs-open" \
+                sh tests/lib/evidence.sh run "$E" tests/listing-darwin.sh "$W/linux-made/fs-test" || rc=1 ;;
+            suites-metadata)
+              LINUXFS_PREFIX="$W/p3" LINUXFS_LKLFUSE="$W/p3/bin/lklfuse" \
+              LINUXFS_PROBE="$W/p3/bin/linuxfs-probe" LINUXFS_OPEN="$W/p3/bin/linuxfs-open" LINUXFS_METADATA_EVIDENCE="$E/metadata-failures" \
+                sh tests/lib/evidence.sh run "$E" tests/mac-metadata.sh "$W/linux-made/fs-test" || rc=1 ;;
+            suites-model)
+              MODEL_GUEST_PUSH=1 MODEL_ONLY=regressions MODEL_PROCS=3 MODEL_OUT="$E/model-ops" MODEL_KEEP="$W/model-evidence" \
+              LINUXFS_PREFIX="$W/p3" LINUXFS_LKLFUSE="$W/p3/bin/lklfuse" \
+              LINUXFS_PROBE="$W/p3/bin/linuxfs-probe" LINUXFS_OPEN="$W/p3/bin/linuxfs-open" \
+                sh tests/lib/evidence.sh run "$E" tests/model-darwin.sh --path cli "$W/linux-made/fs-test" ext4 || rc=1 ;;
             suites-mounts)
               for d in file rdisk; do
                 GATE0B_BUNDLE="$W/gate0b" GATE0_DEVICE=$d sh tests/lib/evidence.sh run "$E" tests/gate0b-darwin.sh || rc=1
@@ -710,6 +722,7 @@ jobs:
             p3/images/apfs.img.gz
             p3/images/enc.img.gz
             p3/out/**
+            model-evidence/**
 
   # spec: tests/lib/linux-side.sh later -- the verdicts of Linux's own checkers that the suites job's guest put off
   suites-linux:
@@ -737,6 +750,14 @@ jobs:
         if: ${{ !cancelled() }}
         shell: sh tests/lib/evidence.sh run suite-evidence step:p3-images bash -e {0}
         run: LINUX_HOST_SHARE="$HOME" sh tests/lib/p3-check-bundle.sh "$RUNNER_TEMP/suites-after/p3"
+      - name: Native Linux readback of the detached 10.9 model image
+        if: always()
+        run: |
+          set -eu
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh true
+          sh tests/lib/evidence.sh run suite-evidence step:model-guest-readback \
+            docker run --rm --privileged -v "$HOME:$HOME" -w "$PWD" -e MODEL_READBACK_WHERE=mac-cli-ext4 linuxfs-gate0-host \
+              sh tests/lib/model-readback-linux.sh "$RUNNER_TEMP/suites-after/model-evidence" ext4
       - uses: actions/upload-artifact@v7
         if: always()
         with:

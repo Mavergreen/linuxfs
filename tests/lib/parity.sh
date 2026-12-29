@@ -601,7 +601,7 @@ census_hfs_only() {
 # spec: tests/lib/parity.sh census_unicode -- Unicode names
 # spec: tests/lib/check-names.py -- Python (2.7 in the guest, 3 in the tests) given hex names: create (each file holding its own leaf name, or the errno;
 #   a failed name does not stop the next), list (the directory's names as hex bytes, sorted; Finder's .DS_Store and ._
-#   files left out, which noappledouble keeps off a linuxfs volume and HFS+ may have) and open (each name: ok and its
+#   files left out, which come and go by themselves) and open (each name: ok and its
 #   content, or the errno)
 census_py_create='import binascii, os, sys
 d = sys.argv[1]
@@ -1946,7 +1946,7 @@ census_trash_delete() {
   return "$_ctd_rc"
 }
 # spec: tests/parity-test.sh census_trashes_uid_only -- census_trashes MP UID: .Trashes/UID (the user's own trash): its mode, owner and group, then what it holds, less
-#   Finder's .DS_Store and ._ files, which noappledouble keeps off a linuxfs volume (linuxfs always mounts with noappledouble)
+#   Finder's .DS_Store and ._ files, which come and go by themselves
 census_trashes() {
   if test -e "$1/.Trashes/$2"; then stat -f '%N %Sp %u:%g' "$1/.Trashes/$2" 2>&1; else echo "$1/.Trashes/$2: absent"; fi
   echo "-- in .Trashes/$2:"; ls -A "$1/.Trashes/$2" 2>&1 | grep -v -e '^\.DS_Store$' -e '^\._'

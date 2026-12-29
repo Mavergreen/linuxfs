@@ -1,0 +1,590 @@
+lklfuse: resource forks and large attributes are kept, in ._NAME as 10.9 keeps them
+
+libfuse without its Darwin extensions refused every resource fork (ENOTSUP), and an attribute over the filesystem's limit was
+ENOSPC. 10.9's mv warns of that, exits 0 and deletes the source; cp says nothing.
+
+With the extensions on, a fork is read and written at its position. Where Linux has room for it (a fork rsync -X, netatalk or
+Samba stored, and APFS's own) it is changed in place. Anything else is answered ENOTSUP, on which 10.9 itself keeps it in an
+AppleDouble file, ._NAME, as on its own FAT and exFAT. The kernel asks ._NAME only for what
+it is told is not here, so lklfuse reads ._NAME to say which has what, and lists both.
+
+XATTR_CREATE over an attribute that exists is answered here: the APFS driver aborts its transaction over one, and the volume
+is read-only from then on.
+
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -16,8 +16,9 @@
+ #include <signal.h>
+ #define FUSE_USE_VERSION 35
+ #ifdef __APPLE__
+-/* macFUSE: keep libfuse's portable callback signatures (no position argument, struct stat) */
+-#define FUSE_DARWIN_ENABLE_EXTENSIONS 0
++/* macFUSE's Darwin callbacks (an xattr's position), given by the wrappers above lklfuse_ops: every other callback here
++ * keeps libfuse's portable signature */
++#define FUSE_DARWIN_ENABLE_EXTENSIONS 1
+ #endif
+ #include <fuse3/fuse.h>
+ #include <fuse3/fuse_opt.h>
+@@ -1329,6 +1330,9 @@
+ 		}
+ 		return lkl_sys_lsetxattr(path, at->name, val, size, 0);
+ 	}
++	/* never asked of the filesystem: the APFS driver aborts its transaction over it, and the volume is read-only from then */
++	if ((flags & LKLFUSE_XCREATE) && (at->loc == XL_USER || at->loc == XL_RSRC))
++		return -LKL_EEXIST;
+ 	if (at->loc == XL_USER || at->loc == XL_RSRC)
+ 		return lkl_sys_lsetxattr(path, at->name, val, size, flags);
+ 	if (at->loc == XL_NONE)
+@@ -1348,7 +1352,217 @@
+ 	return lkl_sys_lsetxattr(path, at->name, at->val, at->len, LKLFUSE_XREPLACE);
+ }
+ 
+-static int lklfuse_xset(const char *path, const char *mac, const char *val, size_t size, int flags)
++/*
++ * What Linux has no room for: a resource fork, an attribute over the filesystem's limit (one block on ext4 and f2fs, at
++ * most 64 KiB anywhere), and every attribute where the filesystem keeps none (exFAT, FAT, a symlink). 10.9 keeps those
++ * itself in an AppleDouble file beside NAME, ._NAME, as it does on its own FAT and exFAT,
++ * whenever a filesystem answers ENOTSUP; its rename and unlink take ._NAME along. So that answer is given only
++ * where ._NAME has the attribute or is to get it, and ._NAME is read here to know, and to list what it has: the kernel
++ * reads it only when the filesystem lists nothing itself. An attribute is never in both.
++ */
++#define LKLFUSE_ADF_FINDERI 50	/* where 10.9's vfs_xattr.c puts the Finder Info, and its attributes after it */
++#define LKLFUSE_ADF_ATTR 84
++#define LKLFUSE_ADF_ENTRIES 120
++#define LKLFUSE_ADF_ATTR_MAGIC 0x41545452	/* 'ATTR' */
++#define LKLFUSE_ADF_MAX 65536	/* of the header and the entries: far more than 10.9 writes */
++#define LKLFUSE_ADF_BLANK 286	/* the empty fork 10.9 puts in a new ._NAME, and its tag's place */
++#define LKLFUSE_ADF_BLANK_TAG 16
++static const char lklfuse_adf_blank[] = "This resource fork intentionally left blank";
++
++struct lklfuse_adf {
++	char *buf;
++	long len;
++	int finderinfo, fork;	/* it has one that is not empty */
++	unsigned int next, left;	/* the entry lklfuse_adf_next reads next, and how many there are from it */
++};
++
++/* PATH's ._NAME, as a path (the root's is ._. in it): 0, -LKL_ENOENT when PATH is a ._ file itself, or -LKL_ENAMETOOLONG */
++static long lklfuse_adf_path(const char *path, char *buf, size_t len)
++{
++	const char *name = strrchr(path, '/');
++	int n;
++
++	name = name ? name + 1 : path;
++	if (strncmp(name, "._", 2) == 0)
++		return -LKL_ENOENT;
++	n = snprintf(buf, len, "%.*s._%s", (int)(name - path), path, *name ? name : ".");
++	return n < 0 || (size_t)n >= len ? -LKL_ENAMETOOLONG : 0;
++}
++
++/* PATH's ._NAME, read into A: 1, or 0 when there is none (or it is no AppleDouble file). lklfuse_adf_free(A) always */
++static int lklfuse_adf_open(const char *path, struct lklfuse_adf *a)
++{
++	char pbuf[LKLFUSE_PATH_MAX], rbuf[LKLFUSE_PATH_MAX], blank[sizeof(lklfuse_adf_blank) - 1];
++	unsigned int i, n, id, off, len;
++	const char *ad;
++	long fd;
++
++	memset(a, 0, sizeof(*a));
++	if (lklfuse_adf_path(path, pbuf, sizeof(pbuf)) || lklfuse_resolve(pbuf, rbuf, sizeof(rbuf), 0, &ad))
++		return 0;
++	fd = lkl_sys_open(ad, LKL_O_RDONLY | LKL_O_NOFOLLOW | LKL_O_NONBLOCK, 0);
++	if (fd < 0)
++		return 0;
++	a->buf = malloc(LKLFUSE_ADF_MAX);
++	a->len = a->buf ? lkl_sys_pread64(fd, a->buf, LKLFUSE_ADF_MAX, 0) : 0;
++	if (a->len < 26 || lklfuse_be32(a->buf) != LKLFUSE_AD_MAGIC || lklfuse_be32(a->buf + 4) != LKLFUSE_AD_VERSION) {
++		lkl_sys_close(fd);
++		return 0;
++	}
++	n = (unsigned char)a->buf[24] << 8 | (unsigned char)a->buf[25];
++	for (i = 0; i < n && 26 + 12L * (i + 1) <= a->len; i++) {
++		id = lklfuse_be32(a->buf + 26 + 12 * i);
++		off = lklfuse_be32(a->buf + 30 + 12 * i);
++		len = lklfuse_be32(a->buf + 34 + 12 * i);
++		if (id == 9 && len >= LKLFUSE_FINDERINFO_LEN && (long)off + LKLFUSE_FINDERINFO_LEN <= a->len) {
++			a->finderinfo = !lklfuse_xzero(a->buf + off, LKLFUSE_FINDERINFO_LEN);
++			if (off == LKLFUSE_ADF_FINDERI && a->len >= LKLFUSE_ADF_ENTRIES &&
++			    lklfuse_be32(a->buf + LKLFUSE_ADF_ATTR) == LKLFUSE_ADF_ATTR_MAGIC) {
++				a->next = LKLFUSE_ADF_ENTRIES;
++				a->left = (unsigned char)a->buf[LKLFUSE_ADF_ENTRIES - 2] << 8 |
++					  (unsigned char)a->buf[LKLFUSE_ADF_ENTRIES - 1];
++			}
++		} else if (id == 2 && len > 0) {
++			a->fork = len != LKLFUSE_ADF_BLANK ||
++				  lkl_sys_pread64(fd, blank, sizeof(blank), (long)off + LKLFUSE_ADF_BLANK_TAG) != sizeof(blank) ||
++				  memcmp(blank, lklfuse_adf_blank, sizeof(blank));
++		}
++	}
++	lkl_sys_close(fd);
++	return 1;
++}
++
++static void lklfuse_adf_free(struct lklfuse_adf *a)
++{
++	free(a->buf);
++	a->buf = NULL;
++}
++
++/* the next attribute name in A, or NULL: the Finder Info, the fork, then the entries (offset, length, flags, name length
++ * with its NUL, name; each padded to 4) */
++static const char *lklfuse_adf_next(struct lklfuse_adf *a)
++{
++	const char *e, *name;
++	unsigned int n;
++
++	if (a->finderinfo) {
++		a->finderinfo = 0;
++		return LKLFUSE_FINDERINFO;
++	}
++	if (a->fork) {
++		a->fork = 0;
++		return LKLFUSE_RESOURCEFORK;
++	}
++	if (!a->left || (long)a->next + 11 > a->len)
++		return NULL;
++	e = a->buf + a->next;
++	n = (unsigned char)e[10];
++	name = e + 11;
++	if (!n || (long)a->next + 11 + n > a->len || name[n - 1])
++		return NULL;
++	a->next += (11 + n + 3) & ~3u;
++	a->left--;
++	return name;
++}
++
++/* PATH's ._NAME has attribute MAC */
++static int lklfuse_adf_has(const char *path, const char *mac)
++{
++	struct lklfuse_adf a;
++	const char *name;
++	int has = 0;
++
++	if (lklfuse_adf_open(path, &a))
++		while (!has && (name = lklfuse_adf_next(&a)))
++			has = strcmp(name, mac) == 0;
++	lklfuse_adf_free(&a);
++	return has;
++}
++
++/* the answer that has 10.9 put an attribute of PATH in ._NAME, unless there can be none: then RET, or why */
++static long lklfuse_xspill(const char *path, long ret)
++{
++	char pbuf[LKLFUSE_PATH_MAX];
++	struct lkl_stat st;
++	long err = lklfuse_adf_path(path, pbuf, sizeof(pbuf));
++
++	if (err == 0)
++		err = lkl_sys_lstat(pbuf, &st);
++	else if (err == -LKL_ENOENT)
++		return ret;
++	return err == -LKL_ENAMETOOLONG ? err : -LKL_EOPNOTSUPP;
++}
++
++/* RET, of an attribute's set: Linux keeps attributes here, but not one this large (each filesystem has its own errno) */
++static int lklfuse_xtoobig(long ret)
++{
++	return ret == -LKL_ENOSPC || ret == -LKL_E2BIG || ret == -LKL_EFBIG || ret == -LKL_ERANGE;
++}
++
++/* Linux keeps no attribute of PATH: the filesystem has none (exFAT, FAT), or PATH is a symlink (but on APFS) */
++static int lklfuse_xnone(const char *path)
++{
++	struct lkl_stat st;
++	char name[LKLFUSE_XNAME_MAX];
++
++	snprintf(name, sizeof(name), "%slinuxfs", lklfuse_xpre);
++	return lkl_sys_lgetxattr(path, name, NULL, 0) == -LKL_EOPNOTSUPP ||
++	       (strcmp(lklfuse_xpre, "osx.") && lkl_sys_lstat(path, &st) == 0 && LKL_S_ISLNK(st.st_mode));
++}
++
++/*
++ * The resource fork of PATH, SIZE bytes of VAL written at POS. One in Linux's attributes (rsync -X's, an old netatalk's or
++ * Samba's, and APFS's own, which macOS reads there) is changed where it is while it fits. A new one is ._NAME's, but on
++ * APFS the volume's, as macOS keeps it. One in ._NAME is the newest (10.9 writes ..namedfork/rsrc there): it stays there.
++ */
++static long lklfuse_xfork_set(const char *path, const char *val, size_t size, int flags, unsigned int pos)
++{
++	struct lklfuse_xat at;
++	char *old = NULL, *new = NULL;
++	size_t len;
++	long ret = lklfuse_xfind(path, LKLFUSE_RESOURCEFORK, &at), n = 0;
++
++	if (ret == 0 && at.loc != XL_NONE && lklfuse_adf_has(path, LKLFUSE_RESOURCEFORK)) {
++		lkl_sys_lremovexattr(path, at.name);
++		ret = -LKL_EOPNOTSUPP;
++	} else if (ret == 0 && at.loc == XL_NONE &&
++		   (strcmp(lklfuse_xpre, "osx.") || lklfuse_adf_has(path, LKLFUSE_RESOURCEFORK))) {
++		ret = -LKL_EOPNOTSUPP;
++	} else if (ret == 0 && (flags & LKLFUSE_XCREATE) && at.loc != XL_NONE) {
++		ret = -LKL_EEXIST;
++	} else if (ret == 0 && at.loc == XL_STREAM && !at.data) {
++		ret = -LKL_EIO;
++	} else if (ret == 0) {
++		if (at.loc == XL_STREAM)
++			n = at.dlen;
++		else if (at.loc != XL_NONE && (n = lklfuse_xread(path, at.name, &old)) < 0)
++			ret = n;
++		len = (size_t)pos + size > (size_t)n ? (size_t)pos + size : (size_t)n;
++		if (ret == 0 && len < LKLFUSE_XVAL_MAX && !(new = calloc(1, len + 1)))
++			ret = -LKL_ENOMEM;
++		if (new) {
++			if (n)
++				memcpy(new, at.loc == XL_STREAM ? at.data : old, n);
++			memcpy(new + pos, val, size);
++			ret = lklfuse_xput(path, LKLFUSE_RESOURCEFORK, &at, new, len, flags);
++		} else if (ret == 0) {
++			ret = -LKL_E2BIG;
++		}
++		if (lklfuse_xtoobig(ret)) {	/* all of it written anew moves to ._NAME; a part of it cannot */
++			if (at.loc != XL_NONE && pos == 0 && size >= (size_t)n && !(flags & LKLFUSE_XREPLACE)) {
++				lkl_sys_lremovexattr(path, at.name);
++				at.loc = XL_NONE;
++			}
++			ret = at.loc == XL_NONE ? -LKL_EOPNOTSUPP : -LKL_ENOSPC;
++		}
++	}
++	free(new);
++	free(old);
++	free(at.val);
++	return ret == -LKL_EOPNOTSUPP ? lklfuse_xspill(path, -LKL_ENOSPC) : ret;
++}
++
++static int lklfuse_xset_at(const char *path, const char *mac, const char *val, size_t size, int flags, unsigned int pos)
+ {
+ 	struct lklfuse_xat at;
+ 	long ret;
+@@ -1357,11 +1571,31 @@
+ 		return -EPERM;
+ 	if (strcmp(mac, LKLFUSE_FINDERINFO) == 0 && size != LKLFUSE_FINDERINFO_LEN)
+ 		return -ERANGE;
++	if (lklfuse_xnone(path))
++		return lklfuse_err(lklfuse_xspill(path, -LKL_EOPNOTSUPP));
++	if (strcmp(mac, LKLFUSE_RESOURCEFORK) == 0)
++		return lklfuse_err(lklfuse_xfork_set(path, val, size, flags, pos));
++	if (pos)
++		return -EINVAL;
+ 	ret = lklfuse_xfind(path, mac, &at);
+-	if (ret == 0)
++	if (ret == 0 && (at.loc == XL_NONE || at.zero) && lklfuse_adf_has(path, mac))
++		ret = -LKL_EOPNOTSUPP;
++	else if (ret == 0)
+ 		ret = lklfuse_xput(path, mac, &at, val, size, flags);
++	if (lklfuse_xtoobig(ret)) {
++		if (strcmp(mac, LKLFUSE_FINDERINFO) && at.loc != XL_NONE && !(flags & LKLFUSE_XREPLACE)) {
++			lkl_sys_lremovexattr(path, at.name);
++			at.loc = XL_NONE;
++		}
++		ret = at.loc == XL_NONE ? lklfuse_xspill(path, -LKL_ENOSPC) : -LKL_ENOSPC;
++	}
+ 	free(at.val);
+-	return lklfuse_err(ret == -LKL_E2BIG ? -LKL_ENOSPC : ret);
++	return lklfuse_err(ret);
++}
++
++static int lklfuse_xset(const char *path, const char *mac, const char *val, size_t size, int flags)
++{
++	return lklfuse_xset_at(path, mac, val, size, flags, 0);
+ }
+ 
+ static int lklfuse_xget(const char *path, const char *mac, char *val, size_t size)
+@@ -1388,9 +1622,41 @@
+ 	else
+ 		memcpy(val, at.data, (ret = at.dlen));
+ 	free(at.val);
++	if (ret == -LKL_ENODATA && lklfuse_adf_has(path, mac))
++		ret = -LKL_EOPNOTSUPP;
+ 	return lklfuse_err(ret);
+ }
+ 
++/* the SIZE bytes of the attribute from POS: only a resource fork is ever read but from its start */
++static int lklfuse_xget_at(const char *path, const char *mac, char *val, size_t size, unsigned int pos)
++{
++	char *all;
++	int n;
++
++	if (strcmp(mac, LKLFUSE_RESOURCEFORK) == 0 && lklfuse_xmac_ok(mac) && lklfuse_adf_has(path, mac))
++		return -ENOTSUP;	/* the newest one: lklfuse_xfork_set */
++	if (!size || !pos)
++		return lklfuse_xget(path, mac, val, size);
++	if (strcmp(mac, LKLFUSE_RESOURCEFORK))
++		return -EINVAL;
++	n = lklfuse_xget(path, mac, NULL, 0);
++	if (n < 0)
++		return n;
++	if (pos >= (unsigned int)n)
++		return 0;
++	if (!(all = malloc(n)))
++		return -ENOMEM;
++	n = lklfuse_xget(path, mac, all, n);
++	if (n > (int)pos) {
++		n = (size_t)n - pos < size ? n - (int)pos : (int)size;
++		memcpy(val, all + pos, n);
++	} else if (n > 0) {
++		n = 0;
++	}
++	free(all);
++	return n;
++}
++
+ static int lklfuse_xremove(const char *path, const char *mac)
+ {
+ 	struct lklfuse_xat at;
+@@ -1420,6 +1686,8 @@
+ 		ret = lkl_sys_lsetxattr(path, at.name, at.val, at.len, LKLFUSE_XREPLACE);
+ 	}
+ 	free(at.val);
++	if ((ret == 0 || ret == -LKL_ENODATA) && lklfuse_adf_has(path, mac))
++		ret = -LKL_EOPNOTSUPP;	/* and 10.9 removes it there */
+ 	return lklfuse_err(ret);
+ }
+ 
+@@ -1467,16 +1735,25 @@
+ static int lklfuse_xlist(const char *path, char *list, size_t size)
+ {
+ 	char *raw, *out, mac[LKLFUSE_XNAME_MAX];
+-	long n = lkl_sys_llistxattr(path, NULL, 0), off, o = 0, m, r;
++	long n, off, o = 0, m, r, room;
++	struct lklfuse_adf a;
++	const char *name;
+ 	int ret;
+ 
++	if (lklfuse_xnone(path))
++		return -ENOTSUP;	/* all of them are in ._NAME: 10.9 lists it */
++	n = lkl_sys_llistxattr(path, NULL, 0);
+ 	if (n < 0)
+ 		return lklfuse_err(n);
++	lklfuse_adf_open(path, &a);
+ 	raw = malloc(n + 1);
+-	out = malloc(n + 1);	/* a Mac name is never longer than the Linux name it comes from */
++	/* a Mac name is never longer than the Linux name it comes from, nor ._NAME's names than its header */
++	room = n + (a.len > 0 ? a.len : 0) + sizeof(LKLFUSE_FINDERINFO) + sizeof(LKLFUSE_RESOURCEFORK);
++	out = malloc(room);
+ 	if (!raw || !out) {
+ 		free(raw);
+ 		free(out);
++		lklfuse_adf_free(&a);
+ 		return -ENOMEM;
+ 	}
+ 	n = lkl_sys_llistxattr(path, raw, n);
+@@ -1486,16 +1763,24 @@
+ 			continue;
+ 		if (r == 0 && strcmp(mac, LKLFUSE_FINDERINFO) == 0 && lklfuse_xuser_zero(path, raw + off))
+ 			continue;	/* an all-zero Finder Info is none */
+-		if (strcmp(mac, LKLFUSE_RESOURCEFORK) == 0)
+-			continue;	/* macFUSE's libfuse, without the darwin extensions, refuses every get of it (ENOTSUP):
+-					 * not listed, so listxattr names only what a Mac can read */
++		if (strcmp(mac, LKLFUSE_RESOURCEFORK) == 0 && lklfuse_xget(path, mac, NULL, 0) <= 0)
++			continue;	/* an empty fork is none, and a stream of that name is no fork */
+ 		for (m = 0; m < o && strcmp(out + m, mac); m += strlen(out + m) + 1)
+ 			;
+-		if (m < o || o + (long)strlen(mac) + 1 > n)
++		if (m < o || o + (long)strlen(mac) + 1 > room)
+ 			continue;	/* listed already (a file in two schemes) */
+ 		strcpy(out + o, mac);
+ 		o += strlen(mac) + 1;
+ 	}
++	while (n >= 0 && (name = lklfuse_adf_next(&a))) {
++		for (m = 0; m < o && strcmp(out + m, name); m += strlen(out + m) + 1)
++			;
++		if (m < o || o + (long)strlen(name) + 1 > room)
++			continue;
++		strcpy(out + o, name);
++		o += strlen(name) + 1;
++	}
++	lklfuse_adf_free(&a);
+ 	if (n < 0)
+ 		ret = lklfuse_err(n);
+ 	else if (size == 0)
+@@ -1513,7 +1798,9 @@
+ #define lklfuse_xattr_flags(flags) (flags)
+ /* xattr names as given */
+ #define lklfuse_xset(path, name, val, size, flags) lklfuse_err(lkl_sys_lsetxattr(path, name, val, size, flags))
++#define lklfuse_xset_at(path, name, val, size, flags, pos) lklfuse_xset(path, name, val, size, flags)
+ #define lklfuse_xget(path, name, val, size) lklfuse_err(lkl_sys_lgetxattr(path, name, val, size))
++#define lklfuse_xget_at(path, name, val, size, pos) lklfuse_xget(path, name, val, size)
+ #define lklfuse_xlist(path, list, size) lklfuse_err(lkl_sys_llistxattr(path, list, size))
+ #define lklfuse_xremove(path, name) lklfuse_err(lkl_sys_lremovexattr(path, name))
+ #define lklfuse_rename_flags(flags) (flags)
+@@ -2310,8 +2597,8 @@
+ 		return lklfuse_err(lkl_sys_fsync(fi->fh));
+ }
+ 
+-static int lklfuse_setxattr(const char *path, const char *name, const char *val,
+-		   size_t size, int flags)
++static int lklfuse_setxattr_at(const char *path, const char *name, const char *val,
++			       size_t size, int flags, uint32_t pos)
+ {
+ 	char pbuf[LKLFUSE_PATH_MAX];
+ 	int ret;
+@@ -2322,11 +2609,19 @@
+ 	    lklfuse_volicon_on())
+ 		return lklfuse_volicon_setfinderinfo(val, lklfuse_xattr_flags(flags));
+ 	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
+-	return ret ? ret : lklfuse_xset(path, name, val, size, lklfuse_xattr_flags(flags));
++	return ret ? ret : lklfuse_xset_at(path, name, val, size, lklfuse_xattr_flags(flags), pos);
+ }
+ 
+-static int lklfuse_getxattr(const char *path, const char *name, char *val,
+-			  size_t size)
++#ifndef __APPLE__
++static int lklfuse_setxattr(const char *path, const char *name, const char *val,
++		   size_t size, int flags)
++{
++	return lklfuse_setxattr_at(path, name, val, size, flags, 0);
++}
++#endif
++
++static int lklfuse_getxattr_at(const char *path, const char *name, char *val,
++			       size_t size, uint32_t pos)
+ {
+ 	char pbuf[LKLFUSE_PATH_MAX];
+ 	int ret;
+@@ -2336,9 +2631,17 @@
+ 	if (strcmp(path, "/") == 0 && strcmp(name, LKLFUSE_FINDERINFO) == 0 && lklfuse_volicon_on())
+ 		return lklfuse_volicon_finderinfo(val, size);
+ 	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
+-	return ret ? ret : lklfuse_xget(path, name, val, size);
++	return ret ? ret : lklfuse_xget_at(path, name, val, size, pos);
+ }
+ 
++#ifndef __APPLE__
++static int lklfuse_getxattr(const char *path, const char *name, char *val,
++			  size_t size)
++{
++	return lklfuse_getxattr_at(path, name, val, size, 0);
++}
++#endif
++
+ static int lklfuse_listxattr(const char *path, char *list, size_t size)
+ {
+ 	char pbuf[LKLFUSE_PATH_MAX];
+@@ -2603,6 +2906,8 @@
+ 	/* macFUSE offers a rename (VOL_CAP_INT_VOL_RENAME, which diskutil and Finder check) only when asked */
+ 	if (lklfuse_can_set_label())
+ 		fuse_darwin_set_feature_flag(conn, FUSE_DARWIN_CAP_SETVOLNAME);
++	/* libfuse asks for it with the Darwin extensions on: access() would get Darwin's own rights, which Linux's does not take */
++	fuse_darwin_unset_feature_flag(conn, FUSE_DARWIN_CAP_ACCESS_EXT);
+ #endif
+ 
+ 	return NULL;
+@@ -2610,12 +2915,97 @@
+ 
+ #ifdef __APPLE__
+ static void lklfuse_destroy(void *data);
++
++/* the callbacks whose signature macFUSE's Darwin extensions change, over the portable ones */
++static void lklfuse_darwin_attr(const struct stat *st, struct fuse_darwin_attr *a)
++{
++	memset(a, 0, sizeof(*a));
++	a->ino = st->st_ino;
++	a->mode = st->st_mode;
++	a->nlink = st->st_nlink;
++	a->uid = st->st_uid;
++	a->gid = st->st_gid;
++	a->rdev = st->st_rdev;
++	a->atimespec = st->st_atimespec;
++	a->mtimespec = st->st_mtimespec;
++	a->ctimespec = st->st_ctimespec;
++	a->btimespec = st->st_birthtimespec;
++	a->size = st->st_size;
++	a->blocks = st->st_blocks;
++	a->blksize = st->st_blksize;
++}
++
++static int lklfuse_darwin_getattr(const char *path, struct fuse_darwin_attr *attr, struct fuse_file_info *fi)
++{
++	struct stat st;
++	int ret;
++
++	memset(&st, 0, sizeof(st));
++	ret = lklfuse_getattr(path, &st, fi);
++	if (!ret)
++		lklfuse_darwin_attr(&st, attr);
++	return ret;
++}
++
++static int lklfuse_darwin_statfs(const char *path, struct statfs *out)
++{
++	struct statvfs st;
++	int ret;
++
++	memset(&st, 0, sizeof(st));
++	ret = lklfuse_statfs(path, &st);
++	if (ret)
++		return ret;
++	out->f_bsize = st.f_frsize;	/* the two sizes, as libfuse reads a statvfs and a statfs */
++	out->f_iosize = st.f_bsize;
++	out->f_blocks = st.f_blocks;
++	out->f_bfree = st.f_bfree;
++	out->f_bavail = st.f_bavail;
++	out->f_files = st.f_files;
++	out->f_ffree = st.f_ffree;
++	return 0;
++}
++
++struct lklfuse_darwin_dir {
++	void *buf;
++	fuse_darwin_fill_dir_t fill;
++};
++
++static int lklfuse_darwin_fill(void *buf, const char *name, const struct stat *st, off_t off, enum fuse_fill_dir_flags flags)
++{
++	struct lklfuse_darwin_dir *d = buf;
++	struct fuse_darwin_attr a;
++
++	if (st)
++		lklfuse_darwin_attr(st, &a);
++	return d->fill(d->buf, name, st ? &a : NULL, off, flags);
++}
++
++static int lklfuse_darwin_readdir(const char *path, void *buf, fuse_darwin_fill_dir_t fill, off_t off,
++				  struct fuse_file_info *fi, enum fuse_readdir_flags flags)
++{
++	struct lklfuse_darwin_dir d = { buf, fill };
++
++	return lklfuse_readdir(path, &d, lklfuse_darwin_fill, off, fi, flags);
++}
++
++#define LKLFUSE_CB_getattr lklfuse_darwin_getattr
++#define LKLFUSE_CB_statfs lklfuse_darwin_statfs
++#define LKLFUSE_CB_setxattr lklfuse_setxattr_at
++#define LKLFUSE_CB_getxattr lklfuse_getxattr_at
++#define LKLFUSE_CB_readdir lklfuse_darwin_readdir
++#else
++#define LKLFUSE_CB_getattr lklfuse_getattr
++#define LKLFUSE_CB_statfs lklfuse_statfs
++#define LKLFUSE_CB_setxattr lklfuse_setxattr
++#define LKLFUSE_CB_getxattr lklfuse_getxattr
++#define LKLFUSE_CB_readdir lklfuse_readdir
+ #endif
+ 
+ const struct fuse_operations lklfuse_ops = {
+ 	.init = lklfuse_init,
+ 
+-	.getattr = lklfuse_getattr,
++	.getattr = LKLFUSE_CB_getattr,
+ 	.readlink = lklfuse_readlink,
+ 	.mknod = lklfuse_mknod,
+ 	.mkdir = lklfuse_mkdir,
+@@ -2630,16 +3020,16 @@
+ 	.open = lklfuse_open,
+ 	.read = lklfuse_read,
+ 	.write = lklfuse_write,
+-	.statfs = lklfuse_statfs,
++	.statfs = LKLFUSE_CB_statfs,
+ 	.flush = lklfuse_flush,
+ 	.release = lklfuse_release,
+ 	.fsync = lklfuse_fsync,
+-	.setxattr = lklfuse_setxattr,
+-	.getxattr = lklfuse_getxattr,
++	.setxattr = LKLFUSE_CB_setxattr,
++	.getxattr = LKLFUSE_CB_getxattr,
+ 	.listxattr = lklfuse_listxattr,
+ 	.removexattr = lklfuse_removexattr,
+ 	.opendir = lklfuse_opendir,
+-	.readdir = lklfuse_readdir,
++	.readdir = LKLFUSE_CB_readdir,
+ 	.releasedir = lklfuse_releasedir,
+ 	.fsyncdir = lklfuse_fsyncdir,
+ 	.access = lklfuse_access,

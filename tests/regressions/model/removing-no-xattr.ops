@@ -1,0 +1,6 @@
+# Removing an xattr that a file does not have is refused, and the volume can still be written. linux-apfs-rw turns the volume read-only.
+{"fs": "any", "needs": "xattr", "procs": 1}
+[0, "put", "f", 10, 1]
+[0, "rmx", "f", "model.1"]
+[0, "put", "g", 100000, 2]
+[0, "remount"]

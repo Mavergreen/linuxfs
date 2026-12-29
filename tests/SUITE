@@ -36,6 +36,9 @@ tests/fault-mounted-test.sh            linux-fuse push build
 tests/fault-shim-test.sh               linux      push build
 tests/formatters-test.sh              linux      push build suites
 tests/fs-test.sh                      guest      push suites
+tests/fsmodel-oracle-test.sh           linux      push build
+tests/fsmodel-readback-test.sh         linux      push build
+tests/fsmodel-test.sh                  linux      push build
 tests/fsrules-test.sh                 linux      push build
 tests/fstab-test.sh                   linux      push build
 tests/gate-record-test.sh             linux      push build
@@ -56,10 +59,14 @@ tests/lklfuse-gone-linux.sh           linux-fuse push build
 tests/lklfuse-ops-darwin.sh           guest      push suites
 tests/lklfuse-sigterm-darwin.sh       guest      push suites
 tests/login-lock-darwin.sh            guest      push suites
+tests/mac-metadata.sh                  guest      push suites-metadata
+tests/mac-metadata-oracle-test.sh      guest      push suites
 tests/media-darwin-test.sh            guest      push suites
 tests/media-formatter-test.sh         linux      push build
 tests/media-test.sh                   linux      push build
 tests/mip-diskutility-test.sh         guest      push suites
+tests/model-darwin.sh                  guest      push suites-model
+tests/model-linux.sh                   linux-fuse push build
 tests/mount-names.sh                  guest      push integrity-cli integrity-da
 tests/mountd-test.sh                  guest      push suites
 tests/mutants-test.sh                 linux      push build
@@ -75,6 +82,8 @@ tests/volicon-test.sh                 guest      push suites
 tests/wipe-test.sh                    linux      push build
 tests/xfs-format-test.sh              guest      push suites
 step:pkg-is-built                     linux      push build
+step:model-readback                   linux      push build
+step:model-guest-readback             linux      push suites-linux
 step:fat32-names                      linux      push fsck
 step:fsck                             linux      push fsck
 step:xfs-kernel-mount                 linux      push fsck

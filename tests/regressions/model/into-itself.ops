@@ -1,0 +1,8 @@
+# A folder moved into a folder of its own is refused, also when nothing has looked at either since the volume was mounted. Fails through
+# macFUSE, which leaves it to libfuse, whose lock on the one waits for ever for its lock on the other: the volume answers nothing more.
+{"fs": "any", "procs": 1}
+[0, "mkdir", "a"]
+[0, "mkdir", "a/b"]
+[0, "mkdir", "a/b/c"]
+[0, "remount"]
+[0, "rename", "a", "a/b/c/d"]

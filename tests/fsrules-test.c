@@ -447,10 +447,10 @@ int main(int argc, char **argv)
 		size_t i, worst = 0;
 
 		is(fsrules_root_opts(o, sizeof o, fsrules_name("ext4"), "NAME", "disk1", 0, 0), 0, "root's options for an ext4 disk fit");
-		iss(o, "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/disk1,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7",
-		    "root's options: allow_other, nosuid, nodev, the names, noappledouble, blocksize=4096, the type last");
+		iss(o, "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/disk1,blocksize=4096,fstypename=ext4,fssubtype=7",
+		    "root's options: allow_other, nosuid, nodev, the names, blocksize=4096, the type last");
 		is(fsrules_root_opts(o, sizeof o, fsrules_name("ntfs"), "W", "disk2s1", 1, 1), 0, "with owners and rdonly they fit");
-		iss(o, "allow_other,nosuid,nodev,default_permissions,local,volname=W,fsname=/dev/disk2s1,noappledouble,blocksize=4096,fstypename=ntfs,fssubtype=8,rdonly",
+		iss(o, "allow_other,nosuid,nodev,default_permissions,local,volname=W,fsname=/dev/disk2s1,blocksize=4096,fstypename=ntfs,fssubtype=8,rdonly",
 		    "owners adds default_permissions; rdonly comes last");
 		{	/* a volume's own name, as tools/fs.c mount_by_root passes it on, is one option whatever is in it */
 			static const char *const lab[][2] = {
@@ -462,7 +462,7 @@ int main(int argc, char **argv)
 
 			for (k = 0; k < sizeof lab / sizeof *lab; k++) {
 				fsrules_volname(lab[k][0], v, sizeof v);
-				snprintf(wantopts, sizeof wantopts, "allow_other,nosuid,nodev,local,volname=%s,fsname=/dev/disk1,noappledouble,blocksize=4096,"
+				snprintf(wantopts, sizeof wantopts, "allow_other,nosuid,nodev,local,volname=%s,fsname=/dev/disk1,blocksize=4096,"
 					 "fstypename=ext4,fssubtype=7", lab[k][1]);
 				is(fsrules_root_opts(o, sizeof o, fsrules_name("ext4"), v, "disk1", 0, 0), 0, "a volume name with a comma or blocksize in it mounts");
 				iss(o, wantopts, "and stays one option, with blocksize=4096 alone");

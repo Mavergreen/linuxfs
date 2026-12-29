@@ -507,7 +507,7 @@ names_log() {
   if test -f "$STUB/names-scanning"; then m=scanning; else m=exact; fi
   printf '%s\n' "lklfuse: mounting" "lklfuse: names: $m (stub)" > "$STUB/rootlogs/r$1.log"
   f=$(fs_of "$1") mp=$(field "$1" mp)
-  { echo "Nov 25 10:00:00 stubhost linuxfs-mount[9]: mount_$f: $1 on $mp: mount_macfuse -o allow_other,nosuid,nodev,local,volname=$(field "$1" vol),fsname=/dev/$1,noappledouble,blocksize=4096,fstypename=$f (pid 99)"
+  { echo "Nov 25 10:00:00 stubhost linuxfs-mount[9]: mount_$f: $1 on $mp: mount_macfuse -o allow_other,nosuid,nodev,local,volname=$(field "$1" vol),fsname=/dev/$1,blocksize=4096,fstypename=$f (pid 99)"
     test ! -f "$STUB/da-macfuse-failed" || echo "Nov 25 10:00:00 stubhost mount_macfuse[99]: mount_macfuse: failed to mount $mp@/dev/macfuse0: Operation not permitted"
     test ! -f "$STUB/da-owner-pseudo" || echo "Nov 25 10:00:00 stubhost diskarbitrationd[8]: created disk, id = $mp?owner=0"
     echo "Nov 25 10:00:00 stubhost linuxfs-mount[9]: mount_$f: $1 mounted on $mp by root, served by _linuxfs"; } >> "$PARITY_SYSLOG"
@@ -1530,7 +1530,7 @@ expect census_finder_apfs_icon_by_design test "$(grep -c '^icon apfs: differs fr
 # spec: tests/lib/parity.sh census_trash_tags_case -- census_trash_tags_case: Finder's delete, .Trashes and empty trash; a tag and a label, after a remount too; the
 #   oversized xattr; pathconf against HFS+ and against HFSX. APFS, read-only, gets the case step alone.
 # spec: tests/lib/parity.sh census_trashes -- census_trashes MP UID: .Trashes/UID alone (its mode, owner and group, then what it holds, less Finder's .DS_Store and ._
-#   files, which noappledouble keeps off a linuxfs volume); census_trashes_dir MP: .Trashes itself, a record
+#   files, which come and go by themselves); census_trashes_dir MP: .Trashes itself, a record
 mkdir -p "$T/tr/.Trashes/501"; : > "$T/tr/.Trashes/501/.DS_Store"; : > "$T/tr/.Trashes/501/._trash-me"; : > "$T/tr/.Trashes/501/trash-me"
 r=$(census_trashes "$T/tr" 501 2>&1)
 expect census_trashes_uid_only test "$(printf '%s\n' "$r" | grep -c '/\.Trashes ')" -eq 0 -a "$(printf '%s\n' "$r" | grep -c '/\.Trashes/501 ')" -eq 1
@@ -2125,12 +2125,12 @@ expect smoke_share_opt_seen not nso 601 /h/mnt allow_root
 printf '%s\n' '  601 /p/lklfuse -f -o type=ext4,local /h/ext4.img /h/mnt2' > "$T/nso.ps"
 expect smoke_no_share_opt_none not nso 601 /h/mnt allow_root
 # spec: tests/smoke-mavericks.sh lklfuse_opts_of -- the real image's volname is "my data": the -o is read whole, past its space
-printf '%s\n' '  601 /p/lklfuse -f -o type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,noappledouble,fstypename=ext4,fssubtype=7,allow_root,uid=601,gid=20,owner=root /h/ext4.img /h/mnt' > "$T/nso.ps"
+printf '%s\n' '  601 /p/lklfuse -f -o type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,fstypename=ext4,fssubtype=7,allow_root,uid=601,gid=20,owner=root /h/ext4.img /h/mnt' > "$T/nso.ps"
 expect smoke_share_opt_seen_spaced not nso 601 /h/mnt allow_root
-printf '%s\n' '  601 /p/lklfuse -f -o type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,noappledouble,fstypename=ext4,fssubtype=7,uid=601,gid=20,owner=root /h/ext4.img /h/mnt' > "$T/nso.ps"
+printf '%s\n' '  601 /p/lklfuse -f -o type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,fstypename=ext4,fssubtype=7,uid=601,gid=20,owner=root /h/ext4.img /h/mnt' > "$T/nso.ps"
 expect smoke_no_share_opt_spaced nso 601 /h/mnt allow_root
 r=$( (eval "$(smoke_fn lklfuse_opts_of)"; ps() { cat "$T/nso.ps"; }; lklfuse_opts_of 601 /h/mnt) )
-expect smoke_lklfuse_opts_whole test "$r" = "type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,noappledouble,fstypename=ext4,fssubtype=7,uid=601,gid=20,owner=root"
+expect smoke_lklfuse_opts_whole test "$r" = "type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,fstypename=ext4,fssubtype=7,uid=601,gid=20,owner=root"
 rm -f "$T/nso.ps"
 # spec: tests/smoke-mavericks.sh lklfuse_opts_of -- its ps, and the section's dscl reads, are bounded
 expect smoke_lklfuse_opts_bounded test -n "$(smoke_fn lklfuse_opts_of | grep 'bounded 100 ps ')"
@@ -2802,13 +2802,13 @@ rm -rf "${T:?}/rs"; rm -f "${T:?}/rl.ps" "${T:?}/rl.ax" "${T:?}/rl.log"
 # spec: tests/smoke-mavericks.sh da_root_mount -- da_root_mount: root's mount_macfuse line must name this disk's fsname
 r=$( (eval "$(smoke_fn da_root_mount)"; mounted_by_root() { :; }
   mount() { echo "/dev/disk5 on /Volumes/x (macfuse_ext4, local, nodev, nosuid, synchronous)"; }
-  syslog_since() { echo "Nov 25 x[9]: mount_ext4: disk5 on /Volumes/x: mount_macfuse -o allow_other,nosuid,nodev,fsname=/dev/disk9,noappledouble,blocksize=4096 (pid 9)"; echo "Nov 25 x[9]: mount_ext4: disk5 mounted on /Volumes/x by root, served by _linuxfs"; }
+  syslog_since() { echo "Nov 25 x[9]: mount_ext4: disk5 on /Volumes/x: mount_macfuse -o allow_other,nosuid,nodev,fsname=/dev/disk9,blocksize=4096 (pid 9)"; echo "Nov 25 x[9]: mount_ext4: disk5 mounted on /Volumes/x by root, served by _linuxfs"; }
   da_root_mount /Volumes/x /dev/disk5 ext4 '5|head'; echo "rc $?") 2>&1)
 expect smoke_da_root_mount_fsname has "$r" "^rc 1$"
 # spec: tools/fsrules.c fsrules_root_opts -- and its blocksize: a larger one than 4096 sends requests to the wrong offset
 drmb() { (eval "$(smoke_fn da_root_mount)"; mounted_by_root() { :; }
   mount() { echo "/dev/disk5 on /Volumes/x (macfuse_ext4, local, nodev, nosuid, synchronous)"; }
-  syslog_since() { echo "Nov 25 x[9]: mount_ext4: disk5 on /Volumes/x: mount_macfuse -o allow_other,nosuid,nodev,fsname=/dev/disk5,noappledouble$drmb_o,fstypename=ext4 (pid 9)"; echo "Nov 25 x[9]: mount_ext4: disk5 mounted on /Volumes/x by root, served by _linuxfs"; }
+  syslog_since() { echo "Nov 25 x[9]: mount_ext4: disk5 on /Volumes/x: mount_macfuse -o allow_other,nosuid,nodev,fsname=/dev/disk5$drmb_o,fstypename=ext4 (pid 9)"; echo "Nov 25 x[9]: mount_ext4: disk5 mounted on /Volumes/x by root, served by _linuxfs"; }
   da_root_mount /Volumes/x /dev/disk5 ext4 '5|head') > /dev/null 2>&1; }
 drmb_o=,blocksize=4096; expect smoke_da_root_mount_blocksize drmb
 drmb_o=,blocksize=65536; expect smoke_da_root_mount_big_blocksize not drmb

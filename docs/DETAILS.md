@@ -382,6 +382,41 @@ and Finder reports ownership as not ignored even when it is. These are limits of
 choices: the Mac keeps that setting by a volume ID that only HFS+ stores, it changes a mounted volume in place
 (`mount -u`), which macFUSE refuses, and macFUSE has no mount option for the flag Finder reads.
 
+With ownership ignored, changing a file's owner to yourself, or its group to one of yours, does nothing and reports no
+error; any other owner is refused ("Operation not permitted"), both as on a Mac disk. Before, every such change reported
+success. On the disk, what you create belongs to the owner of the disk's top folder, as a rule Linux's root. So a program
+marked setuid or setgid by you would run as root on a Linux machine the disk is taken to, and linuxfs refuses the mark:
+`chmod 4755` stores the rest of the mode and says "Permission denied", and `cp -p`, `tar` and `rsync` of such a program
+copy it without the mark and report an error (Finder copies it without the mark and says nothing). `sudo`, on a disk the
+Mac mounted itself, and a volume with `owners` store the mark. A program that has it already loses it when someone other
+than root writes to it, as on Linux and on Mac disks.
+
+## Resource forks and other Mac metadata
+
+What a Mac keeps beside a file's data is kept on a linuxfs volume too, whichever program copies the file:
+
+- **Extended attributes, Finder info and tags** are Linux `user.` attributes, or stay in the form netatalk or Samba gave
+  them.
+- **Resource forks, and attributes larger than the filesystem takes** (about 4 KB on ext4, 64 KB at most anywhere), go in
+  a file named `._NAME` beside NAME, as Mac OS X does it on FAT and exFAT disks. On FAT and exFAT, and for a symbolic link,
+  every attribute goes there. Finder and the Mac's own tools move, copy and delete the two together. Windows
+  shows the `._` files, and Linux hides them as it does any dot file; there, move them along with NAME. A fork that is
+  already an attribute (from `rsync -X`, netatalk or Samba) is read and changed where it is. On Apple File System, a new fork up
+  to 64 KB is the file's own, as macOS stores it.
+- **Locked** (Finder's Get Info, `chflags uchg`) and **hidden** are kept, and a locked file cannot be changed, moved or deleted
+  from the Mac. FAT, exFAT (files only) and Apple File System have a place for a lock that other systems see. Elsewhere it is the attribute
+  `user.org.mavergreen.linuxfs.flags`, which Linux ignores, so Linux can still change the file.
+- When the disk is too full for a fork or an attribute, the copy fails: `mv` keeps the original, and `mv` and `cp` exit 1.
+
+What a volume cannot keep is refused with an error: access control lists, append-only flags, and a fork beside a file whose name is longer
+than 253 bytes (`mv` then keeps the original). FAT and exFAT have no file modes, which `chmod` there does not say, as on Mac
+OS X's own FAT and exFAT. Three limits come from Mac OS X's handling of `._` files: a resource fork shorter than
+286 bytes reads back padded with zeros to 286 (real ones are longer), one of 1 byte cannot be read, and two hard links to a file do not share its fork.
+
+`tests/lib/mac-metadata.table` lists every operation tested whose result differs from a Mac disk's.
+
+Finder also writes `.DS_Store` files, for a folder's view settings and comments, on linuxfs volumes as on every other disk.
+
 ## Volume icon
 
 A linuxfs volume shows the Mac's external-disk icon with a small Tux in its lower-right corner, unless it has a
@@ -497,8 +532,6 @@ lock held in it. If the directory is not root's own, mode 0700, the uninstaller 
   ext4 image and 100 of an HFS+ one, it happened twice, both times to the HFS+ image (2 of 50 in one loop), and never
   to ext4. The log shows `hdiutil`'s `diskimages-helper` claiming, unmounting and ejecting the disk before any mount,
   on Apple's own HFS+ as on linuxfs: an `hdiutil` problem on 10.9, not linuxfs's. If it happens, attach again.
-- **Resource forks on Linux volumes cannot be read through macFUSE.** A resource fork stored by netatalk or Samba, or
-  brought from a Mac by `rsync -X`, stays on the disk, but the Mac cannot read or write it through linuxfs: macFUSE's
-  library refuses every request for `com.apple.ResourceFork` from a file system that, like linuxfs, does not use
-  macFUSE's Mac extensions. linuxfs does not list the attribute, so `xattr -l` and `rsync -aX` from the volume work, and
-  copies to a Mac disk arrive without the fork.
+- **A file with a hole counts its full length in `du`.** macFUSE's kernel extension works out a file's blocks from its
+  length and ignores what the file system says. A Mac disk, where a file has no holes, gives the same number. The disk's
+  free space is right.

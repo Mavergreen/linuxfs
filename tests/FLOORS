@@ -29,6 +29,9 @@ tests/fault-shim-test.sh              build           1 ?
 tests/formatters-test.sh              build           1 444
 tests/formatters-test.sh              suites          1 457
 tests/fs-test.sh                      suites          1 455
+tests/fsmodel-oracle-test.sh           build           1 ?
+tests/fsmodel-readback-test.sh         build           1 ?
+tests/fsmodel-test.sh                  build           1 ?
 tests/fsrules-test.sh                 build           1 458
 tests/fstab-test.sh                   build           1 90
 tests/gate-record-test.sh             build           1 112
@@ -48,10 +51,14 @@ tests/listing-linux.sh                 build           1 278
 tests/listing-rewind-linux.sh          build           1 17
 tests/listing-unit-test.sh             build           1 3
 tests/login-lock-darwin.sh            suites          1 3
+tests/mac-metadata.sh                 suites-metadata 1 ?
+tests/mac-metadata-oracle-test.sh     suites          1 4
 tests/media-darwin-test.sh            suites          1 8
 tests/media-formatter-test.sh         build           1 194
 tests/media-test.sh                   build           1 60
 tests/mip-diskutility-test.sh         suites          1 329
+tests/model-darwin.sh                  suites-model    1 ?
+tests/model-linux.sh                   build           1 ?
 tests/mount-names.sh                  integrity-cli   1 98
 tests/mount-names.sh                  integrity-da    1 18
 tests/mountd-test.sh                  suites          1 237
@@ -70,6 +77,8 @@ tests/volicon-test.sh                 suites          1 62
 tests/wipe-test.sh                    build           1 81
 tests/xfs-format-test.sh              suites          1 15
 step:pkg-is-built                     build           1 21
+step:model-readback                   build           1 ?
+step:model-guest-readback             suites-linux    1 ?
 step:fat32-names                      fsck            1 2
 step:fsck                             fsck            1 135
 step:xfs-kernel-mount                 fsck            1 4

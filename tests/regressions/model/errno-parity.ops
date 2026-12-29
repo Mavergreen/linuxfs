@@ -1,0 +1,11 @@
+# One process performs the same ordinary operations on HFS+ and on the mounted Linux image.
+# The separate guest parity reader compares raw errno numbers, including success and refusal.
+{"fs":"any","procs":1}
+[0,"mkdir","d"]
+[0,"mkdir","d"]
+[0,"unlink","absent"]
+[0,"put","d/f",16,17]
+[0,"rename","d/f","d/moved"]
+[0,"unlink","d/f"]
+[0,"unlink","d/moved"]
+[0,"rmdir","d"]
