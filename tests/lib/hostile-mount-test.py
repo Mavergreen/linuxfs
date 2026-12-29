@@ -55,10 +55,28 @@ base_refusal = dict(code=1, mounted=False, listed=False, timed_out=False,
                     clean=True, fs='ext4')
 disconnected_refusal = (ext4_checksum_refusal +
                         b"ls: cannot access '/tmp/hostile-mnt-example': Transport endpoint is not connected\n")
+auto_detached_refusal = (disconnected_refusal +
+                         b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Invalid argument\n\n'
+                         b'unmount returned nonzero\n')
 cases.extend([
     ('measured ext4 checksum refusal', dict(base_refusal, output=ext4_checksum_refusal), True),
     ('transient ext4 checksum refusal with exact disconnected listing',
      dict(base_refusal, mounted=True, disconnected=True, output=disconnected_refusal), True),
+    ('transient ext4 checksum refusal with auto-detached unmount race',
+     dict(base_refusal, mounted=True, disconnected=True, output=auto_detached_refusal), True),
+    ('transient ext4 checksum refusal with mount left behind',
+     dict(base_refusal, mounted=True, disconnected=True, clean=False,
+          output=auto_detached_refusal), False),
+    ('transient ext4 checksum refusal with unrelated unmount error',
+     dict(base_refusal, mounted=True, disconnected=True,
+          output=disconnected_refusal +
+          b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Permission denied\n\n'
+          b'unmount returned nonzero\n'), False),
+    ('transient ext4 checksum refusal with another unmount path',
+     dict(base_refusal, mounted=True, disconnected=True,
+          output=disconnected_refusal +
+          b'fusermount3: failed to unmount /tmp/hostile-mnt-other: Invalid argument\n\n'
+          b'unmount returned nonzero\n'), False),
     ('transient ext4 checksum refusal after successful listing',
      dict(base_refusal, mounted=True, disconnected=True, read_ok=True,
           output=disconnected_refusal), False),

@@ -43,9 +43,22 @@ def mounted(path):
     return needle in pathlib.Path('/proc/mounts').read_bytes()
 
 
+def without_auto_detach_cleanup(output):
+    """Remove only the measured fusermount3 race after an exact ENOTCONN ls."""
+    cleanup = re.search(
+        rb"(?P<listing>\nls: cannot access '(?P<mount>/tmp/hostile-mnt-[^'\n]+)': "
+        rb'Transport endpoint is not connected\n)'
+        rb'fusermount3: failed to unmount (?P=mount): Invalid argument\n\n'
+        rb'unmount returned nonzero\n\Z', output)
+    if cleanup:
+        return output[:cleanup.start()] + cleanup.group('listing')
+    return output
+
+
 def ext4_checksum_refusal(output, disconnected=False):
     """Measured ext4 descriptor-checksum EUCLEAN, followed by clean LKL exit."""
     if disconnected:
+        output = without_auto_detach_cleanup(output)
         listing = re.search(rb"\nls: cannot access '/tmp/hostile-mnt-[^'\n]+': "
                             rb'Transport endpoint is not connected\n\Z', output)
         if not listing:
