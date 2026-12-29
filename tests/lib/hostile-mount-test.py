@@ -126,5 +126,12 @@ good = (mount.disconnected_listing(2, b"ls: cannot access '/tmp/hostile-mnt-exam
 print('%s %d - only the measured disconnected listing qualifies for transient refusal' %
       ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 6))
 bad += not good
-print('1..%d' % (len(cases) + len(listing_cases) + 6))
+reads = [(0, mount.PROBE['SPAN'])]
+offsets = [0, mount.PROBE['SPAN'] // 2, mount.PROBE['SPAN'] - 1]
+good = (not mount.valid_probe_seed('xfs', None, 0, b'ext4\t\n', True, reads, offsets) and
+        mount.valid_probe_seed('xfs', None, 0, b'xfs\t\n', True, reads, offsets))
+print('%s %d - mounted XFS seed requires the probe to report XFS' %
+      ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 7))
+bad += not good
+print('1..%d' % (len(cases) + len(listing_cases) + 7))
 raise SystemExit(bool(bad))

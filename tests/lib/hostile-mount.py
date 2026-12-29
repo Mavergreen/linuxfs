@@ -91,6 +91,10 @@ def select_offsets(fs, selected):
     return selected[:2] + selected[-2:] if len(selected) >= 4 else selected
 
 
+def valid_probe_seed(fs, reason, code, output, unchanged, reads, offsets):
+    return PROBE['baseline_good'](fs, reason, code, output, unchanged, reads, offsets)
+
+
 def run_mount(binary, image, fs, scratch, name, require_mount=False):
     mountpoint = mountpoint_for(scratch, name)
     mountpoint.mkdir(mode=0o755)
@@ -246,12 +250,10 @@ def main(argv):
             selected = PROBE['samples'](reads)
             offsets = select_offsets(fs, selected)
         except (OSError, ValueError) as e:
-            offsets = []
+            reads, offsets = [], []
             reason = reason or str(e)
-        traced = all(any(first <= offset < end for first, end in reads) for offset in offsets) if offsets else False
-        baseline = (reason is None and code == 0 and digest(source) == original and
-                    len(offsets) >= 3 and traced and
-                    (fs not in ('ntfs', 'exfat', 'apfs') or any(offset >= PROBE['SPAN'] for offset in offsets)))
+        baseline = valid_probe_seed(fs, reason, code, output, digest(source) == original,
+                                    reads, offsets)
         if not baseline:
             logfile = scratch / (fs + '.probe.log')
             logfile.write_bytes(output + ('\nreason: %s\n' % (reason or 'missing traced mutation bytes')).encode())
