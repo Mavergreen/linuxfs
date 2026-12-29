@@ -25,5 +25,19 @@ detach logs. `OUT/complete` is written only after all six guest rows pass.
 The compressed image is decompressed and compared with the detached raw
 image's SHA-256 before a row passes.
 The later Linux readback must independently verify every archived image and
-repository, including the target path, Git objects and working bytes. No
-guest run, detached-image Linux readback or CI gate result is claimed here.
+repository, including the target path, Git objects and working bytes.
+
+An isolated manual workflow (`.github/workflows/e7-git-guest.yml`, triggered
+only by `workflow_dispatch`) stages this end-to-end without altering
+`release.yml`, `on-mavericks.yml`, or push gates: it builds the current
+commit's `linuxfs` `.pkg` and the six Linux-made source images, probes whether
+`git` runs (`git --version` and `git init`) in the disposable 10.9 guest
+before installing packages (failing loudly with retained probe output if not),
+runs `tests/e7-git-guest.sh`, uploads the probe and evidence bundles as
+artifacts, and follows with a Linux readback job (`tests/lib/check-fs.sh` and
+`tests/lib/e7-git-readback-linux.sh` using native Linux kernel drivers for
+ext4, NTFS, Btrfs, XFS and F2FS, and Linux `lklfuse` as an explicitly labeled
+fallback for APFS).
+
+No guest run, detached-image Linux readback or CI gate result is claimed here;
+all guest and CI outcomes remain **UNVERIFIED** until dispatched and measured.

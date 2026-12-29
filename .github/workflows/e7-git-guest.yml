@@ -1,0 +1,287 @@
+name: e7-git-guest
+
+# spec: tests/e7-git-guest.md -- isolated workflow_dispatch E7 Git guest run and detached-image Linux readback;
+#       does not alter release.yml, on-mavericks.yml or push gates.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e7-git-guest-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build linuxfs pkg for isolated E7 guest run
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+
+      - name: Configure out-of-tree build environment
+        run: |
+          set -eu
+          b="$RUNNER_TEMP/mm-build"
+          {
+            echo "MAVERICKS_BUILD_ROOT=$b"
+            echo "DIST=$b/dist"
+            echo "LINUX_HOST_SHARE=$HOME"
+            echo "MAVERICKS_SOURCE_CACHE=$HOME/Library/Caches/mavericks-sources"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/mavericks-sources/linux-*.tar.gz
+          key: lkl-source-${{ hashFiles('components/lkl/version') }}
+
+      - name: Derive scratch package version
+        id: ver
+        run: |
+          set -eu
+          v="$(tr -d '[:space:]' < UPSTREAM_VERSION)-mavericks.1"
+          printf '%s\n' "$v" > VERSION
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "version=$v"
+
+      - name: Build LKL and linuxfs tools for x86_64 10.9
+        run: sh build/linux-host.sh sh build/build-lkl-darwin.sh "$MAVERICKS_BUILD_ROOT/built"
+
+      - name: Build Mavericks formatters
+        run: sh build/linux-host.sh sh build/build-formatters.sh "$MAVERICKS_BUILD_ROOT/built"
+
+      - name: Stage, build updater and package linuxfs
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+        run: |
+          set -eu
+          b="$MAVERICKS_BUILD_ROOT"
+          sh build/stage.sh --built "$b/built" --out "$b/stage" --version "$VER"
+          mkdir -p "$b/updater"
+          sh build/build-updater.sh "$VER" "$b/updater/linuxfs-updater.app"
+          sh build/package.sh --stage "$b/stage" --updater-app "$b/updater/linuxfs-updater.app" --version "$VER" --out "$DIST"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e7-linuxfs-pkg-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ env.DIST }}/linuxfs-*.pkg
+
+  images:
+    name: Linux makes the six E7 source images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+
+      - name: Make ext4, NTFS, Btrfs, XFS, F2FS and APFS source images
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/images"
+          up="$RUNNER_TEMP/e7-in"
+          mkdir -p "$d" "$up"
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh tests/lib/probe-images.sh "$d"
+          for fs in ext4 ntfs btrfs xfs f2fs apfs; do
+            gzip -1c "$d/$fs.img" > "$up/$fs.img.gz"
+          done
+          ls -lh "$up"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e7-images-before-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/e7-in/*.img.gz
+
+  on-mavericks-e7:
+    name: Probe Git and run E7 six-volume scenario on Mac OS X 10.9 (mavericks-vm)
+    needs: [build, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # platform: GitHub withholds organization secrets from a fork's pull request, so its run cannot reach the VM.
+      - name: Check 10.9 VM key
+        env:
+          HAS_KEY: ${{ secrets.MAVERICKS_VM_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::error::No MAVERICKS_VM_KEY: cannot reach the disposable 10.9 VM."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+
+      - uses: actions/download-artifact@v8
+        with: { name: "e7-linuxfs-pkg-a${{ github.run_attempt }}", path: dist }
+
+      - uses: actions/download-artifact@v8
+        with: { name: "e7-images-before-a${{ github.run_attempt }}", path: e7-in }
+
+      - name: Fetch pinned Mavergreen macFUSE and its Recaulk
+        run: |
+          set -eu
+          mf="$(tr -d '[:space:]' < components/macfuse/version)"
+          . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+          shipyard_curl "https://raw.githubusercontent.com/Mavergreen/macfuse/$mf/components/recaulk/version" "$RUNNER_TEMP/recaulk-version"
+          rc="$(tr -d '[:space:]' < "$RUNNER_TEMP/recaulk-version")"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "recaulk@$rc" "recaulk@$rc" "macfuse@$mf"
+
+      # spec: tests/lib/mip-fetch.sh -- the pinned MIP.dmg, which linuxfs requires (packaging/preflight-hook)
+      - name: Fetch pinned MIP.dmg
+        run: sh tests/lib/mip-fetch.sh deps/MIP.dmg
+
+      - uses: Mavergreen/mavericks-vm@v1
+        env:
+          LINUXFS_VERSION: ${{ needs.build.outputs.version }}
+          LINUXFS_DISPOSABLE_GUEST: '1'
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          aqua-session: 'true'
+          copyback: 'true'
+          debug-on-error: true
+          envs: 'LINUXFS_VERSION LINUXFS_DISPOSABLE_GUEST'
+          run: |
+            mkdir -p e7-probe
+            {
+              echo "=== sw_vers ==="
+              sw_vers || true
+              echo "=== uname ==="
+              uname -a || true
+              echo "=== id ==="
+              id || true
+              echo "=== PATH ==="
+              printf '%s\n' "$PATH"
+              echo "=== command -v git ==="
+              command -v git || echo "(not found)"
+              echo "=== ls -la /usr/bin/git ==="
+              ls -la /usr/bin/git 2>&1 || true
+              echo "=== git --version ==="
+              git_rc=0
+              git --version 2>&1 || git_rc=$?
+              echo "git --version exit: $git_rc"
+              if [ "$git_rc" -eq 0 ]; then
+                probe_tmp=$(mktemp -d /private/tmp/e7-git-probe.XXXXXX)
+                echo "=== git init smoke ==="
+                git init -q "$probe_tmp/repo" 2>&1 || git_rc=$?
+                echo "git init exit: $git_rc"
+                rm -rf "$probe_tmp"
+              fi
+            } > e7-probe/git-probe.log 2>&1
+            cat e7-probe/git-probe.log
+            if ! grep -q '^git init exit: 0$' e7-probe/git-probe.log; then
+              echo "::error::git is absent or cannot run in the disposable 10.9 guest; retained probe output in e7-probe/git-probe.log"
+              exit 1
+            fi
+            sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
+            sh deps/install.sh || exit 1
+            sh tests/lib/mip-install.sh deps/MIP.dmg || exit 1
+            # spec: Mavergreen/mavericks-vm README.md "guest-macosx-aqua" -- load linuxfs-agent in the Aqua console session
+            /usr/local/bin/guest-macosx-aqua sudo installer -pkg "dist/linuxfs-$LINUXFS_VERSION.pkg" -target / || exit 1
+            status=0
+            sh tests/e7-git-guest.sh e7-in e7-out > e7-probe/e7-git-guest.log 2>&1 || status=$?
+            cat e7-probe/e7-git-guest.log
+            [ "$status" -eq 0 ] || { echo "tests/e7-git-guest.sh exited $status (77 is a skip, a failure here)"; exit 1; }
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e7-git-guest-probe-a${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: e7-probe
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e7-git-guest-evidence-a${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: e7-out
+
+  linux-readback:
+    name: Independent Linux fsck and Git readback on detached E7 images
+    needs: [on-mavericks-e7]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/mavericks-sources/linux-*.tar.gz
+          key: lkl-source-${{ hashFiles('components/lkl/version') }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: "e7-git-guest-evidence-a${{ github.run_attempt }}"
+          path: "${{ runner.temp }}/e7-out"
+
+      - name: Build Linux lklfuse for APFS readback fallback
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/lkl"
+          LINUX_HOST_SHARE="$HOME" MAVERICKS_SOURCE_CACHE="$HOME/Library/Caches/mavericks-sources" \
+            sh build/linux-host.sh sh build/build-lkl-linux.sh /work/e7-lkl/out
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh cp /work/e7-lkl/out/lklfuse "$RUNNER_TEMP/lkl/lklfuse"
+          chmod 755 "$RUNNER_TEMP/lkl/lklfuse"
+
+      - name: Linux fsck on all six detached images
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/readback-logs"
+          rc=0
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh -c '
+            rc=0
+            w=$(mktemp -d "${TMPDIR:-/tmp}/e7-fsck.XXXXXX")
+            trap "rm -rf \"\${w:?}\"" EXIT
+            for fs in ext4 ntfs btrfs xfs f2fs apfs; do
+              gz="$1/$fs/image.img.gz"
+              if [ ! -f "$gz" ]; then echo "not ok - $fs: detached image missing"; rc=1; continue; fi
+              if ! gzip -dc "$gz" > "$w/$fs.img"; then echo "not ok - $fs: decompression failed"; rc=1; continue; fi
+              if sh tests/lib/check-fs.sh "$fs" "$w/$fs.img"; then echo "ok - $fs: Linux fsck clean"
+              else echo "not ok - $fs: Linux fsck failed"; rc=1; fi
+              rm -f "$w/$fs.img"
+            done
+            exit "$rc"' _ "$RUNNER_TEMP/e7-out" > "$RUNNER_TEMP/readback-logs/fsck.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/readback-logs/fsck.log"
+          exit "$rc"
+
+      - name: Native Linux kernel Git readback (ext4, NTFS, Btrfs, XFS, F2FS) and Linux lklfuse fallback (APFS)
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/readback-logs"
+          have() { sudo modprobe "$1" 2>/dev/null || :; grep -qw "$1" /proc/filesystems; }
+          have f2fs && have ntfs3 || sudo apt-get install -y "linux-modules-extra-$(uname -r)" || echo "# no extra modules for $(uname -r)"
+          rc=0
+          sudo sh tests/lib/e7-git-readback-linux.sh kernel "$RUNNER_TEMP/e7-out" ext4 ntfs btrfs xfs f2fs \
+            > "$RUNNER_TEMP/readback-logs/kernel-readback.log" 2>&1 || rc=1
+          cat "$RUNNER_TEMP/readback-logs/kernel-readback.log"
+          LINUX_HOST_SHARE="$HOME" LINUX_HOST_FUSE=1 sh build/linux-host.sh \
+            sh tests/lib/e7-git-readback-linux.sh "$RUNNER_TEMP/lkl/lklfuse" "$RUNNER_TEMP/e7-out" apfs \
+            > "$RUNNER_TEMP/readback-logs/apfs-readback.log" 2>&1 || rc=1
+          cat "$RUNNER_TEMP/readback-logs/apfs-readback.log"
+          exit "$rc"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e7-git-linux-readback-a${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/readback-logs
