@@ -156,7 +156,7 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
     if not cleanup_ok(cleanup_code, cleanup_output, mountpoint, valid_disconnect):
         return 'unmount failed or emitted unexpected output'
     refusal_output = (refusal_daemon_auto_detach(output, mountpoint)
-                      if fs in ('ext4', 'btrfs') and valid_disconnect else output)
+                      if fs in ('ext4', 'btrfs', 'apfs') and valid_disconnect else output)
     if (code == 1 and fs == 'btrfs' and (not mounted or valid_disconnect) and
             btrfs_checksum_refusal(refusal_output)):
         return None
@@ -164,7 +164,7 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
             (not mounted or valid_disconnect) and ext4_checksum_refusal(refusal_output)):
         return None
     if (code == 1 and fs == 'apfs' and
-            (not mounted or valid_disconnect) and apfs_volume_super_refusal(output)):
+            (not mounted or valid_disconnect) and apfs_volume_super_refusal(refusal_output)):
         return None
     if b"can't mount disk:" in output:
         return 'daemon reported an unverified mount refusal'
