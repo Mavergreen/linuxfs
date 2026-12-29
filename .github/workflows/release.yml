@@ -272,9 +272,6 @@ jobs:
     with: { artifact: linuxfs }
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
-  # The in-repo filesystem suite must establish an exact-commit release-tier record
-  # before another package can publish. Replace this temporary hold with that
-  # record's verification only after suite items 1-25 are complete.
   suite-prerequisite:
     name: The in-repo filesystem suite is complete
     needs: [version-check]
