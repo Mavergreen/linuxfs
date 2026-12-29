@@ -41,6 +41,10 @@ tests/lklfuse-gone-linux.sh           build           1 8
 tests/lklfuse-ops-darwin.sh           suites          1 941
 tests/lklfuse-sigterm-darwin.sh       suites          1 5
 tests/label-bounds-test.sh            build           1 ?
+tests/listing-darwin.sh                suites-listing  1 ?
+tests/listing-linux.sh                 build           1 ?
+tests/listing-rewind-linux.sh          build           1 ?
+tests/listing-unit-test.sh             build           1 ?
 tests/login-lock-darwin.sh            suites          1 3
 tests/media-darwin-test.sh            suites          1 8
 tests/media-formatter-test.sh         build           1 194

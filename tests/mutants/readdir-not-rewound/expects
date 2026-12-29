@@ -1,2 +1,2 @@
-tests/gate0b-linux.sh
-lklfuse callbacks report host errno values and flags
+tests/listing-rewind-linux.sh
+rewinddir: the same handle lists the folder again

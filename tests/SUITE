@@ -43,6 +43,10 @@ tests/graft-apfs-test.sh              linux      push build
 tests/helper-test.sh                  guest      push suites
 tests/host-ops-test.sh                guest      push suites
 tests/label-bounds-test.sh            linux      push build
+tests/listing-darwin.sh                guest      push suites-listing
+tests/listing-linux.sh                 linux-fuse push build
+tests/listing-rewind-linux.sh          linux-fuse push build
+tests/listing-unit-test.sh             linux      push build
 tests/lklfuse-f2fs-big-linux.sh       linux-fuse push build
 tests/lklfuse-gone-linux.sh           linux-fuse push build
 tests/lklfuse-ops-darwin.sh           guest      push suites

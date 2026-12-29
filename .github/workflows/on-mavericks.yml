@@ -612,8 +612,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [suites, suites-mounts, mutants-mountd, mutants-builds, mutants-fs-1, mutants-fs-2]
-    timeout-minutes: 75
+        part: [suites, suites-mounts, suites-listing, mutants-mountd, mutants-builds, mutants-fs-1, mutants-fs-2]
+    timeout-minutes: ${{ matrix.part == 'suites-listing' && 150 || 75 }}
     permissions:
       contents: read
       packages: write
@@ -679,6 +679,7 @@ jobs:
             rc=0
             case $SUITE_PART in
             suites) sh tests/lib/evidence.sh suite "$E" sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" || rc=1 ;;
+            suites-listing) sh tests/lib/evidence.sh run "$E" tests/listing-darwin.sh "$W/linux-made/fs-test" || rc=1 ;;
             suites-mounts)
               for d in file rdisk; do
                 GATE0B_BUNDLE="$W/gate0b" GATE0_DEVICE=$d sh tests/lib/evidence.sh run "$E" tests/gate0b-darwin.sh || rc=1

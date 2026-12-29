@@ -1,2 +1,2 @@
-tests/gate0b-linux.sh
-everything reads back on ext4
+tests/listing-rewind-linux.sh
+a listing read to its end
