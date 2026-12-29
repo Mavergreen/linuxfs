@@ -1,0 +1,23 @@
+linux-apfs-rw: use __getblk() in __apfs_getblk() on Linux >= 6.7 (linuxfs)
+
+On Linux >= 6.7, __apfs_getblk() called bdev_getblk(..., __GFP_MOVABLE)
+with bare __GFP_MOVABLE and no reclaim or __GFP_NOFAIL flags. Unlike the
+pre-6.7 __getblk_gfp() helper, bdev_getblk() uses the caller's gfp mask
+directly without adding mapping_gfp_constraint(bdev->bd_mapping, ~__GFP_FS)
+or __GFP_NOFAIL, so heavy writes under 64 MiB LKL RAM hit immediate page
+allocation failures.
+
+Call __getblk(), which computes mapping_gfp_constraint(bdev->bd_mapping,
+~__GFP_FS) | __GFP_MOVABLE | __GFP_NOFAIL and delegates to bdev_getblk().
+
+--- a/apfs.h
++++ b/apfs.h
+@@ -1369,7 +1369,7 @@ static inline struct buffer_head *
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 7, 0) && !RHEL_VERSION_GE(9, 8)
+ 	return __getblk_gfp(info->blki_bdev, block, sb->s_blocksize, __GFP_MOVABLE);
+ #else
+-	return bdev_getblk(info->blki_bdev, block, sb->s_blocksize, __GFP_MOVABLE);
++	return __getblk(info->blki_bdev, block, sb->s_blocksize);
+ #endif
+ }
+ 

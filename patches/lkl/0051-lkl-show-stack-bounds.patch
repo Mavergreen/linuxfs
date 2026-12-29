@@ -1,0 +1,41 @@
+lkl: bound show_stack() frame walk in unsigned bytes
+
+In arch/lkl/kernel/stacktrace.c, show_stack() checked
+`stack && stack - frame <= THREAD_SIZE` using signed pointer-scaled
+subtraction. Pointer scaling multiplies the bound by sizeof(*stack)
+(16x THREAD_SIZE on 64-bit), and any frame pointer below `frame` produces
+a negative difference that also satisfies `<= THREAD_SIZE`, allowing
+dump_stack() to walk off the LKL thread stack into host frames and
+SIGSEGV lklfuse.
+
+Bound the walk in unsigned bytes to [frame, frame + THREAD_SIZE - sizeof(*stack)],
+require pointer alignment before dereferencing each frame, stop on a null
+return address, and require next_frame to advance strictly upward.
+
+--- a/arch/lkl/kernel/stacktrace.c
++++ b/arch/lkl/kernel/stacktrace.c
+@@ -29,13 +29,21 @@ void show_stack(struct task_struct *task, unsigned long *sp,
+ 
+ 	printk("%s Call Trace:\n", loglvl);
+ 
+-	while (stack && stack - frame <= THREAD_SIZE) {
++	while (stack &&
++	       ((unsigned long)stack & (sizeof(unsigned long) - 1)) == 0 &&
++	       (unsigned long)stack >= (unsigned long)frame &&
++	       (unsigned long)stack - (unsigned long)frame <=
++	       THREAD_SIZE - sizeof(*stack)) {
++		struct stack_frame *next = stack->next_frame;
++
+ 		addr = stack->return_address;
++		if (!addr)
++			break;
+ 		printk("%s #%02d [<0x%016lx>] %pS\n",
+ 			loglvl, cnt++, addr, (void *)addr);
+-		if (stack == stack->next_frame)
++		if ((unsigned long)next <= (unsigned long)stack)
+ 			break;
+-		stack = stack->next_frame;
++		stack = next;
+ 	}
+ }
+ #else
