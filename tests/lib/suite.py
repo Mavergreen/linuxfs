@@ -544,7 +544,7 @@ def record(o):
         refused.append("this run's jobs cannot be read: %s" % e)
     said = override(o, refused)
     before = earlier(o['attempts'], set(said['runs']) if said else set(), refused)
-    rec = dict(schema=2, passed=not refused, sha=o['sha'], shipyard=o['shipyard'], tiers=tiers, tests=tests, guests=guests, machines=machines(o['attempts']),
+    rec = dict(schema=2, passed=not refused, sha=o['sha'], shipyard=o['shipyard'], macfuse=o['macfuse'], tiers=tiers, tests=tests, guests=guests, machines=machines(o['attempts']),
                earlier_runs=before, override=said, crashes_allowed=dict((k, dict(allowed=s.crash[k][0], why=s.crash[k][1])) for k in s.crash),
                allowed=dict((k, dict(allowed=s.allow[k], used=len(used.get(k, [])), by=used.get(k, []))) for k in s.allow),
                by_hand=dict((e['name'], e['why']) for e in s.entries if e['layer'] == 'hand'),
@@ -561,7 +561,7 @@ def verify(o):
     try:
         r = json.loads(read(o['record']))
         wrong = ['the gate record %s %s, not %s' % (what, r[key], o[key]) for key, what in
-                 (('sha', 'is for commit'), ('shipyard', 'was made with shipyard')) if r[key] != o[key]]
+                 (('sha', 'is for commit'), ('shipyard', 'was made with shipyard'), ('macfuse', 'was made with macFUSE')) if r[key] != o[key]]
         wrong += ['the gate record is missing %s tier' % tier for tier in o['tier'] if tier not in r['tiers']]
         if r['passed'] is not True or r['refused']:
             wrong += ['the gate record refuses this commit:'] + ['  ' + x for x in r['refused']]
@@ -611,7 +611,7 @@ def main(argv):
         if o:
             return out(record(o))
     if len(argv) >= 2 and argv[1] == 'verify':
-        o = options(argv[2:], ['record', 'sha', 'shipyard'], ['tier'])
+        o = options(argv[2:], ['record', 'sha', 'shipyard', 'macfuse'], ['tier'])
         if o:
             return out(verify(o))
     print(__doc__, file=sys.stderr)

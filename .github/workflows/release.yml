@@ -373,7 +373,8 @@ jobs:
         with: { name: gate-record, path: "${{ runner.temp }}/gate" }
       - run: |
           python3 tests/lib/suite.py verify --record "$RUNNER_TEMP/gate/gate-record.json" --sha "$GITHUB_SHA" \
-            --shipyard "${SHIPYARD_VERSION:?install@v1 named no shipyard release}" --tier push --tier gate
+            --shipyard "${SHIPYARD_VERSION:?install@v1 named no shipyard release}" \
+            --macfuse "$(tr -d '[:space:]' < components/macfuse/version)" --tier push --tier gate
 
   scan:
     needs: [build]
