@@ -64,8 +64,6 @@ finish() {
     for f in up down out; do
       [ ! -f "$W/$f" ] || cp "$W/$f" "$LINUXFS_METADATA_EVIDENCE/${fs:-setup}-$path-$f.log" || :
     done
-    # A still-mounted backing image can change during copying. Preserve it
-    # only after every mount and disk-image attachment has gone away.
     if [ -n "${img:-}" ] && [ -f "$img" ] && detached; then
       preserve_failed || :
     fi
