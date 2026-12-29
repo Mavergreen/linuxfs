@@ -43,8 +43,14 @@ def mounted(path):
     return needle in pathlib.Path('/proc/mounts').read_bytes()
 
 
-def ext4_checksum_refusal(output):
+def ext4_checksum_refusal(output, disconnected=False):
     """Measured ext4 descriptor-checksum EUCLEAN, followed by clean LKL exit."""
+    if disconnected:
+        listing = re.search(rb"\nls: cannot access '/tmp/hostile-mnt-[^'\n]+': "
+                            rb'Transport endpoint is not connected\n\Z', output)
+        if not listing:
+            return False
+        output = output[:listing.start()]
     raw = output.splitlines()
     if (len(raw) < 6 or
             any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-5])):
@@ -83,7 +89,9 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
     if (code == 1 and b"can't mount disk: Invalid argument\n" in output and
             (not mounted or (disconnected and not read_ok))):
         return None
-    if code == 1 and fs == 'ext4' and not mounted and ext4_checksum_refusal(output):
+    if (code == 1 and fs == 'ext4' and
+            (not mounted or (disconnected and not read_ok)) and
+            ext4_checksum_refusal(output, disconnected=disconnected)):
         return None
     if mounted:
         if not listed:

@@ -53,8 +53,21 @@ ext4_checksum_refusal = (b'[    0.075314] Run /init as init process\n'
                          b'[    0.092176] reboot: Restarting system\n')
 base_refusal = dict(code=1, mounted=False, listed=False, timed_out=False,
                     clean=True, fs='ext4')
+disconnected_refusal = (ext4_checksum_refusal +
+                        b"ls: cannot access '/tmp/hostile-mnt-example': Transport endpoint is not connected\n")
 cases.extend([
     ('measured ext4 checksum refusal', dict(base_refusal, output=ext4_checksum_refusal), True),
+    ('transient ext4 checksum refusal with exact disconnected listing',
+     dict(base_refusal, mounted=True, disconnected=True, output=disconnected_refusal), True),
+    ('transient ext4 checksum refusal after successful listing',
+     dict(base_refusal, mounted=True, disconnected=True, read_ok=True,
+          output=disconnected_refusal), False),
+    ('transient ext4 checksum refusal without verified disconnect',
+     dict(base_refusal, mounted=True, output=disconnected_refusal), False),
+    ('transient ext4 checksum refusal with permission denial',
+     dict(base_refusal, mounted=True, disconnected=True,
+          output=ext4_checksum_refusal +
+          b"ls: cannot access '/tmp/hostile-mnt-example': Permission denied\n"), False),
     ('EUCLEAN from another parser', dict(base_refusal, fs='xfs', output=ext4_checksum_refusal), False),
     ('EUCLEAN without checksum cause', dict(base_refusal,
           output=b"can't mount disk: Structure needs cleaning\n"), False),
