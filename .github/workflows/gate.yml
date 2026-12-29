@@ -1,0 +1,108 @@
+name: gate
+
+# spec: .superpowers/specs/2026-12-26-filesystem-test-suite.md §4.2-4.3 --
+# this first workflow skeleton must refuse until gate-tier rows and the push
+# tier run on this exact SHA. The gate record uses only this run's evidence.
+# gate-linux currently runs on the host runner without a built daemon or FUSE
+# setup; mounted gate rows require those resources before they can pass.
+# platform: gate.yml has not yet run in CI; its Actions behavior is UNVERIFIED.
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact 40-character commit SHA selected for the gate
+        required: true
+        type: string
+  schedule:
+    - cron: '23 7 * * *'
+
+permissions: { contents: read }
+
+env:
+  CANDIDATE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_sha || github.sha }}
+
+jobs:
+  gate-linux:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - name: This workflow and candidate are the same commit
+        run: |
+          set -eu
+          test "${#CANDIDATE_SHA}" -eq 40
+          case "$CANDIDATE_SHA" in *[!0-9a-f]*) exit 1 ;; esac
+          test "$CANDIDATE_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Run listed gate-tier Linux tests, or refuse an empty job
+        run: |
+          set -eu
+          sh tests/lib/evidence.sh start gate-linux "$RUNNER_TEMP/suite-evidence"
+          python3 tests/lib/suite.py list gate-linux . > "$RUNNER_TEMP/gate-linux-list"
+          test -s "$RUNNER_TEMP/gate-linux-list"
+          sh tests/lib/evidence.sh suite "$RUNNER_TEMP/suite-evidence" \
+            sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: suite-evidence-gate-linux-a${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/suite-evidence
+
+  gate-record:
+    needs: [gate-linux]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - name: This record is for the exact candidate
+        run: |
+          set -eu
+          test "${#CANDIDATE_SHA}" -eq 40
+          case "$CANDIDATE_SHA" in *[!0-9a-f]*) exit 1 ;; esac
+          test "$CANDIDATE_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      # The exact name is downloaded into a named directory because a single
+      # artifact downloaded by pattern is unpacked at the path root.
+      - uses: actions/download-artifact@v8
+        with:
+          name: suite-evidence-gate-linux-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence/suite-evidence-gate-linux-a${{ github.run_attempt }}
+      - name: Record this run and verify both tiers before any gate artifact exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          BY: ${{ github.triggering_actor }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/gate"
+          PIN=$(git show HEAD:components/macfuse/version)
+          PIN=$(printf '%s' "$PIN" | tr -d '[:space:]')
+          test -n "$PIN"
+          printf '%s\n' "$NEEDS" > "$RUNNER_TEMP/gate/needs.json"
+          python3 -I tests/lib/github-runs.py "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$RUNNER_TEMP/gate/attempts"
+          python3 tests/lib/suite.py record --root . --evidence "$RUNNER_TEMP/evidence" \
+            --out "$RUNNER_TEMP/gate/gate-record.json" --sha "$CANDIDATE_SHA" \
+            --shipyard "${SHIPYARD_VERSION:?shipyard install named no version}" \
+            --macfuse "$PIN" \
+            --needs "$RUNNER_TEMP/gate/needs.json" --attempts "$RUNNER_TEMP/gate/attempts" \
+            --event "$EVENT" --by "$BY" \
+            --tier push --tier gate
+          python3 tests/lib/suite.py verify --record "$RUNNER_TEMP/gate/gate-record.json" \
+            --sha "$CANDIDATE_SHA" --shipyard "$SHIPYARD_VERSION" \
+            --macfuse "$PIN" \
+            --tier push --tier gate
+      - uses: actions/upload-artifact@v7
+        if: ${{ success() }}
+        with:
+          name: gate-record
+          if-no-files-found: error
+          path: ${{ runner.temp }}/gate/gate-record.json

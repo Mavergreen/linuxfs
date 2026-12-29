@@ -2,7 +2,7 @@
 # platform: host-agnostic -- synthetic GitHub Actions API responses only
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-python3 -B - "$ROOT/tests/lib/gate-provenance.py" <<'PY'
+python3 -B - "$ROOT/tests/lib/gate-provenance.py" "$ROOT/.github/workflows/gate.yml" <<'PY'
 import copy
 import contextlib
 import datetime
@@ -325,5 +325,63 @@ with tempfile.TemporaryDirectory(prefix='gate-candidate.') as candidate_root:
             print('ok %d - rejects %s' % (count, label))
         else:
             raise AssertionError('accepted ' + label)
+
+def workflow_contract(source):
+    source = '\n'.join(line for line in source.splitlines() if not line.lstrip().startswith('#'))
+    def block(name):
+        match = __import__('re').search(r'(?ms)^  ' + name + r':\n(.*?)(?=^  [\w-]+:|\Z)', source)
+        return match.group(1) if match else ''
+    linux, record_job = block('gate-linux'), block('gate-record')
+    required = ('workflow_dispatch:', 'candidate_sha:', 'required: true', 'schedule:', 'cron:')
+    if not all(word in source for word in required) or not linux or not record_job:
+        return False
+    if not all(word in linux for word in ('ref: "${{ github.sha }}"', 'git rev-parse HEAD',
+           '"$CANDIDATE_SHA" = "$GITHUB_SHA"', 'evidence.sh start gate-linux',
+           'suite.py list gate-linux', 'evidence.sh suite', 'run-repo-tests.sh',
+           'suite-evidence-gate-linux-a${{ github.run_attempt }}')):
+        return False
+    if not all(word in record_job for word in ('needs: [gate-linux]', 'always()',
+           'ref: "${{ github.sha }}"', '"$CANDIDATE_SHA" = "$GITHUB_SHA"',
+           'suite-evidence-gate-linux-a${{ github.run_attempt }}', 'github-runs.py',
+           'git show HEAD:components/macfuse/version', '--macfuse "$PIN"',
+           'suite.py record --root', 'suite.py verify --record',
+           'name: gate-record', 'if: ${{ success() }}')):
+        return False
+    a, b, c = (record_job.find(word) for word in ('suite.py record --root', 'suite.py verify --record', 'name: gate-record'))
+    return (0 <= a < b < c and '--tier push --tier gate' in record_job[a:b] and
+            '--tier push --tier gate' in record_job[b:c] and 'continue-on-error:' not in record_job)
+
+with open(sys.argv[2]) as f:
+    workflow = f.read()
+count += 1
+assert workflow_contract(workflow), 'gate.yml does not enforce the candidate, evidence and verified record'
+print('ok %d - gate workflow exact candidate, own evidence and verified-only record' % count)
+with tempfile.TemporaryDirectory(prefix='gate-empty-job.') as empty:
+    os.mkdir(os.path.join(empty, 'tests'))
+    suite_file = os.path.join(empty, 'tests', 'SUITE')
+    with open(suite_file, 'w') as f:
+        f.write('tests/a-test.sh linux push build\n')
+    command = [sys.executable, module.suite.__file__, 'list', 'gate-linux', empty]
+    no_rows = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    count += 1
+    assert no_rows.returncode == 1 and b'lists no test for job gate-linux' in no_rows.stderr
+    print('ok %d - an empty gate-linux catalog job refuses before execution' % count)
+    with open(suite_file, 'a') as f:
+        f.write('tests/b-test.sh linux gate gate-linux\n')
+    one_row = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    count += 1
+    assert one_row.returncode == 0 and one_row.stdout == b'tests/b-test.sh\n'
+    print('ok %d - a listed gate-tier row is runnable by gate-linux' % count)
+for label, old, new in (
+        ('record gate tier', 'suite.py record --root', 'suite.py record-wrong --root'),
+        ('verify gate tier', 'suite.py verify --record', 'suite.py verify-wrong --record'),
+        ('record tier flag', '--tier push --tier gate', '--tier push'),
+        ('successful-only upload', 'if: ${{ success() }}', 'if: ${{ always() }}'),
+        ('exact candidate', '"$CANDIDATE_SHA" = "$GITHUB_SHA"', '"$CANDIDATE_SHA" != "$GITHUB_SHA"'),
+        ('no empty gate job', 'suite.py list gate-linux', 'suite.py list missing-gate-job')):
+    assert old in workflow, label
+    count += 1
+    assert not workflow_contract(workflow.replace(old, new, 1)), label + ' change stayed green'
+    print('ok %d - rejects weakened %s' % (count, label))
 print('1..%d' % count)
 PY
