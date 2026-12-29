@@ -23,7 +23,7 @@ tests/apfs-unlock-test.sh             guest      push suites
 tests/apfs-xattr-flags-linux.sh       linux      push build
 tests/boot-darwin.sh                  guest      push suites
 tests/cli-test.sh                     linux      push build
-tests/crash-recorder-linux.sh          hand E1 ext4 86-prefix and XFS 44-prefix replays measured on combined Linux FUSE; NTFS pre-A prefix 2 MFTMirr mismatch and exFAT pre-A prefix 5 free-cluster reference are red; full NTFS/exFAT sweeps, N3 decisions, integrated CI, remaining engines, reordered cuts and minimization open
+tests/crash-recorder-linux.sh          hand E1 ext4 86-prefix and XFS 44-prefix replays measured on combined Linux FUSE; NTFS pre-A prefix 2 MFTMirr mismatch, exFAT pre-A prefix 5 free-cluster reference, and FAT pre-A prefix 4 free-cluster chain are red; full NTFS/exFAT/FAT sweeps, N3 decisions, integrated CI, remaining engines, reordered cuts and minimization open
 tests/crash-evidence-test.sh            hand E1 failing-run artifact fixture; promote with persistent CI evidence storage
 tests/data-integrity-coverage-test.sh linux      push build
 tests/data-integrity.sh               guest      push integrity-cli integrity-da integrity-login
