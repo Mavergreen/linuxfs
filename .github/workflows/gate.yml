@@ -75,6 +75,31 @@ jobs:
         with:
           name: suite-evidence-gate-linux-a${{ github.run_attempt }}
           path: ${{ runner.temp }}/evidence/suite-evidence-gate-linux-a${{ github.run_attempt }}
+      - name: Select one completed exact-SHA push run and all its evidence IDs
+        id: push_evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/gate"
+          python3 -I tests/lib/gate-push-evidence.py . "$CANDIDATE_SHA" "$RUNNER_TEMP/gate/push-source.json"
+          python3 -I - "$RUNNER_TEMP/gate/push-source.json" "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as stream:
+              selected = json.load(stream)
+          with open(sys.argv[2], 'a') as output:
+              output.write('run_id=%d\n' % selected['run_id'])
+              output.write('artifact_ids=%s\n' % ','.join(str(i) for i in selected['artifact_ids']))
+          PY
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.push_evidence.outputs.artifact_ids }}
+          run-id: ${{ steps.push_evidence.outputs.run_id }}
+          repository: Mavergreen/linuxfs
+          github-token: ${{ github.token }}
+          merge-multiple: false
+          digest-mismatch: error
+          path: ${{ runner.temp }}/evidence
       - name: Record this run and verify both tiers before any gate artifact exists
         env:
           GH_TOKEN: ${{ github.token }}

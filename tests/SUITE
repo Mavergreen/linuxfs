@@ -36,6 +36,7 @@ tests/fsrules-test.sh                 linux      push build
 tests/fstab-test.sh                   linux      push build
 tests/gate-record-test.sh             linux      push build
 tests/gate-provenance-test.sh          linux      push build
+tests/gate-push-evidence-test.sh       linux      push build
 tests/gate0-darwin.sh                 hand its steps run on a Mac and in Linux by turns, through docker, so only a 10.9 box with docker runs it whole
 tests/gate0-linux.sh                  linux      push build
 tests/gate0b-darwin.sh                guest      push suites-mounts
