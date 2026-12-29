@@ -6,7 +6,7 @@
  		return ret;
 +	struct lkl_stat from;
 +
-+	if (!flags && !lkl_sys_lstat(oldname, &from) && S_ISREG(from.st_mode)) {
++	if (!lkl_sys_lstat(oldname, &from) && S_ISREG(from.st_mode)) {
 +		char some[4096];
 +		long n, in = lkl_sys_open(oldname, LKL_O_RDONLY, 0), to = lkl_sys_open(newname, LKL_O_WRONLY | LKL_O_CREAT | LKL_O_TRUNC, 0644);
 +

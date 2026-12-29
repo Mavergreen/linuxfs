@@ -61,7 +61,9 @@ write_through() {
   dd if="$WORK/payload" of="$MNT/pieces" bs=3000 2> /dev/null &&
   mkdir "$MNT/d" &&
   i=1 && while [ $i -le 200 ]; do echo $i > "$MNT/d/f$i" || return 1; i=$((i + 1)); done &&
-  touch -d "@$MTIME" "$MNT/d/f1" && mv "$MNT/d/f1" "$MNT/d/moved" &&
+  touch -d "@$MTIME" "$MNT/d/f1" &&
+  setfattr -n user.renamed -v kept "$MNT/d/f1" &&
+  mv "$MNT/d/f1" "$MNT/d/moved" &&
   setfattr -n user.k -v v "$MNT/big" &&
   touch -d "@$MTIME" "$MNT/big"
 }
@@ -73,6 +75,7 @@ read_back() {
   [ "$(cat "$MNT/d/f200")" = 200 ] &&
   [ "$(cat "$MNT/d/moved")" = 1 ] && [ ! -e "$MNT/d/f1" ] &&
   [ "$(stat -c %Y "$MNT/d/moved")" = "$MTIME" ] &&
+  [ "$(getfattr --only-values -n user.renamed "$MNT/d/moved")" = kept ] &&
   [ "$(getfattr --only-values -n user.k "$MNT/big")" = v ] &&
   [ "$(stat -c %Y "$MNT/big")" = "$MTIME" ]
 }
