@@ -265,6 +265,42 @@ cases.extend([
           output=ext4_super_refusal, listing_output=enotconn, listing_status=2,
           mountpoint=mountpoint), False),
 ])
+ext4_orphan_refusal = (
+    b'[    0.104118] Run /init as init process\n'
+    b'[    0.108950] EXT4-fs (vda): ext4_check_descriptors: Checksum for group 7 failed (45738!=38359)\n'
+    b'[    0.110515] EXT4-fs error (device vda): ext4_ext_check_inode:523: inode #12: comm host1: '
+    b'pblk 0 bad header/extent: invalid extent entries - magic f30a, entries 1, max 4(4), depth 0(0)\n'
+    b'[    0.110592] EXT4-fs (vda): get orphan inode failed\n'
+    b'[    0.110620] EXT4-fs (vda): mount failed\n'
+    b"can't mount disk: Structure needs cleaning\n"
+    b'[    0.112875] reboot: Restarting system\n')
+cases.extend([
+    ('measured full-gate ext4 orphan extent EUCLEAN refusal',
+     dict(base_refusal, mounted=True, disconnected=True, output=ext4_orphan_refusal,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint,
+          cleanup_output=b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Invalid argument\n',
+          cleanup_code=1), True),
+    ('ext4 orphan extent refusal from wrong filesystem',
+     dict(base_refusal, fs='btrfs', output=ext4_orphan_refusal), False),
+    ('ext4 orphan extent refusal without orphan failure',
+     dict(base_refusal, output=ext4_orphan_refusal.replace(
+          b'[    0.110592] EXT4-fs (vda): get orphan inode failed\n', b'')), False),
+    ('ext4 orphan extent refusal with different inode extent error',
+     dict(base_refusal, output=ext4_orphan_refusal.replace(
+          b'invalid extent entries', b'invalid extent header')), False),
+    ('ext4 orphan extent refusal with unrelated earlier denial',
+     dict(base_refusal, output=b'[    0.101000] Permission denied\n' + ext4_orphan_refusal), False),
+    ('ext4 orphan extent refusal with unrelated trailing error',
+     dict(base_refusal, output=ext4_orphan_refusal + b'Permission denied\n'), False),
+    ('ext4 orphan extent refusal after successful listing',
+     dict(base_refusal, mounted=True, disconnected=True, read_ok=True,
+          output=ext4_orphan_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+    ('ext4 orphan extent refusal with image write or residual mount',
+     dict(base_refusal, mounted=True, disconnected=True, clean=False,
+          output=ext4_orphan_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+])
 btrfs_refusal = (b'[    0.106920] Run /init as init process\n'
                  b'[    0.111099] BTRFS: device fsid 885a7196-26ac-4f81-a918-cf6d28129cbf '
                  b'devid 1 transid 8 /dev/0000fe00 (254:0) scanned by host1 (28)\n'

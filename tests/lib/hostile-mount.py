@@ -90,6 +90,35 @@ def ext4_superblock_checksum_refusal(output):
             output.count(b"can't mount disk:") == 1)
 
 
+def ext4_orphan_extent_refusal(output):
+    """Measured ext4 descriptor and orphan-extent EUCLEAN refusal on the timed gate."""
+    raw = output.splitlines()
+    if (len(raw) < 7 or
+            any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-2])):
+        return False
+    lines = [re.sub(rb'^\[\s*[0-9.]+\] ', b'', line) for line in raw]
+    if lines[-7] != b'Run /init as init process':
+        return False
+    known_boot_noise = (b'lkl_pci lkl_pci: probe with driver lkl_pci failed with error -1',
+                        b'Warning: unable to open an initial console.')
+    diagnostic = rb'\b(?:warning|error|fail(?:ed|ure)?|denied|panic|oops|bug|corrupt|invalid)\b'
+    if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
+           for line in lines[:-7]):
+        return False
+    descriptor = re.fullmatch(rb'EXT4-fs \(vda\): ext4_check_descriptors: '
+                              rb'Checksum for group [0-9]+ failed \([0-9]+!=[0-9]+\)',
+                              lines[-6])
+    return (bool(descriptor) and
+            lines[-5:] == [
+                b'EXT4-fs error (device vda): ext4_ext_check_inode:523: inode #12: comm host1: '
+                b'pblk 0 bad header/extent: invalid extent entries - magic f30a, entries 1, max 4(4), depth 0(0)',
+                b'EXT4-fs (vda): get orphan inode failed',
+                b'EXT4-fs (vda): mount failed',
+                b"can't mount disk: Structure needs cleaning",
+                b'reboot: Restarting system'] and
+            output.count(b"can't mount disk:") == 1)
+
+
 def apfs_volume_super_refusal(output):
     """Measured pinned-APFS volume-superblock ENODATA refusal, with no mount."""
     raw = output.splitlines()
@@ -185,7 +214,8 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
     if (code == 1 and fs == 'ext4' and
             (not mounted or valid_disconnect) and
             (ext4_checksum_refusal(refusal_output) or
-             ext4_superblock_checksum_refusal(refusal_output))):
+             ext4_superblock_checksum_refusal(refusal_output) or
+             ext4_orphan_extent_refusal(refusal_output))):
         return None
     if (code == 1 and fs == 'apfs' and
             (not mounted or valid_disconnect) and apfs_volume_super_refusal(refusal_output)):
