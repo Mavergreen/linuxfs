@@ -68,6 +68,28 @@ def ext4_checksum_refusal(output):
             output.count(b"can't mount disk:") == 1)
 
 
+def ext4_superblock_checksum_refusal(output):
+    """Measured ext4 invalid-superblock-checksum ENODATA refusal."""
+    raw = output.splitlines()
+    if (len(raw) < 4 or
+            any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-3])):
+        return False
+    lines = [re.sub(rb'^\[\s*[0-9.]+\] ', b'', line) for line in raw]
+    if lines[-4] != b'Run /init as init process':
+        return False
+    known_boot_noise = (b'lkl_pci lkl_pci: probe with driver lkl_pci failed with error -1',
+                        b'Warning: unable to open an initial console.')
+    diagnostic = rb'\b(?:warning|error|fail(?:ed|ure)?|denied|panic|oops|bug|corrupt|invalid)\b'
+    if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
+           for line in lines[:-4]):
+        return False
+    return (lines[-3:] == [b'EXT4-fs (vda): VFS: Found ext4 filesystem with invalid '
+                           b'superblock checksum.  Run e2fsck?',
+                           b"can't mount disk: Not a data message",
+                           b'reboot: Restarting system'] and
+            output.count(b"can't mount disk:") == 1)
+
+
 def apfs_volume_super_refusal(output):
     """Measured pinned-APFS volume-superblock ENODATA refusal, with no mount."""
     raw = output.splitlines()
@@ -161,7 +183,9 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
             btrfs_checksum_refusal(refusal_output)):
         return None
     if (code == 1 and fs == 'ext4' and
-            (not mounted or valid_disconnect) and ext4_checksum_refusal(refusal_output)):
+            (not mounted or valid_disconnect) and
+            (ext4_checksum_refusal(refusal_output) or
+             ext4_superblock_checksum_refusal(refusal_output))):
         return None
     if (code == 1 and fs == 'apfs' and
             (not mounted or valid_disconnect) and apfs_volume_super_refusal(refusal_output)):

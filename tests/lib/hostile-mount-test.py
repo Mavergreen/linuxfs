@@ -234,6 +234,37 @@ cases.extend([
      dict(apfs_state, output=b'[    0.100000] BUG: invalid page state\n' +
           apfs_super_refusal), False),
 ])
+ext4_super_refusal = (b'[    0.110258] Run /init as init process\n'
+                      b'[    0.115269] EXT4-fs (vda): VFS: Found ext4 filesystem with invalid '
+                      b'superblock checksum.  Run e2fsck?\n'
+                      b"can't mount disk: Not a data message\n"
+                      b'[    0.116321] reboot: Restarting system\n')
+cases.extend([
+    ('measured ext4 invalid superblock checksum ENODATA',
+     dict(base_refusal, output=ext4_super_refusal), True),
+    ('transient ext4 invalid superblock checksum ENODATA',
+     dict(base_refusal, mounted=True, disconnected=True, output=ext4_super_refusal,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint,
+          cleanup_output=b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Invalid argument\n',
+          cleanup_code=1), True),
+    ('ext4 invalid superblock checksum from APFS',
+     dict(base_refusal, fs='apfs', output=ext4_super_refusal), False),
+    ('ext4 invalid superblock without checksum cause',
+     dict(base_refusal, output=b"can't mount disk: Not a data message\n"), False),
+    ('ext4 invalid superblock after kernel warning',
+     dict(base_refusal, output=b'[    0.100000] WARNING: ext4 unrelated failure\n' +
+          ext4_super_refusal), False),
+    ('ext4 invalid superblock with unrelated trailing error',
+     dict(base_refusal, output=ext4_super_refusal + b'Permission denied\n'), False),
+    ('ext4 invalid superblock after successful read',
+     dict(base_refusal, mounted=True, disconnected=True, read_ok=True,
+          output=ext4_super_refusal, listing_output=enotconn, listing_status=2,
+          mountpoint=mountpoint), False),
+    ('ext4 invalid superblock with image write or mount left',
+     dict(base_refusal, mounted=True, disconnected=True, clean=False,
+          output=ext4_super_refusal, listing_output=enotconn, listing_status=2,
+          mountpoint=mountpoint), False),
+])
 btrfs_refusal = (b'[    0.106920] Run /init as init process\n'
                  b'[    0.111099] BTRFS: device fsid 885a7196-26ac-4f81-a918-cf6d28129cbf '
                  b'devid 1 transid 8 /dev/0000fe00 (254:0) scanned by host1 (28)\n'
