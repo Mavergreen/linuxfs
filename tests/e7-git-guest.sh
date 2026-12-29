@@ -2,7 +2,6 @@
 # platform: macOS-only -- hand-run E7 Git scenario on six product device mounts in a disposable 10.9 guest
 # spec: tests/e7-git-guest.md -- detached image/result bundle and the still-open Linux readback
 # usage: e7-git-guest.sh LINUX-MADE-FS-TEST OUT
-# OUT keeps detached post-write images and results for a later independent Linux readback.
 set -u
 [ "${LINUXFS_DISPOSABLE_GUEST:-0}" = 1 ] || { echo 'e7-git-guest.sh: disposable guest required -- skipping'; exit 77; }
 [ $# -eq 2 ] || { echo 'usage: e7-git-guest.sh LINUX-MADE-FS-TEST OUT' >&2; exit 2; }

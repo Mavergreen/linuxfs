@@ -1,6 +1,5 @@
 #!/bin/sh
 # platform: host-agnostic -- sourced by the E7 guest scenario and its native controls
-# A deterministic local repository gives both volumes the same git workload.
 
 e7_git_guard_version() {
   case "$1" in 10.9.*) e7_patch=${1#10.9.} ;; *) return 1 ;; esac
@@ -16,6 +15,8 @@ e7_git_guard_identity() {
 }
 
 e7_git_guard_platform() {
+  command -v sw_vers >/dev/null 2>&1 || return 1
+  # platform: guarded macOS-only call -- command -v sw_vers checked above
   e7_version=$(sw_vers -productVersion) || return 1
   e7_git_guard_version "$e7_version"
 }

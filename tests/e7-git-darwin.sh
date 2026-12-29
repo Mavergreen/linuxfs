@@ -1,7 +1,6 @@
 #!/bin/sh
 # platform: macOS-only -- real git work on HFS+ and a mounted linuxfs volume, in a disposable 10.9 guest
 # usage: e7-git-darwin.sh HFS-CONTROL-DIR LINUXFS-MOUNTPOINT FS /dev/diskNsM
-# Keeps both trees for detached-image Linux readback; the caller must unmount and check them.
 set -u
 if [ "${LINUXFS_DISPOSABLE_GUEST:-0}" != 1 ]; then
   echo 'e7-git-darwin.sh: disposable Mac guest required -- skipping'
