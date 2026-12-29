@@ -9,12 +9,24 @@ The gate-record payload still needs its own content verification.
 """
 
 import datetime
+import io
+import json
+import os
 import re
+import stat
+import sys
+import tempfile
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import suite
 
 
 GATE_PATH = '.github/workflows/gate.yml'
 RECORD_NAME = 'gate-record'
 SHA = re.compile(r'[0-9a-fA-F]{40}\Z')
+MAX_ARCHIVE_BYTES = 64 << 20
+MAX_RECORD_BYTES = 8 << 20
 
 
 def _id(value, what):
@@ -93,3 +105,78 @@ def select(runs, artifacts, candidate_sha, run_id, repository_id, now):
         raise ValueError('gate-record artifact is empty, expired, or belongs to another run')
     artifact_id = _id(record.get('id'), 'gate-record artifact ID')
     return {'run_id': run_id, 'artifact_id': artifact_id, 'sha': sha}
+
+
+def verify_archive(archive, selected, shipyard, macfuse):
+    """Verify the downloaded ZIP of ``selected['artifact_id']`` against suite.py.
+
+    The caller must fetch that exact artifact ID from GitHub after ``select``
+    and supply shipyard and macFUSE pins from the trusted candidate checkout.
+    No ZIP member is extracted; ancillary evidence may be present, but exactly
+    one root gate-record.json must be present and pass the push and gate tiers.
+    The record's completeness still depends on trusted gate.yml running
+    suite.py record over this run's evidence; arbitrary ZIPs cannot prove it.
+    """
+    if (not isinstance(selected, dict) or not isinstance(selected.get('sha'), str) or
+            not SHA.fullmatch(selected['sha']) or
+            not isinstance(shipyard, str) or not shipyard or
+            not isinstance(macfuse, str) or not macfuse or
+            not isinstance(archive, bytes) or not 0 < len(archive) <= MAX_ARCHIVE_BYTES):
+        raise ValueError('invalid selected artifact or downloaded ZIP size')
+    _id(selected.get('run_id'), 'selected run ID')
+    _id(selected.get('artifact_id'), 'selected artifact ID')
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
+            members = zipped.infolist()
+            if not members or len(members) > 4096:
+                raise ValueError('invalid artifact member count')
+            seen = set()
+            records = []
+            for member in members:
+                name = member.filename
+                parts = name.split('/')
+                if member.is_dir() and parts[-1] == '':
+                    parts = parts[:-1]
+                mode = (member.external_attr >> 16) & 0o170000
+                if (not parts or any(part in ('', '.', '..') for part in parts) or
+                        name.startswith('/') or '\\' in name or re.match(r'^[A-Za-z]:', name) or
+                        mode == stat.S_IFLNK or name in seen):
+                    raise ValueError('unsafe or duplicate artifact member')
+                seen.add(name)
+                if name == 'gate-record.json':
+                    records.append(member)
+            if len(records) != 1 or records[0].is_dir() or not 0 < records[0].file_size <= MAX_RECORD_BYTES:
+                raise ValueError('artifact needs one bounded root gate-record.json')
+            with zipped.open(records[0]) as source:
+                raw = source.read(MAX_RECORD_BYTES + 1)
+            if not 0 < len(raw) <= MAX_RECORD_BYTES:
+                raise ValueError('gate record is empty or oversized')
+    except (zipfile.BadZipFile, OSError, EOFError, RuntimeError) as error:
+        raise ValueError('invalid gate record ZIP: %s' % error)
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('duplicate gate record JSON key: %s' % key)
+            result[key] = value
+        return result
+
+    try:
+        record = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_keys)
+    except (UnicodeError, ValueError) as error:
+        raise ValueError('invalid gate record JSON: %s' % error)
+    if (not isinstance(record, dict) or type(record.get('schema')) is not int or record['schema'] != 2 or
+            record.get('passed') is not True or not isinstance(record.get('refused'), list) or
+            not isinstance(record.get('tests'), dict) or not isinstance(record.get('tiers'), list) or
+            len(record['tiers']) != 2 or not all(isinstance(tier, str) for tier in record['tiers']) or
+            set(record['tiers']) != {'push', 'gate'}):
+        raise ValueError('invalid gate record shape or tiers')
+    with tempfile.TemporaryDirectory(prefix='linuxfs-gate-record.') as temporary:
+        path = os.path.join(temporary, 'gate-record.json')
+        with open(path, 'wb') as target:
+            target.write(raw)
+        refused = suite.verify({'record': path, 'sha': selected['sha'].lower(),
+                                'shipyard': shipyard, 'macfuse': macfuse, 'tier': ['push', 'gate']})
+    if refused:
+        raise ValueError('gate record payload refused: ' + '; '.join(refused))
+    return record

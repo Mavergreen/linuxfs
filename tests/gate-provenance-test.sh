@@ -6,7 +6,11 @@ python3 -B - "$ROOT/tests/lib/gate-provenance.py" <<'PY'
 import copy
 import datetime
 import importlib.util
+import io
+import json
 import sys
+import warnings
+import zipfile
 
 spec = importlib.util.spec_from_file_location('gate_provenance', sys.argv[1])
 module = importlib.util.module_from_spec(spec)
@@ -91,5 +95,74 @@ red('boolean artifact repository ID', rs=small_repo_run,
     ar=changed(small_repo_artifact, 'artifacts', 0, 'workflow_run', 'repository_id', value=True), repository=1)
 extra = dict(artifact, id=67891, name='unrelated')
 ok('unrelated artifact does not replace the sole gate record', ar={'total_count': 2, 'artifacts': [artifact, extra]})
+
+gate_job = {'ok': 1, 'exit': [0], 'not_ok': 0, 'skip': 0, 'todo': 0, 'retried': 0}
+record = {'schema': 2, 'sha': sha, 'shipyard': '1.0.5', 'macfuse': '5.5.0-mavericks.33',
+          'tiers': ['push', 'gate'], 'passed': True, 'refused': [],
+          'tests': {'gate-test': {'tier': 'gate', 'jobs': {'gate-job': gate_job}}}}
+
+def archive(entries):
+    out = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', UserWarning)
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+            for name, data in entries:
+                z.writestr(name, data)
+    return out.getvalue()
+
+def payload(data=record, entries=None):
+    if entries is None:
+        entries = [('gate-record.json', json.dumps(data).encode('utf-8'))]
+    return archive(entries)
+
+def payload_ok(name, blob=None):
+    global count
+    count += 1
+    got = module.verify_archive(payload() if blob is None else blob,
+                                select(), '1.0.5', '5.5.0-mavericks.33')
+    assert got['sha'] == sha, got
+    print('ok %d - %s' % (count, name))
+
+def payload_red(name, blob, chosen=None):
+    global count
+    count += 1
+    try:
+        module.verify_archive(blob, select() if chosen is None else chosen,
+                              '1.0.5', '5.5.0-mavericks.33')
+    except ValueError:
+        print('ok %d - rejects %s' % (count, name))
+    else:
+        raise AssertionError('accepted ' + name)
+
+payload_ok('one root record with matching release fields and gate checks')
+payload_red('missing root record', archive([('other.json', b'{}')]))
+payload_red('duplicate root record', archive([('gate-record.json', b'{}'),
+                                              ('gate-record.json', json.dumps(record).encode('utf-8'))]))
+payload_red('traversal member', archive([('../escape', b'x'), ('gate-record.json', json.dumps(record).encode('utf-8'))]))
+payload_red('malformed JSON', archive([('gate-record.json', b'{')]))
+payload_red('invalid UTF-8', archive([('gate-record.json', b'"\xff"')]))
+raw = json.dumps(record)
+sha_field = '"sha": "' + sha + '"'
+assert sha_field in raw
+payload_red('duplicate top-level SHA keys', archive([('gate-record.json',
+    raw.replace(sha_field, '"sha": "' + other_sha + '", ' + sha_field, 1).encode('utf-8'))]))
+tier_field = '"tier": "gate"'
+assert tier_field in raw
+payload_red('duplicate nested tier keys', archive([('gate-record.json',
+    raw.replace(tier_field, '"tier": "push", ' + tier_field, 1).encode('utf-8'))]))
+payload_red('selected artifact without run and artifact IDs', payload(), chosen={'sha': sha})
+payload_red('boolean selected artifact ID', payload(), chosen={'sha': sha, 'run_id': run_id, 'artifact_id': True})
+for label, key, value in (('wrong SHA', 'sha', other_sha), ('wrong shipyard', 'shipyard', 'old'),
+                          ('wrong macFUSE', 'macfuse', 'old'), ('no gate tier', 'tiers', ['push']),
+                          ('forged tiers string', 'tiers', 'push gate'), ('failed record', 'passed', False),
+                          ('refused record', 'refused', ['unrun test']), ('wrong schema', 'schema', 1)):
+    payload_red(label, payload(changed(record, key, value=value)))
+payload_red('gate tier without a passing gate job', payload(changed(record, 'tests', value={})))
+old_limit = module.MAX_RECORD_BYTES
+module.MAX_RECORD_BYTES = 64
+try:
+    payload_red('record over the size limit', payload())
+finally:
+    module.MAX_RECORD_BYTES = old_limit
 print('1..%d' % count)
 PY
