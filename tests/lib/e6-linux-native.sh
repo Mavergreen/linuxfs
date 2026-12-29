@@ -17,21 +17,32 @@ case $variant in
     ext4-inline-data) feature=inline_data ;;
     ext4-bigalloc-16k) feature=bigalloc ;;
     ext3-journal) feature=has_journal ;;
+    ext2-basic) feature= ;;
     *) echo "E6 native: unknown variant: $variant" >&2; exit 1 ;;
 esac
 if ! header=$(dumpe2fs -h "$artifact/disk.img" 2>&1); then
     echo 'E6 native: dumpe2fs could not read maker image' >&2
     exit 1
 fi
-if ! printf '%s\n' "$header" | grep "^Filesystem features:.* $feature" >/dev/null; then
+if test -n "$feature" && ! printf '%s\n' "$header" | grep "^Filesystem features:.* $feature" >/dev/null; then
     echo "E6 native: missing $feature feature" >&2; exit 1
 fi
+if test "$variant" = ext2-basic; then
+    features=$(printf '%s\n' "$header" | sed -n 's/^Filesystem features:[[:space:]]*//p')
+    if test "$features" != 'ext_attr resize_inode dir_index filetype sparse_super large_file'; then
+        echo 'E6 native: ext2 fixture differs from measured feature set' >&2; exit 1
+    fi
+    if printf '%s\n' "$header" | grep '^Journal inode:' >/dev/null; then
+        echo 'E6 native: ext2 fixture has a journal inode' >&2; exit 1
+    fi
+fi
 if test "$variant" = ext3-journal; then
+    features=$(printf '%s\n' "$header" | sed -n 's/^Filesystem features:[[:space:]]*//p')
+    if test "$features" != 'has_journal ext_attr resize_inode dir_index filetype sparse_super large_file'; then
+        echo 'E6 native: ext3 fixture differs from measured feature set' >&2; exit 1
+    fi
     if ! printf '%s\n' "$header" | grep '^Journal inode: *8$' >/dev/null; then
         echo 'E6 native: ext3 journal inode is absent' >&2; exit 1
-    fi
-    if printf '%s\n' "$header" | grep -E '^Filesystem features:.* (extent|64bit|metadata_csum)( |$)' >/dev/null; then
-        echo 'E6 native: ext3 fixture has ext4-only features' >&2; exit 1
     fi
 fi
 if test "$variant" = ext4-bigalloc-16k; then

@@ -10,6 +10,7 @@ isolated `linuxfs-e6-maker-work` Docker volume. Mount runs were admitted by
 | ext4 `inline_data` | Read-only mount and `e2fsck -fn` clean; manifest readback passed | Read-only mount: manifest readback passed, write refused. Default mount: one write on a clone survived native remount; `e2fsck -fn` clean | More seeds, 10.9 guest, full E6 acceptance |
 | ext4 `bigalloc`, 16 KiB clusters | Read-only mount and `e2fsck -fn` clean; manifest readback passed | Read-only mount: manifest readback passed, write refused. Default mount: one write on a clone survived native remount; `e2fsck -fn` clean | More cluster sizes, 10.9 guest, full E6 acceptance |
 | ext3 `has_journal`, inode 8 | Native read-only mount, maker manifest and `e2fsck -fn` clean | Pinned linuxfs ext4 driver read-only mounted the ext3 image, matched manifest, refused new-file write with EROFS; image unchanged, checker clean | Journal replay/write test, current build, 10.9 guest, full matrix |
+| ext2, no journal or ext4-only bits | Native read-only mount, maker manifest and `e2fsck -fn` clean | Pinned linuxfs ext4 driver read-only mounted the ext2 image, matched manifest, refused new-file write with EROFS; image unchanged, checker clean | RW return-to-maker test, current build, 10.9 guest, full matrix |
 
 The linuxfs trial used `/shared/e1-bdcc838/lklfuse` from the read-only
 `linuxfs-gate0-work` volume. Its SHA-256 was
@@ -100,6 +101,53 @@ ext3 variant, and `tests/e6-linux-maker-test.sh` passed `1..11` for the
 older maker variants under `big-job`. This is one pinned RO variant check;
 journal replay, read-write return-to-maker, current-build, guest and full
 feature-matrix acceptance remain OPEN.
+
+A later review found that the three-bit ext3 exclusion list accepted an
+unmeasured `orphan_file` feature token. A planted native header and a
+second-call trial header were both accepted by the old checks (RED).
+The ext2 follow-up branch requires the exact measured ext3 feature tokens
+`has_journal ext_attr resize_inode dir_index filetype sparse_super large_file`
+and journal inode 8. Its revised-source focused ext3 run printed `1..6`
+all ok, and its replay passed in `linuxfs-e6-ext3-work:/ext3/e6-ext3-v4`.
+That result records image SHA-256
+`ae2243076931ae569a4c2621b128b66683151cb5db02a3e4c5e276397d9d1656`
+and trial source SHA-256
+`7d9e5f5962f60adbf16c3a32f6328e4185941f5e8634a26f8161c78acc23a514`.
+The earlier v3 result remains diagnostic for this feature-set invariant.
+
+## Ext2 basic variant
+
+The ext2 maker runs `mkfs.ext2 -q -F -d SOURCE disk.img` on a 128 MiB
+image. `dumpe2fs -h` printed `ext_attr resize_inode dir_index filetype
+sparse_super large_file`, with no journal inode. Native loop mount matched
+the maker manifest's file set, bytes, times, and xattrs. `LC_ALL=C
+e2fsck -fn` exited zero with no unresolved prompt before and after.
+The exact revised-source focused command was:
+
+```sh
+/Users/schmonz/Documents/code/trees/mavergreen-shipyard/.superpowers/tools/big-job --cpus 1 --minutes 10 --name 'E6: ext2 and ext3 exact-header trials' -- docker run --rm --privileged --device /dev/fuse --security-opt apparmor=unconfined -v linuxfs-e6-ext2-work:/ext2 -v linuxfs-e6-ext3-work:/ext3 -v linuxfs-gate0-work:/shared:ro -v /Users/schmonz/.paseo/worktrees/2arw6mld/suite-e6-ext2-basic:/src:ro -e TMPDIR=/ext2 linuxfs-gate0-host sh -c 'sh /src/tests/e6-linux-ext2-mount-test.sh /shared/e1-bdcc838/lklfuse /ext2/e6-ext2-v4 && sh /src/tests/e6-linux-ext3-mount-test.sh /shared/e1-bdcc838/lklfuse /ext3/e6-ext3-v4'
+```
+
+It printed ext2 `ok 1` through `ok 7`, `1..7`, and ext3 `ok 1` through
+`ok 6`, `1..6`, exit 0. An ext3 journal image and an ext4 image made
+with its journal disabled were rejected for differing from the exact ext2
+feature set. Planted native and trial headers with `orphan_file`, plus a
+missing feature line, were rejected; the native extra-token and missing-line
+controls were RED under the old ext2 check. The pinned `lklfuse` binary SHA-256 was
+`fcb4071889e950e36fe04c8563c0d3a03133df13d765c7f619b5a0d4ee1d61c9`.
+Its `type=ext4,ro` mount matched the manifest, a new-file write returned
+EROFS, image SHA-256 stayed
+`a8533d917949de64c44eb45b4e6eb7c74262ac3f2d79ff2096dacb93b279a42f`,
+and post-FUSE checker passed. Trial source SHA-256 was
+`7d9e5f5962f60adbf16c3a32f6328e4185941f5e8634a26f8161c78acc23a514`.
+Logs, result, artifact, and replay script are retained in
+`linuxfs-e6-ext2-work:/ext2/e6-ext2-v4`. The replay ran green under
+`big-job --cpus 1 --minutes 8` into `real-trial/replay.WHnQ4o`.
+
+The same replay big-job run passed csum 1..4 and shared maker 1..11
+on this source. This is one pinned read-only format check; RW
+return-to-maker, current-build, 10.9 guest, and full feature-matrix
+acceptance remain OPEN.
 
 ## Observed commands and output
 

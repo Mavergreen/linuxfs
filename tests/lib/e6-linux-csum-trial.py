@@ -4,7 +4,7 @@
 
 usage: e6-linux-csum-trial.py LKLFUSE ARTIFACT_DIR NEW_OUTPUT_DIR
 The output directory is retained on success and failure with logs and replay.sh.
-The historical filename also serves the ext3 journal variant so earlier replays work.
+The historical filename also serves ext2 and ext3 variants so earlier replays work.
 """
 import errno
 import hashlib
@@ -79,10 +79,11 @@ def main(argv):
             raise RuntimeError('maker image or manifest missing')
         maker = json.loads(manifest.read_text())
         variant = maker.get('variant')
-        if maker.get('maker') != 'linux' or variant not in ('ext4-metadata-csum-seed', 'ext3-journal'):
+        if maker.get('maker') != 'linux' or variant not in ('ext4-metadata-csum-seed', 'ext3-journal', 'ext2-basic'):
             raise RuntimeError('wrong maker or variant')
-        result['feature'] = ('ext3 journal' if variant == 'ext3-journal'
-                             else 'ext4 metadata_csum_seed')
+        result['feature'] = {'ext3-journal': 'ext3 journal',
+                             'ext2-basic': 'ext2 basic',
+                             'ext4-metadata-csum-seed': 'ext4 metadata_csum_seed'}[variant]
         result.update(binary_sha256=digest(binary), image_sha256=digest(image),
                       manifest_sha256=digest(manifest))
         run_checked(['sh', str(ROOT / 'tests/lib/e6-linux-native.sh'), str(artifact)],
@@ -94,13 +95,20 @@ def main(argv):
                 raise RuntimeError('maker feature bit missing')
             if not re.search(r'^Checksum seed:\s+0x[0-9a-fA-F]+\s*$', header, re.M):
                 raise RuntimeError('maker checksum seed missing')
-        else:
-            if not re.search(r'^Filesystem features:.*\bhas_journal\b', header, re.M):
-                raise RuntimeError('maker ext3 journal feature missing')
+        elif variant == 'ext3-journal':
+            feature_lines = re.findall(r'^Filesystem features:[^\r\n]*$', header, re.M)
+            expected = 'has_journal ext_attr resize_inode dir_index filetype sparse_super large_file'.split()
+            if len(feature_lines) != 1 or feature_lines[0].split(':', 1)[1].split() != expected:
+                raise RuntimeError('maker ext3 image differs from measured feature set')
             if not re.search(r'^Journal inode:\s+8\s*$', header, re.M):
                 raise RuntimeError('maker ext3 journal inode missing')
-            if re.search(r'^Filesystem features:.*\b(?:extent|64bit|metadata_csum)\b', header, re.M):
-                raise RuntimeError('maker ext3 image has ext4-only features')
+        else:
+            feature_lines = re.findall(r'^Filesystem features:[^\r\n]*$', header, re.M)
+            expected = 'ext_attr resize_inode dir_index filetype sparse_super large_file'.split()
+            if len(feature_lines) != 1 or feature_lines[0].split(':', 1)[1].split() != expected:
+                raise RuntimeError('maker ext2 image differs from measured feature set')
+            if re.search(r'^Journal inode:', header, re.M):
+                raise RuntimeError('maker ext2 image has a journal inode')
 
         with (out / 'daemon.log').open('wb') as daemon_log:
             process = subprocess.Popen([str(binary), '-f', '-o', 'type=ext4,ro',

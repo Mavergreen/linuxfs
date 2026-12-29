@@ -21,6 +21,7 @@ VARIANTS = {
     "bigalloc": ("ext4-bigalloc-16k", "bigalloc", {"payload/probe.txt": b"bigalloc-probe"},
                  ("-C", "16384"), 128),
     "ext3_journal": ("ext3-journal", "has_journal", CONTENTS, (), 128),
+    "ext2_basic": ("ext2-basic", "no-journal", CONTENTS, (), 128),
 }
 
 
@@ -66,8 +67,9 @@ def main():
         image = tmp / "disk.img"
         with image.open("wb") as f:
             f.truncate(size_mib * 1024 * 1024)
-        if args.variant == "ext3_journal":
-            command = ["mkfs.ext3", "-q", "-F", "-d", str(source), str(image)]
+        if args.variant in ("ext3_journal", "ext2_basic"):
+            mkfs = "mkfs.ext3" if args.variant == "ext3_journal" else "mkfs.ext2"
+            command = [mkfs, "-q", "-F", "-d", str(source), str(image)]
         else:
             command = ["mkfs.ext4", "-q", "-F", "-O", mkfs_feature,
                        *mkfs_extra, "-d", str(source), str(image)]
