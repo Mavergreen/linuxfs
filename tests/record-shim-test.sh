@@ -529,5 +529,58 @@ bad(14, {'sub/doc0': 'saved', 'doc1': 'second'}, sub=True)  # A7: new rename not
 PY
 r=$?
 if [ "$r" = 0 ]; then echo 'ok 18 - exact fsync markers reject operations that have not happened'; else echo 'not ok 18 - exact fsync markers reject operations that have not happened'; bad=1; fi
-echo '1..18'
+python3 -I - "$ROOT/tests/lib/crash-prefix-fuse.py" "$ROOT/tests/lib/crash-prefix-ext4.py" <<'PY'
+import hashlib, importlib.util, subprocess, sys, tempfile, types
+
+def load(label, path):
+    spec = importlib.util.spec_from_file_location(label, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+fuse = load('xfs_negative', sys.argv[1])
+oracle = load('xfs_content', sys.argv[2])
+saved = hashlib.sha256(b'original').hexdigest()
+second = hashlib.sha256(b'second').hexdigest()
+wrong = hashlib.sha256(b'damaged').hexdigest()
+checks = [{'prefix': p, 'files': {'doc0': saved, 'doc1': second}}
+          for p in (2, 3, 6, 8)]
+checks[0]['data_prefix'] = 1
+checks[3]['data_prefix'] = 7
+
+class Process:
+    def poll(self): return None
+    def wait(self, timeout=None): return 0
+
+fuse.subprocess = types.SimpleNamespace(Popen=lambda *a, **k: Process(),
+    TimeoutExpired=subprocess.TimeoutExpired, STDOUT=subprocess.STDOUT)
+fuse.mounted = lambda mount: True
+fuse.attached = lambda mount: False
+fuse.directory = lambda mount, name: name == 'sub'
+checker_calls = []
+def checker(args, timeout=30):
+    checker_calls.append(args)
+    return types.SimpleNamespace(returncode=0, stdout=b'clean')
+fuse.command = checker
+
+for label, names in (('missing', {'sub/doc0': saved}),
+                     ('wrong bytes', {'sub/doc0': saved, 'doc1': wrong})):
+    fuse.read_name = lambda mount, name, names=names: names.get(name)
+    with tempfile.TemporaryDirectory(prefix='xfs-negative.') as scratch:
+        try:
+            fuse.remount('xfs', 'unused', 'unused', scratch, oracle, 8, checks)
+        except RuntimeError as error:
+            assert 'saved doc1 is absent or changed' in str(error), (label, error)
+        else:
+            raise AssertionError('%s acknowledged XFS file passed' % label)
+    assert not checker_calls, 'data loss reached the checker without failing'
+
+fuse.read_name = lambda mount, name: {'sub/doc0': saved, 'doc1': second}.get(name)
+with tempfile.TemporaryDirectory(prefix='xfs-positive.') as scratch:
+    fuse.remount('xfs', 'unused', 'unused', scratch, oracle, 8, checks)
+assert len(checker_calls) == 1 and checker_calls[0][-2] == 'xfs', checker_calls
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 19 - XFS replay rejects missing and wrong acknowledged bytes'; else echo 'not ok 19 - XFS replay rejects missing and wrong acknowledged bytes'; bad=1; fi
+echo '1..19'
 exit "$bad"
