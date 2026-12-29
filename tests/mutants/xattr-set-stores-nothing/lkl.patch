@@ -1,11 +1,6 @@
 --- a/tools/lkl/lklfuse.c
 +++ b/tools/lkl/lklfuse.c
-@@ -2608,7 +2608,7 @@
- 	    lklfuse_volicon_on())
- 		return lklfuse_volicon_setfinderinfo(val, lklfuse_xattr_flags(flags));
- 	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
--	return ret ? ret : lklfuse_xset_at(path, name, val, size, lklfuse_xattr_flags(flags), pos);
-+	return ret;
- }
- 
- #ifndef __APPLE__
+@@ -3048,2 +3048,2 @@
+-	ret = lklfuse_xset_at(path, name, val, size, lklfuse_xattr_flags(flags), pos);
++	ret = 0;
+ #ifdef __APPLE__
