@@ -26,6 +26,11 @@ LKLFUSE = pathlib.Path(os.environ.get('LKLFUSE', '/work/lklfuse'))
 TMP = pathlib.Path(os.environ.get('TMPDIR', '/work/tmp'))
 ACTIONS = {'read': ('eio', 'EIO'), 'write': ('enospc', 'ENOSPC'),
            'flush': ('eio', 'EIO')}
+DAEMON_FATAL = (b'BUG:', b'Oops:', b'Kernel panic', b'general protection fault',
+                b'Call Trace:', b'WARNING:', b'KASAN:', b'UBSAN:', b'KMSAN:',
+                b'KCSAN:', b'KFENCE:', b'AddressSanitizer',
+                b'UndefinedBehaviorSanitizer', b'LeakSanitizer',
+                b'runtime error:', b'DeadlySignal', b'SUMMARY:')
 
 
 def run(args, timeout=30, log=None, env=None, acceptable=(0,), return_code=False):
@@ -113,6 +118,8 @@ def mounted(path):
 
 def clean_exit(code, was_mounted, was_alive, output, image):
     if not was_mounted or not was_alive:
+        return False
+    if any(mark in output for mark in DAEMON_FATAL):
         return False
     if code == 0:
         return True

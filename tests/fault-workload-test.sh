@@ -253,4 +253,21 @@ module.native_check(folder / 'image.img', folder / 'native', folder, folder)
 assert 'mount' in calls and 'umount' in calls, 'clean checker did not reach native readback'
 PY
 echo 'ok 14 - e2fsck diagnostic with exit 0 is red before native readback'
-echo '1..14'
+python3 -I - "$ROOT/tests/lib/fault-sweep-ext4.py" <<'PY'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location('fault_sweep_daemon', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+image = pathlib.Path('/work/fault-image.img')
+warning = ('lklfuse: %s: not all that was changed is on the disk: '
+           'check the volume, and save again what was saved last' % image).encode()
+assert module.clean_exit(0, True, True, b'normal boot\n', image)
+assert module.clean_exit(1, True, True, warning + b'\n', image)
+for code, log in ((0, b'KASAN: invalid access\n'),
+                  (0, b'BUG: kernel failure\n'),
+                  (1, warning + b'\nBUG: kernel failure\n'),
+                  (1, b'UBSAN: invalid shift\n' + warning + b'\n')):
+    assert not module.clean_exit(code, True, True, log, image), (code, log)
+PY
+echo 'ok 15 - a fatal daemon report cannot hide behind clean exit or flush warning'
+echo '1..15'
