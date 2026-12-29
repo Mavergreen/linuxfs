@@ -103,6 +103,10 @@ if [ $# -eq 0 ]; then
     set -- ext4 btrfs xfs f2fs ntfs exfat vfat apfs ext4-1k vfat-12 vfat-16 exfat-32k ntfs-4k
   fi
 fi
+if [ "$1" != minimize ] && ! model_unique_fs_args "$@"; then
+  echo 'model-linux.sh: duplicate or malformed filesystem arguments' >&2
+  exit 2
+fi
 if [ ! -x "$LKLFUSE" ]; then
   log=${TMPDIR:-/tmp}/model-build.log
   sh "$ROOT/build/build-lkl-linux.sh" "$(dirname "$LKLFUSE")" > "$log" 2>&1 && [ -x "$LKLFUSE" ] ||

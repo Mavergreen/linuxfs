@@ -5,6 +5,14 @@ mff_hash() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum
   else shasum -a 256; fi
 }
+model_unique_fs_args() {
+  mff_seen=' '
+  for mff_name do
+    case $mff_name in ''|*[!A-Za-z0-9-]*) return 1 ;; esac
+    case $mff_seen in *" $mff_name "*) return 1 ;; esac
+    mff_seen="$mff_seen$mff_name "
+  done
+}
 model_full_paths_fresh() { # FS OUT BUNDLES: prevent stale or overwritten evidence
   [ ! -e "$2/linux-$1-full.log" ] && [ ! -L "$2/linux-$1-full.log" ] &&
     [ ! -e "$3/linux-$1" ] && [ ! -L "$3/linux-$1" ]

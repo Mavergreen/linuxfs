@@ -7,6 +7,10 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/model-full-failure-test.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/out"
 mkdir "$T/bundles"
+model_unique_fs_args ext4 ntfs ext4-1k
+if model_unique_fs_args ext4 ntfs ext4; then
+  echo 'not ok - duplicate FS arguments accepted' >&2; exit 1
+fi
 model_full_paths_fresh ext4 "$T/out" "$T/bundles"
 printf 'old run\n' > "$T/out/linux-ext4-full.log"
 if model_full_paths_fresh ext4 "$T/out" "$T/bundles"; then
