@@ -253,6 +253,38 @@ if pre1970:
         import shutil
         shutil.rmtree(control); shutil.rmtree(volume)
 
+year2262 = [fn for name, fn, when in m.ROWS if name == 'atime and mtime across 2262 nanosecond limit']
+check('2262 nanosecond-limit times are an E5 parity row', len(year2262) == 1)
+if year2262:
+    control = tempfile.mkdtemp(prefix='metadata-2262-control.')
+    volume = tempfile.mkdtemp(prefix='metadata-2262-volume.')
+    old_rows, old_stat = m.ROWS, os.stat
+    try:
+        m.ROWS = [('atime and mtime across 2262 nanosecond limit', year2262[0], None)]
+        class WrappedNanoseconds(object):
+            def __init__(self, actual):
+                self.actual = actual
+            def __getattr__(self, name):
+                if name == 'st_mtime':
+                    return -9223372036.0
+                return getattr(self.actual, name)
+        def signed_nanosecond_stat(path):
+            actual = old_stat(path)
+            return WrappedNanoseconds(actual) if path.startswith(volume + '/') else actual
+        m.os.stat = signed_nanosecond_stat
+        out, sys.stdout = sys.stdout, StringIO()
+        try:
+            rc = m.main([control, volume, '/dev/null', 'ext4'])
+            said = sys.stdout.getvalue()
+        finally:
+            sys.stdout = out
+        check('silent signed-nanosecond wrap makes 2262 parity red', rc == 1 and
+              'not ok 1 - ext4: atime and mtime across 2262 nanosecond limit' in said)
+    finally:
+        m.ROWS, m.os.stat = old_rows, old_stat
+        import shutil
+        shutil.rmtree(control); shutil.rmtree(volume)
+
 many = [fn for name, fn, when in m.ROWS if name == '32 xattrs on one file, then remove half']
 if many:
     scratch = tempfile.mkdtemp(prefix='metadata-many.')

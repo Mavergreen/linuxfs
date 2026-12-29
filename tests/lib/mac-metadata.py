@@ -867,6 +867,17 @@ def _(d, s):
     return '%s, atime %.9f, mtime %.9f' % (changed, got.st_atime, got.st_mtime)
 
 
+# E5 item 19: one time on each side of the signed 64-bit nanosecond boundary.
+# Local 10.9.5 HFS+ was measured; CI guest and mounted volumes remain UNVERIFIED.
+@row('atime and mtime across 2262 nanosecond limit')
+def _(d, s):
+    f = d + '/f'
+    write(f)
+    changed = attempt(os.utime, f, (9223372036.125, 9223372037.625))
+    got = os.stat(f)
+    return '%s, atime %.9f, mtime %.9f' % (changed, got.st_atime, got.st_mtime)
+
+
 @row('.DS_Store and ._ files made and listed')
 def _(d, s):
     return '%s, %s, %s' % (attempt(write, d + '/.DS_Store'), attempt(write, d + '/._x'), sorted(os.listdir(d)))

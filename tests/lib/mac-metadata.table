@@ -2,7 +2,7 @@
 # tests/lib/mac-metadata.py refuses a RESULT that shows the user no visible error, a line nothing used,
 # and a result HFS+ gives too.
 # UNVERIFIED on the 10.9 guest: the NFC/NFD and ASCII case-variant pairs,
-# the fractional, 1969 and post-2038 atime/mtime rows, 4096-byte, 65536-byte
+# the fractional, 1969, post-2038 and 2262 atime/mtime rows, 4096-byte, 65536-byte
 # and 32-name xattr rows
 # have no allowed differences. Add an exact, visible refusal here only after a guest
 # run measures both HFS+ and the mounted filesystem's output.
