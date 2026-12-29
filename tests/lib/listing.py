@@ -376,7 +376,9 @@ def command(argv, workers):
     with tempfile.TemporaryFile() as err:
         # The child removes the marker when the command exits. A parent-side poll can run late and credit unrelated work.
         script = 'active=$1; shift; : > "$active"; "$@"; rc=$?; rm -f "$active"; exit "$rc"'
-        p = subprocess.Popen(['sh', '-c', script, 'sh', workers.stopfile + '.command'] + argv, stderr=err)
+        env = dict(os.environ, LC_ALL='C')
+        p = subprocess.Popen(['sh', '-c', script, 'sh', workers.stopfile + '.command'] + argv,
+                             stderr=err, env=env)
         workers.begin()
         if argv[0] == 'find':
             marker = workers.stopfile + '.deleted'
@@ -394,22 +396,32 @@ def command_problem(name, status, err, left, root=None, known=None):
         # Admit only a whole-line report about a churn file known to exist
         # directly in the command's tree. Other paths and messages fail.
         if MAC:
-            missing = r"%s: (?P<path>/[^:\n]+): No such file or directory\Z" % name
+            patterns = [r"%s: (?P<path>/[^:\n]+): No such file or directory\Z" % name]
+            if name == 'find' and status == 0:
+                patterns.append(r"find: -delete: unlink\((?P<path>/[^)\n]+)\): No such file or directory\Z")
         else:
-            missing = (r"cp: cannot stat '(?P<path>/[^'\n]+)': No such file or directory\Z" if name == 'cp'
-                       else r"find: '(?P<path>/[^'\n]+)': No such file or directory\Z")
-        matches = [re.match(missing, line) for line in err.splitlines()]
-        unexpected = [line for line, match in zip(err.splitlines(), matches)
-                      if not (match and root and known is not None and
-                              os.path.dirname(match.group('path')) == root and
-                              churned(os.path.basename(match.group('path'))) and
-                              os.path.basename(match.group('path')) in known)]
+            patterns = ([r"cp: cannot stat '(?P<path>/[^'\n]+)': No such file or directory\Z"]
+                        if name == 'cp' else
+                        [r"find: '(?P<path>/[^'\n]+)': No such file or directory\Z",
+                         r"find: cannot delete '(?P<path>/[^'\n]+)': No such file or directory\Z"])
+        lines = err.splitlines()
+        unexpected = []
+        for line in lines:
+            match = next((m for m in (re.match(pattern, line) for pattern in patterns) if m), None)
+            if not (match and root and known is not None and
+                    os.path.dirname(match.group('path')) == root and
+                    churned(os.path.basename(match.group('path'))) and
+                    os.path.basename(match.group('path')) in known):
+                unexpected.append(line)
+        # BSD find can report a concurrent -delete unlink race with exit 0.
+        bsd_delete = (MAC and name == 'find' and status == 0 and err and not unexpected and
+                      all(line.startswith('find: -delete: unlink(') for line in lines))
         if status not in (0, 1) or (status == 1 and (not err.strip() or unexpected)):
-            return '%s exited %d: %s' % (name, status, err[:200])
-        if status == 0 and err:
-            return '%s reported: %s' % (name, err[:200])
+            return '%s exited %d: %r' % (name, status, err)
+        if status == 0 and err and not bsd_delete:
+            return '%s reported: %r' % (name, err)
     elif status or err:
-        return '%s exited %d: %s' % (name, status, err[:200])
+        return '%s exited %d: %r' % (name, status, err)
     if name == 'find' and left:
         return 'find left %d entries, first %s' % (len(left), left[0])
     return ''

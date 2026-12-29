@@ -103,6 +103,8 @@ class Listings(unittest.TestCase):
         self.assertTrue(listing.command_problem('find', 0, '\n', []))
         self.assertTrue(listing.command_problem('rm', 0, 'Permission denied', []))
         self.assertTrue(listing.command_problem('rm', 0, '\n', []))
+        reason = listing.command_problem('find', 1, 'Permission denied ' + 'x' * 250 + ' END', [])
+        self.assertIn('END', reason)
 
     def test_linux_missing_path_messages_are_exact(self):
         old = listing.MAC
@@ -125,6 +127,12 @@ class Listings(unittest.TestCase):
             self.assertFalse(listing.command_problem('find', 1,
                              "find: '/tmp/cmd/0000-churn-12345678': No such file or directory", [],
                              '/tmp/cmd', {'0000-churn-12345678'}))
+            self.assertFalse(listing.command_problem('find', 1,
+                             "find: cannot delete '/tmp/cmd/0000-churn-12345678': No such file or directory", [],
+                             '/tmp/cmd', {'0000-churn-12345678'}))
+            self.assertTrue(listing.command_problem('find', 0,
+                            "find: cannot delete '/tmp/cmd/0000-churn-12345678': No such file or directory", [],
+                            '/tmp/cmd', {'0000-churn-12345678'}))
             self.assertTrue(listing.command_problem('find', 1,
                             "find: '/tmp/other/0000-churn-12345678': No such file or directory", [], '/tmp/cmd'))
             self.assertTrue(listing.command_problem('cp', 1,
@@ -152,6 +160,15 @@ class Listings(unittest.TestCase):
             self.assertFalse(listing.command_problem('find', 1,
                              'find: /private/tmp/cmd/0000-churn-12345678: No such file or directory', [],
                              '/private/tmp/cmd', {'0000-churn-12345678'}))
+            self.assertFalse(listing.command_problem('find', 0,
+                             'find: -delete: unlink(/private/tmp/cmd/0000-churn-12345678): No such file or directory', [],
+                             '/private/tmp/cmd', {'0000-churn-12345678'}))
+            self.assertTrue(listing.command_problem('find', 0,
+                            'find: -delete: unlink(/private/tmp/cmd/0000-churn-12345678): No such file or directory',
+                            ['0000-keep-000000'], '/private/tmp/cmd', {'0000-churn-12345678'}))
+            self.assertTrue(listing.command_problem('find', 0,
+                            'find: -delete: unlink(/private/tmp/cmd/0000-churn-12345678): No such file or directory\nPermission denied',
+                            [], '/private/tmp/cmd', {'0000-churn-12345678'}))
             self.assertTrue(listing.command_problem('find', 1,
                             'find: /private/tmp/other/0000-churn-12345678: No such file or directory', [], '/private/tmp/cmd'))
             self.assertTrue(listing.command_problem('cp', 1,
