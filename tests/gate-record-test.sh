@@ -297,6 +297,7 @@ whole 77; [ $? = 1 ] && grep -q '^FAIL tests/a-test.sh' "$T/out"; ok $? "and so 
 verify() { "$PY" "$ROOT/tests/lib/suite.py" verify --record "$T/gate-record.json" --sha "${1:-$S}" --shipyard "${2:-1.0.5}" --macfuse "${3:-5.5.0-m.1}" > "$T/out" 2>&1; }
 no() { [ "$1" = 1 ] && grep -q -- "$2" "$T/out"; _ok=$?; ok $_ok "$3"; [ $_ok = 0 ] || sed "s/^/#   exit $1: /" "$T/out"; }
 verify_release() { "$PY" "$ROOT/tests/lib/suite.py" verify --record "$T/gate-record.json" --sha "$S" --shipyard 1.0.5 --macfuse 5.5.0-m.1 --tier push --tier gate > "$T/out" 2>&1; }
+green; record --tier push --tier gate; [ $? = 1 ] && grep -q 'gate tier has no passing test job' "$T/out"; ok $? "a gate record cannot name a tier with no passing gate test job"
 green; record; verify_release; no $? 'missing gate tier' "a push-only record cannot release"
 "$PY" - "$T/gate-record.json" <<'PY'
 import json, sys
@@ -305,7 +306,10 @@ r = json.load(open(p))
 r['tiers'] = ['push', 'gate']
 open(p, 'w').write(json.dumps(r))
 PY
-verify_release; ok $? "a complete record of both tiers can release"
+verify_release; no $? 'gate tier has no passing test job' "a forged gate tier label without gate test evidence cannot release"
+green; sed 's/^\(tests\/a-test.sh .*\)push/\1gate/' "$T/r/tests/SUITE" > "$T/s"; cp "$T/s" "$T/r/tests/SUITE"
+record --tier push --tier gate; ok $? "a gate test with recorded passing checks can name the gate tier"
+verify_release; ok $? "that gate record passes the bounded tier evidence check"
 green; record; verify; ok $? "publishing goes on with a passed record of this commit"
 verify fedcba9876543210fedcba9876543210fedcba98; no $? 'is for commit 01234567' "but not with one of another commit"
 verify "" 1.0.6; no $? 'shipyard 1.0.5' "nor of another shipyard"
