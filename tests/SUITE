@@ -26,8 +26,10 @@ tests/cli-test.sh                     linux      push build
 tests/data-integrity-coverage-test.sh linux      push build
 tests/data-integrity.sh               guest      push integrity-cli integrity-da integrity-login
 tests/derive-upstream-version-test.sh linux      push build
-tests/e7-git-darwin.sh                hand E7 git guest and detached-image native readback are not wired yet
-tests/e7-git-test.sh                  hand E7 native negative controls are not wired yet
+tests/e7-git-darwin.sh                hand E7 real 10.9 Git run and detached-image Linux readback are unverified
+tests/e7-git-guest-test.sh            hand E7 guest orchestration host stubs are not in CI yet
+tests/e7-git-guest.sh                 hand E7 six-volume guest run and independent Linux readback are unverified
+tests/e7-git-test.sh                  hand E7 native scenario controls are not in CI yet
 tests/elf2macho-test.sh               linux      push build
 tests/erase-mavericks.sh              guest      push erase
 tests/erase-usb-detect-test.sh        linux      push build
