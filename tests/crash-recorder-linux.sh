@@ -79,12 +79,12 @@ fuse_up "$M" "$pid" || { cat "$W/daemon.log"; exit 1; }
 before=$(flush_count) || exit 1
 python3 -I "$ROOT/tests/lib/crash-workload.py" "$M" "$W/trace" "$W/checkpoints.json" 17 || exit 1
 python3 -I - "$W/checkpoints.json" "$W/trace" <<'PY' || exit 1
-import json, os, sys
+import json, sys
 with open(sys.argv[1]) as f:
     checks = json.load(f)['checkpoints']
-offsets = [c['record_bytes'] for c in checks]
-if len(offsets) != 4 or offsets != sorted(offsets) or offsets[0] <= 0 or offsets[-1] > os.path.getsize(sys.argv[2]):
-    raise SystemExit('invalid crash workload checkpoints: %r' % offsets)
+ordinals = [c['ack_ordinal'] for c in checks]
+if ordinals != [2, 3, 5, 7]:
+    raise SystemExit('invalid crash workload acknowledgments: %r' % ordinals)
 PY
 after=$(flush_count) || exit 1
 echo "# before fsync: $before flush records; after file and directory fsync: $after"
