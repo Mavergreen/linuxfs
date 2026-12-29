@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic
 """E4 first slice: replay kept probe corpus and mutate bytes a traced probe read.
 
 usage: hostile-probe.py PROBE SEEDDIR SCRATCH [CORPUS]

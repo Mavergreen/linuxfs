@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic
 """Compare a model manifest with a separately mounted, read-only image.
 
 usage: fsmodel-readback.py MANIFEST MOUNT

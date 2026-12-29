@@ -197,7 +197,6 @@ jobs:
           sh tests/lib/evidence.sh start build "$RUNNER_TEMP/suite-evidence"
           sh build/linux-host.sh env PYTHONDONTWRITEBYTECODE=1 MAVERICKS_TEST_JOBS=1 LINUXFS_MODEL_PUSH=1 HOSTILE_KEEP="$RUNNER_TEMP/hostile-failures" sh tests/lib/evidence.sh suite "$RUNNER_TEMP/suite-evidence" \
             sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
-      # Keep every mutated image and trace that reported a probe crash, sanitizer finding, timeout, or write.
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -369,7 +368,6 @@ jobs:
           LINUX_HOST_FUSE: ${{ startsWith(matrix.part, 'mutants-lkl') && '1' || '0' }}
         run: |
           set -eu
-          # A baseline test and another mutant's LKL rebuild share this base output: keep the kernel shard serial.
           case $PART in mutants-lkl*) lkl=/work/lkl/out; at_once=1 ;; *) lkl=; at_once=3 ;; esac
           LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh env LINUXFS_MUTANT_LOGS="$RUNNER_TEMP/suite-evidence/mutant-logs" LINUXFS_MUTANT_LKL="$lkl" \
             python3 tests/lib/mutants.py job "$PART" "$RUNNER_TEMP/suite-evidence" /work/mutants-scratch "$at_once"
@@ -381,7 +379,6 @@ jobs:
           path: ${{ runner.temp }}/suite-evidence
 
   # spec: .superpowers/plans/2026-12-28-filesystem-suite.md -- the rename and Erase release awaits items 1-25.
-  # Replace this hold only after those engines run in the exact-commit gate record and the release tier passes.
   suite-prerequisite:
     name: The in-repo filesystem suite is complete
     needs: [version-check]
