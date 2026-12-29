@@ -121,6 +121,26 @@ def _(d, s):
         before, created, name_read(first), name_read(second), ','.join(names))
 
 
+# E5 item 19: compare case lookup, exclusive creation, bytes and exact listed names.
+# Local 10.9.5 HFS+ control was measured; CI guest and mounted-volume output remain UNVERIFIED.
+@row('ASCII case-variant name pair')
+def _(d, s):
+    first, second = d + '/CaseFile', d + '/casefile'
+    write(first, 'original')
+    before = name_read(second)
+
+    def exclusive_second():
+        fd = os.open(second, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, 'second')
+        finally:
+            os.close(fd)
+
+    created = attempt(exclusive_second)
+    return 'alternate before %s, exclusive %s, original after %s, variant after %s, names %r' % (
+        before, created, name_read(first), name_read(second), sorted(os.listdir(d)))
+
+
 # attributes, one call at a time
 
 def xattr_row(size):

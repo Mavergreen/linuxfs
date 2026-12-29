@@ -109,6 +109,32 @@ if pair:
         import shutil
         shutil.rmtree(control); shutil.rmtree(volume)
 
+case_pair = [fn for name, fn, when in m.ROWS if name == 'ASCII case-variant name pair']
+check('ASCII case-variant pair is an E5 parity row', len(case_pair) == 1)
+if case_pair:
+    control = tempfile.mkdtemp(prefix='metadata-case-control.')
+    volume = tempfile.mkdtemp(prefix='metadata-case-volume.')
+    old_rows, old_read = m.ROWS, m.name_read
+    try:
+        m.ROWS = [('ASCII case-variant name pair', case_pair[0], None)]
+        def silently_change_case_alias(path):
+            if path.startswith(volume + '/') and path.endswith('/casefile'):
+                return 'changed'
+            return old_read(path)
+        m.name_read = silently_change_case_alias
+        out, sys.stdout = sys.stdout, StringIO()
+        try:
+            rc = m.main([control, volume, '/dev/null', 'ext4'])
+            said = sys.stdout.getvalue()
+        finally:
+            sys.stdout = out
+        check('silent case-variant lookup change makes parity red', rc == 1 and
+              'not ok 1 - ext4: ASCII case-variant name pair' in said)
+    finally:
+        m.ROWS, m.name_read = old_rows, old_read
+        import shutil
+        shutil.rmtree(control); shutil.rmtree(volume)
+
 many = [fn for name, fn, when in m.ROWS if name == '32 xattrs on one file, then remove half']
 if many:
     scratch = tempfile.mkdtemp(prefix='metadata-many.')
