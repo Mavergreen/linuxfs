@@ -141,4 +141,4 @@ Mac. Root's own calls, and a volume that shows Linux's owners, store what is ask
 +		lklfuse_setid_written(NULL, ret);
  
  	fi->fh = ret;
- 
+ #ifdef __linux__

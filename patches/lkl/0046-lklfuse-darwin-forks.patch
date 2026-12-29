@@ -406,10 +406,7 @@ is read-only from then on.
  #define lklfuse_xlist(path, list, size) lklfuse_err(lkl_sys_llistxattr(path, list, size))
  #define lklfuse_xremove(path, name) lklfuse_err(lkl_sys_lremovexattr(path, name))
  #define lklfuse_rename_flags(flags) (flags)
-@@ -2310,8 +2597,8 @@
- 		return lklfuse_err(lkl_sys_fsync(fi->fh));
- }
- 
+@@ -2313,5 +2600,5 @@
 -static int lklfuse_setxattr(const char *path, const char *name, const char *val,
 -		   size_t size, int flags)
 +static int lklfuse_setxattr_at(const char *path, const char *name, const char *val,

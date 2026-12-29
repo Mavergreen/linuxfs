@@ -195,7 +195,7 @@ kind (ENOTSUP), by XATTR_CREATE or by permission is not such a loss.
  }
  
  
-@@ -2576,13 +2697,16 @@
+@@ -2576,17 +2697,20 @@
  
  static int lklfuse_flush(const char *path, struct fuse_file_info *fi)
  {
@@ -209,6 +209,12 @@ kind (ENOTSUP), by XATTR_CREATE or by permission is not such a loss.
  {
  	if (lklfuse_volicon_fi(fi))
  		return 0;
+ #ifdef __linux__
+-	if (linuxfs_record_release)
+-		linuxfs_record_release('f', fi->fh);
++	if (linuxfs_record_release)
++		linuxfs_record_release('f', fi->fh);
+ #endif
 +	lklfuse_wclose(fi->fh, 1);
  	return lklfuse_err(lkl_sys_close(fi->fh));
  }
