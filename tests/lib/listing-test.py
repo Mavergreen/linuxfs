@@ -112,10 +112,19 @@ class Listings(unittest.TestCase):
                             "cp: cannot stat '/tmp/cmd/0000-keep-000000': No such file or directory", [], '/tmp/cmd'))
             self.assertTrue(listing.command_problem('find', 1,
                             "find: '/tmp/cmd': No such file or directory", [], '/tmp/cmd'))
+            self.assertTrue(listing.command_problem('cp', 1,
+                            "cp: cannot stat '/tmp/cmd/0000-churn-12345678': No such file or directory", [], '/tmp/cmd'))
+            self.assertTrue(listing.command_problem('cp', 1,
+                            "cp: cannot stat '/tmp/cmd/0000-churn-12345678': No such file or directory", [],
+                            '/tmp/cmd', {'0000-churn-87654321'}))
+            self.assertTrue(listing.command_problem('find', 1,
+                            "find: '/tmp/cmd/0000-churn-12345678': No such file or directory", [], '/tmp/cmd'))
             self.assertFalse(listing.command_problem('cp', 1,
-                             "cp: cannot stat '/tmp/cmd/0000-churn-12345678': No such file or directory", [], '/tmp/cmd'))
+                             "cp: cannot stat '/tmp/cmd/0000-churn-12345678': No such file or directory", [],
+                             '/tmp/cmd', {'0000-churn-12345678'}))
             self.assertFalse(listing.command_problem('find', 1,
-                             "find: '/tmp/cmd/0000-churn-12345678': No such file or directory", [], '/tmp/cmd'))
+                             "find: '/tmp/cmd/0000-churn-12345678': No such file or directory", [],
+                             '/tmp/cmd', {'0000-churn-12345678'}))
             self.assertTrue(listing.command_problem('find', 1,
                             "find: '/tmp/other/0000-churn-12345678': No such file or directory", [], '/tmp/cmd'))
             self.assertTrue(listing.command_problem('cp', 1,
@@ -133,10 +142,16 @@ class Listings(unittest.TestCase):
                             'cp: /private/tmp/cmd/0000-keep-000000: No such file or directory', [], '/private/tmp/cmd'))
             self.assertTrue(listing.command_problem('find', 1,
                             'find: /private/tmp/cmd: No such file or directory', [], '/private/tmp/cmd'))
+            self.assertTrue(listing.command_problem('cp', 1,
+                            'cp: /private/tmp/cmd/0000-churn-12345678: No such file or directory', [], '/private/tmp/cmd'))
+            self.assertTrue(listing.command_problem('find', 1,
+                            'find: /private/tmp/cmd/0000-churn-12345678: No such file or directory', [], '/private/tmp/cmd'))
             self.assertFalse(listing.command_problem('cp', 1,
-                             'cp: /private/tmp/cmd/0000-churn-12345678: No such file or directory', [], '/private/tmp/cmd'))
+                             'cp: /private/tmp/cmd/0000-churn-12345678: No such file or directory', [],
+                             '/private/tmp/cmd', {'0000-churn-12345678'}))
             self.assertFalse(listing.command_problem('find', 1,
-                             'find: /private/tmp/cmd/0000-churn-12345678: No such file or directory', [], '/private/tmp/cmd'))
+                             'find: /private/tmp/cmd/0000-churn-12345678: No such file or directory', [],
+                             '/private/tmp/cmd', {'0000-churn-12345678'}))
             self.assertTrue(listing.command_problem('find', 1,
                             'find: /private/tmp/other/0000-churn-12345678: No such file or directory', [], '/private/tmp/cmd'))
             self.assertTrue(listing.command_problem('cp', 1,
