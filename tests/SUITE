@@ -31,6 +31,9 @@ tests/elf2macho-test.sh               linux      push build
 tests/erase-mavericks.sh              guest      push erase
 tests/erase-usb-detect-test.sh        linux      push build
 tests/fetch-lkl-test.sh               linux      push build
+tests/fault-mounted-linux.sh           hand E3 mounted diagnostic only; full Nth-call sweep and data oracle pending
+tests/fault-mounted-test.sh            linux-fuse push build
+tests/fault-shim-test.sh               linux      push build
 tests/formatters-test.sh              linux      push build suites
 tests/fs-test.sh                      guest      push suites
 tests/fsrules-test.sh                 linux      push build

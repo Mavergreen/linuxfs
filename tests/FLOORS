@@ -24,6 +24,8 @@ tests/elf2macho-test.sh               build           1 4
 tests/erase-mavericks.sh              erase           1 221
 tests/erase-usb-detect-test.sh        build           1 16
 tests/fetch-lkl-test.sh               build           1 2
+tests/fault-mounted-test.sh           build           1 ?
+tests/fault-shim-test.sh              build           1 ?
 tests/formatters-test.sh              build           1 444
 tests/formatters-test.sh              suites          1 457
 tests/fs-test.sh                      suites          1 455
