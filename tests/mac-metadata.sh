@@ -8,6 +8,7 @@
 #          IN/FS.img or IN/FS.img.gz (under 512 MB) is mounted, by `linuxfs mount` (cli) or, attached, by `diskutil mount` (da: the
 #          installed product's bundles, whatever LINUXFS_PREFIX says).
 #          LINUXFS_PREFIX, an unpacked package's usr/local/mavergreen/linuxfs, tests that one, not the installed one (cli).
+#          LINUXFS_METADATA_EVIDENCE archives failed, detached images and output for guest copyback.
 #          Exit 0 all as HFS+ or as the table, 1 not, 77 with no arguments or where it cannot run.
 set -u
 path=cli
@@ -30,7 +31,7 @@ W=$(mktemp -d /private/tmp/linuxfs-metadata.XXXXXX) || exit 1
 LINUXFS_DOMAIN=dev.mavergreen.linuxfs.metadata-test LINUXFS_MACHINE_DOMAIN=$W/no-machine-domain
 LINUXFS_STATE=$W/state LINUXFS_LOGS=$W/logs LINUXFS_LOCKS=$W/locks
 export LINUXFS_DOMAIN LINUXFS_MACHINE_DOMAIN LINUXFS_STATE LINUXFS_LOGS LINUXFS_LOCKS
-n=0 bad=0 dev= mp= controls=
+n=0 bad=0 keep=0 dev= mp= target_mp= controls=
 ok() { n=$((n + 1)); echo "ok $n - $1"; }
 notok() { n=$((n + 1)); echo "not ok $n - $1"; bad=1; }
 mounted() { mount | grep -qF " on $1 ("; }
@@ -50,10 +51,46 @@ down() {
   mp=
   [ -z "$dev" ] || { tries hdiutil detach "$dev" && dev=; }
 }
+detached() {
+  [ -z "$dev" ] && mount > "$W/mounts-now" &&
+    { [ -z "$target_mp" ] || ! grep -qF " on $target_mp (" "$W/mounts-now"; }
+}
 finish() {
-  down; for c in $controls; do tries hdiutil detach "$W/$c"; done
+  status=$?
+  down || status=1
+  for c in $controls; do tries hdiutil detach "$W/$c" || status=1; done
+  if [ "$keep" = 1 ] && [ -n "${LINUXFS_METADATA_EVIDENCE:-}" ]; then
+    mkdir -p "$LINUXFS_METADATA_EVIDENCE" || :
+    for f in up down out; do
+      [ ! -f "$W/$f" ] || cp "$W/$f" "$LINUXFS_METADATA_EVIDENCE/${fs:-setup}-$path-$f.log" || :
+    done
+    # A still-mounted backing image can change during copying. Preserve it
+    # only after every mount and disk-image attachment has gone away.
+    if [ -n "${img:-}" ] && [ -f "$img" ] && detached; then
+      preserve_failed || :
+    fi
+  fi
   # platform: what is still mounted or attached is never deleted under its mount
-  if mount | grep -qF " on $W/" || [ -n "$dev" ]; then echo "# still mounted, so $W stays"; else rm -rf "${W:?}"; fi
+  mount > "$W/mounts-end" || { status=1; keep=1; }
+  if grep -qF " on $W/" "$W/mounts-end" || [ -n "$dev" ]; then status=1; keep=1; fi
+  if [ "$keep" = 1 ]; then echo "# failure or mount remains, so $W stays"; else rm -rf "${W:?}" || status=1; fi
+  trap - EXIT
+  exit "$status"
+}
+preserve_failed() {
+  detached || { keep=1; echo "# image still mounted or attached; not copied"; return 1; }
+  if [ -z "${LINUXFS_METADATA_EVIDENCE:-}" ]; then
+    keep=1; echo "# failing image retained at $img"; return 0
+  fi
+  d=$LINUXFS_METADATA_EVIDENCE
+  if mkdir -p "$d" && gzip -9c "$img" > "$d/$fs-$path.img.gz" && cp "$W/out" "$d/$fs-$path.out"; then
+    digest=$(shasum -a 256 "$img") || { keep=1; return 1; }
+    printf '%s\n' "${digest%% *}" > "$d/$fs-$path.sha256" || { keep=1; return 1; }
+    echo "# failing image and output archived in $d/$fs-$path"
+    return 0
+  fi
+  keep=1
+  return 1
 }
 trap finish EXIT
 trap 'exit 130' INT TERM HUP
@@ -65,6 +102,7 @@ if [ "$(launchctl managername 2> /dev/null)" = Aqua ]; then finder=--finder; els
 
 for fs in "$@"; do
   img=$W/$fs.img apple=
+  : > "$W/out" || exit 1
   case $fs in
     exfat) control exfat 24m ExFAT && apple=--apple=$W/exfat ;;
     vfat) control fat 40m 'MS-DOS FAT32' && apple=--apple=$W/fat ;;
@@ -78,12 +116,22 @@ for fs in "$@"; do
     diskutil mount "$dev" > "$W/up" 2>&1
     mp=$(diskutil info "$dev" | sed -n 's/^ *Mount Point: *//p')
   fi
-  if [ -z "$mp" ] || ! mounted "$mp"; then notok "$fs, $path: it mounts: $(cat "$W/up")"; mp=; down || exit 1; continue; fi
+  target_mp=$mp
+  if [ -z "$mp" ] || ! mounted "$mp"; then
+    notok "$fs, $path: it mounts: $(cat "$W/up")"
+    down || { keep=1; exit 1; }
+    cp "$W/up" "$W/out" || { keep=1; exit 1; }
+    preserve_failed || notok "$fs, $path: failing image could not be archived"
+    continue
+  fi
   echo "# $fs, $path: $(mount | grep -F " on $mp (")"
   /usr/bin/python -B "$HERE/lib/mac-metadata.py" --fill ${finder:+"$finder"} ${apple:+"$apple"} "$W/hfs" "$mp" "$HERE/lib/mac-metadata.table" "$fs" > "$W/out"; rc=$?
   sed 's/^\([^#]\)/#   \1/' "$W/out"
   if [ $rc -eq 0 ]; then ok "$fs, $path: Mac metadata as on HFS+, or as the table says"; else notok "$fs, $path: Mac metadata as on HFS+, or as the table says (exit $rc)"; fi
-  if down; then rm -f "${W:?}/$fs.img"; else notok "$fs, $path: it unmounts"; exit 1; fi
+  if down; then
+    if [ "$rc" -ne 0 ]; then preserve_failed || notok "$fs, $path: failing image could not be archived"; fi
+    [ "$keep" = 1 ] || rm -f "${W:?}/$fs.img"
+  else keep=1; notok "$fs, $path: it unmounts"; exit 1; fi
 done
 echo "1..$n"
 exit $bad
