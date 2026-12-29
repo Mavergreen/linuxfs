@@ -1133,18 +1133,23 @@ class Run(object):
             self.flush()
 
     def flush(self):
-        jobs, keys = self.waiting, self.keys
+        jobs = self.waiting
         if not jobs:
             return
         self.waiting, self.keys = [], {}
         answers = self.crew.together([(w, op) for w, op, _ in jobs])
-        changed = dict((k, sum(h[0] in 'wsa' for h in hows)) for k, hows in keys.items() if any(h[0] in 'wsa' for h in hows))
         for (who, op, plan), (how, what) in zip(jobs, answers):
             self.counts[op[0]] = self.counts.get(op[0], 0) + 1
             if how == 'err' and what not in plan.errors:
                 raise Wrong('%s: %s' % (op[0], what), '%s failed: %s, not %s%s' % (say(op), what, ' or '.join(sorted(plan.errors)) or 'done', beside(jobs, op)))
             if how == 'ok' and plan.errors:
                 raise Wrong(op[0] + ': no error', '%s was done, not refused with %s%s' % (say(op), ' or '.join(sorted(plan.errors)), beside(jobs, op)))
+        changed = {}
+        for (_, _, plan), (how, _) in zip(jobs, answers):
+            if how == 'ok':
+                for key, use in plan.keys:
+                    if use[0] in 'wsa':
+                        changed[key] = changed.get(key, 0) + 1
         for (who, op, plan), (how, what) in zip(jobs, answers):
             if how == 'ok' and plan.apply:
                 plan.apply()

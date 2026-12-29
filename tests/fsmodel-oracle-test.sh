@@ -105,6 +105,27 @@ else:
 check(not stale_listed, 'a directory listing cannot hide a stale hidden name')
 model.handles.clear()
 
+failed = m.Plan()
+failed.errors.add('EEXIST')
+failed.keys.append((('n', model.root.id, u'ghost'), ('w',)))
+listed_plan = m.Plan()
+model.p_list(listed_plan, 0, u'')
+class Answers(object):
+    def together(self, ops):
+        return [('err', 'EEXIST'), ('ok', [u'ghost'])]
+run = m.Run.__new__(m.Run)
+run.waiting = [(0, ('mkdir', u'ghost'), failed), (1, ('list', u''), listed_plan)]
+run.keys = {('n', model.root.id, u'ghost'): [('w',)]}
+run.crew = Answers()
+run.counts = {}
+try:
+    run.flush()
+except m.Wrong:
+    failed_name = False
+else:
+    failed_name = True
+check(not failed_name, 'a failed concurrent name change cannot excuse a ghost listing')
+
 scratch = tempfile.mkdtemp(prefix='fsmodel-replay.')
 try:
     opt = m.Options()
