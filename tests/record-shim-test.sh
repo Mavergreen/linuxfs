@@ -141,7 +141,7 @@ assert [c['label'] for c in checks] == [
     'doc0 saved', 'sub created', 'doc0 renamed and saved', 'doc1 saved']
 assert [sorted(c['files']) for c in checks] == [
     ['doc0'], ['doc0'], ['sub/doc0'], ['doc1', 'sub/doc0']]
-assert [c['ack_ordinal'] for c in checks] == [2, 3, 5, 7]
+assert [c['ack_ordinal'] for c in checks] == [2, 3, 6, 8]
 for name, digest in checks[-1]['files'].items():
     with open(os.path.join(root, 'workload-1', name), 'rb') as f:
         assert hashlib.sha256(f.read()).hexdigest() == digest, name
@@ -159,7 +159,7 @@ log, engine, trace, synthetic = sys.argv[1:]
 oracle = load('crash_engine', engine)
 labels = ['doc0 saved', 'sub created', 'doc0 renamed and saved', 'doc1 saved']
 checks = [{'label': label, 'ack_ordinal': ordinal, 'files': {'doc0': 'saved', 'doc1': 'second'}}
-          for label, ordinal in zip(labels, (2, 3, 5, 7))]
+          for label, ordinal in zip(labels, (2, 3, 6, 8))]
 def make(path, items):
     with open(path, 'wb') as stream:
         for kind, off, payload in items:
@@ -167,12 +167,13 @@ def make(path, items):
             stream.write(payload)
 # W,F,A,W is the red window: a cut after A must check the promise even if
 # the following write damages it before a delayed trace-size sample.
-items = [(b'W', 0, b'x'), (b'F', 0, b''), (b'A', 1, b'f:/doc0'),
-         (b'A', 2, b'd:/'), (b'W', 1, b'y')]
-items += [(b'A', i, path) for i, path in enumerate((b'd:/', b'd:/sub', b'd:/', b'f:/doc1', b'd:/'), 3)]
+items = [(b'W', 0, b'x'), (b'F', 0, b''), (b'A', 1, b'f#1:/doc0'),
+         (b'A', 2, b'd#2:/'), (b'W', 1, b'y')]
+items += [(b'A', i, path) for i, path in enumerate((b'd#3:/', b'f#1:/doc0', b'd#4:/sub',
+                                                    b'd#5:/', b'f#6:/doc0', b'd#7:/'), 3)]
 make(synthetic, items)
 entries = load('crash_log', log).records(synthetic)
-assert [c['prefix'] for c in oracle.boundaries(entries, checks, synthetic)] == [4, 6, 8, 10]
+assert [c['prefix'] for c in oracle.boundaries(entries, checks, synthetic)] == [4, 6, 9, 11]
 for cut in (4, 5):
     try:
         oracle.require_saved(cut, checks, lambda name: None, lambda name: False)
@@ -180,7 +181,7 @@ for cut in (4, 5):
         pass
     else:
         raise AssertionError('post-ack cut %d with missing saved content was accepted' % cut)
-for suffix, bad_items in (('missing', items[:-1]), ('extra', items + [(b'A', 8, b'd:/')])):
+for suffix, bad_items in (('missing', items[:-1]), ('extra', items + [(b'A', 9, b'd#8:/')])):
     bad_path = os.path.join(os.path.dirname(synthetic), 'ack-' + suffix + '.trace')
     make(bad_path, bad_items)
     try: oracle.boundaries(load('crash_log_again', log).records(bad_path), checks, bad_path)
@@ -200,7 +201,9 @@ class Result:
     stdout = b''
 e.run = lambda *args, **kwargs: Result()
 actual_read = e.read_file
-checks = [{'prefix': i, 'files': {'doc0': 'saved', 'doc1': 'second'}} for i in (1, 2, 3, 4)]
+checks = [{'prefix': i, 'files': {'doc0': 'saved', 'doc1': 'second'}} for i in (2, 4, 6, 12)]
+checks[0]['data_prefix'] = 1
+checks[3]['data_prefix'] = 10
 def case(prefix, files, directory=True, passes=True):
     e.read_file = lambda image, name, scratch: files.get(name)
     e.is_dir = lambda image, name: directory
@@ -212,16 +215,28 @@ def case(prefix, files, directory=True, passes=True):
     else:
         if not passes:
             raise AssertionError('bad saved state accepted: %r %r' % (prefix, files))
-case(1, {'doc0': 'saved'})
-case(2, {'doc0': 'saved'})
-case(2, {'sub/doc0': 'saved'})
-case(2, {}, passes=False)
-case(2, {'doc0': 'saved', 'sub/doc0': 'saved'}, passes=False)
-case(2, {'doc0': 'saved'}, directory=False, passes=False)
-case(3, {'sub/doc0': 'saved'})
-case(3, {'doc0': 'saved'}, passes=False)
-case(4, {'sub/doc0': 'saved', 'doc1': 'second'})
-case(4, {'sub/doc0': 'saved'}, passes=False)
+case(2, {'doc0': 'saved'}, directory=False)
+case(4, {'doc0': 'saved'})
+case(5, {'doc0': 'saved'})
+case(5, {'sub/doc0': 'saved'})
+case(5, {}, passes=False)
+case(5, {'doc0': 'saved', 'sub/doc0': 'saved'}, passes=False)
+case(4, {'doc0': 'saved'}, directory=False, passes=False)
+case(6, {'sub/doc0': 'saved'})
+case(6, {'doc0': 'saved'}, passes=False)
+case(6, {'doc0': 'new-or-partial', 'sub/doc0': 'saved'}, passes=False)
+case(6, {'sub/doc0': 'saved', 'doc1': 'second'}, passes=False)
+case(7, {'doc0': 'new-or-partial', 'sub/doc0': 'saved'})
+case(7, {'sub/doc0': 'saved', 'doc1': 'second'}, passes=False)
+case(10, {'doc0': 'new-or-partial', 'sub/doc0': 'saved'}, passes=False)
+case(10, {'doc0': 'second', 'sub/doc0': 'saved'})
+case(10, {'sub/doc0': 'saved', 'doc1': 'second'}, passes=False)
+case(11, {'sub/doc0': 'saved', 'doc1': 'second'})
+case(11, {'sub/doc0': 'saved', 'doc1': 'wrong'}, passes=False)
+case(11, {'doc0': 'second', 'sub/doc0': 'saved', 'doc1': 'second'}, passes=False)
+case(12, {'sub/doc0': 'saved', 'doc1': 'second'})
+case(12, {'doc0': 'new-or-partial', 'sub/doc0': 'saved', 'doc1': 'second'}, passes=False)
+case(12, {'sub/doc0': 'saved'}, passes=False)
 e.read_file = lambda image, name, scratch: (_ for _ in ()).throw(RuntimeError('read failed'))
 try:
     e.check_one('unused', sys.argv[2], 0, checks)
@@ -286,7 +301,19 @@ with open(trace, 'rb') as f:
         assert len(payload) == size
 assert [x[0] for x in records] == [b'W', b'W', b'D', b'A', b'F', b'A'], records
 assert [x[1] for x in records if x[0] == b'A'] == [1, 2], records
-assert [x[3] for x in records if x[0] == b'A'] == [b'f:/doc0', b'd:/'], records
+assert [x[3] for x in records if x[0] == b'A'] == [b'f#1:/doc0', b'd#2:/'], records
+import importlib.util
+spec = importlib.util.spec_from_file_location('ack_identity_log', driver)
+log = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(log)
+for malformed in (b'f:/doc0', b'f#0:/doc0', b'f#01:/doc0',
+                  b'f#18446744073709551616:/doc0', b'f#1:doc0', b'f#1:/doc\0'):
+    try:
+        log.ack_identity(malformed)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('malformed open token accepted: %r' % malformed)
 base = os.path.join(root, 'fresh-image')
 for prefix in range(7):
     out = os.path.join(root, 'ack-copy-%d' % prefix)
@@ -368,23 +395,24 @@ def load(name, path):
 log = load('crash_identity_log', sys.argv[1])
 oracle = load('crash_identity_oracle', sys.argv[2])
 root = sys.argv[3]
-expected = (b'f:/doc0', b'd:/', b'd:/', b'd:/sub', b'd:/', b'f:/doc1', b'd:/')
+expected = (b'f#1:/doc0', b'd#2:/', b'd#3:/', b'f#1:/doc0',
+            b'd#4:/sub', b'd#5:/', b'f#6:/doc0', b'd#7:/')
 def make(path, identities):
     with open(path, 'wb') as stream:
         for kind, off, data in [(b'W', 0, b'x'), (b'F', 0, b''),
                                 (b'A', 1, identities[0]), (b'A', 2, identities[1]),
                                 (b'W', 1, b'y')] + [
-                                    (b'A', ordinal, identities[ordinal - 1]) for ordinal in range(3, 8)]:
+                                    (b'A', ordinal, identities[ordinal - 1]) for ordinal in range(3, 9)]:
             stream.write(struct.pack('<4sB3xqQ', b'LFS1', ord(kind), off, len(data)))
             stream.write(data)
 checks = [{'label': label, 'ack_ordinal': ordinal, 'files': {}}
           for label, ordinal in zip(('doc0 saved', 'sub created', 'doc0 renamed and saved', 'doc1 saved'),
-                                    (2, 3, 5, 7))]
+                                    (2, 3, 6, 8))]
 good = os.path.join(root, 'identity-good.trace')
 make(good, expected)
-assert [c['prefix'] for c in oracle.boundaries(log.records(good), checks, good)] == [4, 6, 8, 10]
+assert [c['prefix'] for c in oracle.boundaries(log.records(good), checks, good)] == [4, 6, 9, 11]
 shifted = list(expected)
-shifted[2] = b'd:/unrelated'
+shifted[2] = b'd#3:/unrelated'
 bad = os.path.join(root, 'identity-shifted.trace')
 make(bad, shifted)
 try:
@@ -392,7 +420,30 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError('seven ordered A records hid an unrelated callback')
+    raise AssertionError('eight ordered A records hid an unrelated callback')
+for suffix, index, value in (('renamed-handle', 3, b'f#9:/doc0'),
+                             ('new-file-reused-handle', 6, b'f#1:/doc0')):
+    wrong = list(expected)
+    wrong[index] = value
+    path = os.path.join(root, 'identity-' + suffix + '.trace')
+    make(path, wrong)
+    try:
+        oracle.boundaries(log.records(path), checks, path)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('wrong open-handle relationship accepted: ' + suffix)
+reused = list(expected)
+for index in (2, 4, 5, 7):
+    reused[index] = b'd#2:' + reused[index].split(b':', 1)[1]
+path = os.path.join(root, 'identity-reused-directories.trace')
+make(path, reused)
+try:
+    oracle.boundaries(log.records(path), checks, path)
+except ValueError:
+    pass
+else:
+    raise AssertionError('separate directory opens reused one token')
 PY
 r=$?
 if [ "$r" = 0 ]; then echo 'ok 15 - callback identity prevents ordinal replacement'; else echo 'not ok 15 - callback identity prevents ordinal replacement'; bad=1; fi
@@ -434,5 +485,49 @@ assert os.path.exists(fresh) and os.path.exists(trace)
 PY
 r=$?
 if [ "$r" = 0 ]; then echo 'ok 16 - failed ext4 cut keeps its raw replay image and prefix'; else echo 'not ok 16 - failed ext4 cut keeps its raw replay image and prefix'; bad=1; fi
-echo '1..16'
+truncate -s 64 "$W/renamed-open-image"
+LINUXFS_RECORD_IMAGE="$W/renamed-open-image" LINUXFS_RECORD_LOG="$W/renamed-open-trace" LD_PRELOAD="$W/recorder.so" \
+  "$W/fixture" "$W/renamed-open-image" "$W/other" "$W/renamed-open-moved" rename-recreate-acks || exit 1
+python3 -I - "$ROOT/tests/lib/crash-log.py" "$W/renamed-open-trace" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('crash_log_rename', sys.argv[1])
+log = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(log)
+with open(sys.argv[2], 'rb') as stream:
+    markers = []
+    for kind, _, size, at in log.records(sys.argv[2]):
+        if kind == b'A':
+            stream.seek(at)
+            markers.append(stream.read(size))
+assert len(markers) == 2 and markers[0] != markers[1], markers
+assert all(b'/doc0' in marker for marker in markers), markers
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 17 - rename and recreate keep distinct open-handle acknowledgments'; else echo 'not ok 17 - rename and recreate keep distinct open-handle acknowledgments'; bad=1; fi
+python3 -I - "$ROOT/tests/lib/crash-prefix-ext4.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('exact_markers', sys.argv[1])
+oracle = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(oracle)
+checks = [{'prefix': p, 'files': {'doc0': 'saved', 'doc1': 'second'}}
+          for p in (3, 5, 8, 16)]
+checks[0]['data_prefix'] = 1
+checks[3]['data_prefix'] = 14
+def bad(prefix, files, sub=False):
+    try:
+        oracle.require_saved(prefix, checks, lambda name: files.get(name), lambda name: sub)
+    except RuntimeError:
+        return
+    raise AssertionError('impossible state accepted at exact marker %d: %r' % (prefix, files))
+bad(1, {'doc0': 'wrong'})  # A1: fsynced file's surviving bytes
+bad(0, {'doc0': 'partial'}, sub=True)  # before A1: sub not yet created
+bad(2, {'doc0': 'wrong'})  # after A1, before A2: saved bytes remain
+bad(2, {'doc0': 'saved', 'sub/doc0': 'saved'})  # before A2: no moved name
+bad(3, {'doc0': 'saved'}, sub=True)  # A2: sub not yet created
+bad(5, {'sub/doc0': 'saved'}, sub=True)  # A3: rename not yet called
+bad(14, {'sub/doc0': 'saved', 'doc1': 'second'}, sub=True)  # A7: new rename not yet called
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 18 - exact fsync markers reject operations that have not happened'; else echo 'not ok 18 - exact fsync markers reject operations that have not happened'; bad=1; fi
+echo '1..18'
 exit "$bad"

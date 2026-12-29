@@ -4,8 +4,9 @@
 
 Records are LFS1, a kind byte (W, F, D, A), three zero bytes, signed 64-bit
 offset, unsigned 64-bit length, and the written bytes. An A marker's offset
-carries a consecutive ordinal starting at 1; its payload is f:/path or d:/path
-for the completed file or directory fsync callback.
+carries a consecutive ordinal starting at 1; its payload is f#OPEN_ID:/path
+or d#OPEN_ID:/path for the completed file or directory fsync callback.
+The path is where the handle opened; it can be stale after a rename.
 PREFIX counts whole records, from 0. Legacy W/F/D traces remain valid.
 The driver makes NEW_COPY exclusively from FRESH_IMAGE for each prefix. It will
 never open an existing copy for writing.
@@ -17,6 +18,22 @@ import sys
 
 HEADER = 24
 CHUNK = 1024 * 1024
+
+
+def ack_identity(data):
+    try:
+        label, path = data.split(b':', 1)
+        kind, token = label[:1], label[2:]
+        if label[1:2] != b'#' or kind not in (b'f', b'd') or not 1 <= len(token) <= 20 or \
+                token[:1] == b'0' or any(c < 48 or c > 57 for c in token) or \
+                not path.startswith(b'/') or len(path) >= 4096 or b'\0' in path:
+            raise ValueError
+        number = int(token)
+        if number > 2**64 - 1:
+            raise ValueError
+        return kind, number, path
+    except ValueError:
+        raise ValueError('invalid acknowledgment identity: %r' % data)
 
 
 def records(path):
@@ -32,7 +49,7 @@ def records(path):
             off, size = struct.unpack('<qQ', h[8:])
             if kind not in (b'W', b'F', b'D', b'A') or (kind == b'W' and (off < 0 or not size)) or \
                     (kind in (b'F', b'D') and (off or size)) or \
-                    (kind == b'A' and (off != ack_ordinal + 1 or not 3 <= size <= 4097)):
+                    (kind == b'A' and (off != ack_ordinal + 1 or not 5 <= size <= 4118)):
                 raise ValueError('invalid log record at %d' % (log.tell() - HEADER))
             if kind == b'A':
                 ack_ordinal = off
@@ -41,8 +58,10 @@ def records(path):
                 raise ValueError('incomplete write data at %d' % data)
             if kind == b'A':
                 identity = log.read(size)
-                if identity[:3] not in (b'f:/', b'd:/') or b'\0' in identity:
-                    raise ValueError('invalid acknowledgment identity at %d' % data)
+                try:
+                    ack_identity(identity)
+                except ValueError as error:
+                    raise ValueError('invalid acknowledgment identity at %d: %s' % (data, error))
             result.append((kind, off, size, data))
             log.seek(data + size)
     return result

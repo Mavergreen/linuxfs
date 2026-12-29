@@ -25,7 +25,7 @@ def driver():
 
 def boundaries(entries, checks, logpath):
     expected = [('doc0 saved', 2), ('sub created', 3),
-                ('doc0 renamed and saved', 5), ('doc1 saved', 7)]
+                ('doc0 renamed and saved', 6), ('doc1 saved', 8)]
     if [(c.get('label'), c.get('ack_ordinal')) for c in checks] != expected:
         raise ValueError('workload checkpoints do not name the expected fsync acknowledgments')
     markers = []
@@ -34,15 +34,26 @@ def boundaries(entries, checks, logpath):
             if kind == b'A':
                 trace.seek(data)
                 markers.append((index + 1, off, trace.read(size)))
-    if len(markers) != 7 or [off for _, off, _ in markers] != list(range(1, 8)):
-        raise ValueError('write log must contain exactly seven ordered fsync acknowledgments')
-    identities = [identity for _, _, identity in markers]
-    expected_identities = [b'f:/doc0', b'd:/', b'd:/', b'd:/sub', b'd:/', b'f:/doc1', b'd:/']
-    if identities != expected_identities:
-        raise ValueError('fsync callback identity differs from workload: %r' % identities)
+    if len(markers) != 8 or [off for _, off, _ in markers] != list(range(1, 9)):
+        raise ValueError('write log must contain exactly eight ordered fsync acknowledgments')
+    parse_identity = driver().ack_identity
+    identities = [parse_identity(identity) for _, _, identity in markers]
+    expected_identities = [(b'f', b'/doc0'), (b'd', b'/'), (b'd', b'/'),
+                           (b'f', b'/doc0'), (b'd', b'/sub'), (b'd', b'/'),
+                           (b'f', b'/doc0'), (b'd', b'/')]
+    if [(kind, path) for kind, _, path in identities] != expected_identities:
+        raise ValueError('fsync callback open-path provenance differs from workload: %r' % identities)
+    tokens = [identity[1] for identity in identities]
+    if tokens[0] != tokens[3] or len({tokens[i] for i in (0, 1, 2, 4, 5, 6, 7)}) != 7:
+        raise ValueError('fsync callbacks do not keep one token per workload open')
     prefixes = dict((ordinal, prefix) for prefix, ordinal, _ in markers)
     for check in checks:
         check['prefix'] = prefixes[check['ack_ordinal']]
+    checks[0]['data_prefix'] = prefixes[1]
+    checks[3]['data_prefix'] = prefixes[7]
+    if not checks[0]['data_prefix'] < checks[0]['prefix'] or \
+            not checks[2]['prefix'] < checks[3]['data_prefix'] < checks[3]['prefix']:
+        raise ValueError('file fsync is outside its expected directory checkpoint window')
     return checks
 
 
@@ -96,6 +107,11 @@ def check_one(image, scratch, prefix, checks):
 
 def require_saved(prefix, checks, read, directory):
     labels = [c['prefix'] for c in checks]
+    first_data_prefix = checks[0].get('data_prefix')
+    data_prefix = checks[3].get('data_prefix')
+    if not isinstance(first_data_prefix, int) or not first_data_prefix < labels[0] or \
+            not isinstance(data_prefix, int) or not labels[2] < data_prefix < labels[3]:
+        raise ValueError('missing or misplaced file data acknowledgment')
     stage = bisect.bisect_right(labels, prefix) - 1
     # Probe every workload name even before its durability checkpoint. A
     # transient name may be absent, but an I/O error is never an absence.
@@ -103,19 +119,48 @@ def require_saved(prefix, checks, read, directory):
     moved = read('sub/doc0')
     doc1 = read('doc1')
     sub = directory('sub')
+    if prefix < data_prefix and doc1 is not None:
+        raise RuntimeError('prefix %d: new file appears before its fsync and rename' % prefix)
+    doc0 = checks[0]['files']['doc0']
+    # spec: crash-workload.py -- A1..A2 file bytes (name optional); A2 old
+    # name; A3 sub exists before rename; A4 same file handle after rename;
+    # A5 sub sync; A6 old name gone; A7 new file bytes (name optional);
+    # A8 new name. Later prefixes may include operations after each marker.
+    if prefix < labels[0]:
+        if moved is not None or sub:
+            raise RuntimeError('prefix %d: sub appears before mkdir' % prefix)
+        if prefix >= first_data_prefix and old is not None and old != doc0:
+            raise RuntimeError('prefix %d: first fsynced file has wrong bytes' % prefix)
     if stage < 0:
         return
-    doc0 = checks[0]['files']['doc0']
     if stage >= 1 and not sub:
         raise RuntimeError('prefix %d: fsynced sub directory is absent' % prefix)
     if stage == 0:
+        if prefix == labels[0] and sub:
+            raise RuntimeError('prefix %d: sub exists before mkdir' % prefix)
         if old != doc0 or moved is not None:
             raise RuntimeError('prefix %d: saved doc0 is absent or changed: old=%s moved=%s' %
                                (prefix, old, moved))
     elif stage == 1:
+        if prefix == labels[1] and (old != doc0 or moved is not None):
+            raise RuntimeError('prefix %d: rename appears before its call' % prefix)
         if (old, moved) not in ((doc0, None), (None, doc0)):
             raise RuntimeError('prefix %d: rename left neither or both names: old=%s moved=%s' %
                                (prefix, old, moved))
+    elif stage == 2:
+        if moved != doc0:
+            raise RuntimeError('prefix %d: saved rename is absent or changed: moved=%s' %
+                               (prefix, moved))
+        if prefix == labels[2] and old is not None:
+            raise RuntimeError('prefix %d: old name exists at the acknowledged rename checkpoint' % prefix)
+        if prefix >= data_prefix:
+            new_data = checks[3]['files']['doc1']
+            if prefix == data_prefix and doc1 is not None:
+                raise RuntimeError('prefix %d: new name appears before its rename' % prefix)
+            if old is not None and doc1 is not None:
+                raise RuntimeError('prefix %d: new file has two names during one rename' % prefix)
+            if (old is not None and old != new_data) or (doc1 is not None and doc1 != new_data):
+                raise RuntimeError('prefix %d: surviving fsynced new file has wrong content' % prefix)
     elif old is not None or moved != doc0:
         raise RuntimeError('prefix %d: saved rename is absent or changed: old=%s moved=%s' %
                            (prefix, old, moved))

@@ -19,10 +19,12 @@ static int pinned;
 static dev_t image_dev;
 static ino_t image_ino;
 static uint64_t ack_ordinal;
+static uint64_t handle_ordinal;
 static pid_t recorder_pid;
 struct handle {
 	struct handle *next;
 	unsigned long long value;
+	uint64_t open_id;
 	size_t length;
 	char kind;
 	char path[];
@@ -172,6 +174,9 @@ void linuxfs_record_handle(char kind, unsigned long long value, const char *path
 	pthread_mutex_lock(&guard);
 	if (find_handle(kind, value))
 		fatal();
+	if (handle_ordinal == UINT64_MAX)
+		fatal();
+	h->open_id = ++handle_ordinal;
 	h->next = handles;
 	handles = h;
 	pthread_mutex_unlock(&guard);
@@ -199,23 +204,28 @@ void linuxfs_record_release(char kind, unsigned long long value)
  * flushes. This process-local recorder does not support cross-process order. */
 void linuxfs_record_ack(char kind, unsigned long long value)
 {
-	char prefix[2] = { kind, ':' };
+	char prefix[32];
 	struct iovec parts[2];
 	struct handle *h;
+	int length;
 	if (getpid() != recorder_pid)
 		fatal();
 	pthread_mutex_lock(&guard);
 	h = find_handle(kind, value);
 	if (!h)
 		fatal();
+	length = snprintf(prefix, sizeof(prefix), "%c#%llu:", kind,
+	                  (unsigned long long)h->open_id);
+	if (length <= 0 || (size_t)length >= sizeof(prefix))
+		fatal();
 	parts[0].iov_base = prefix;
-	parts[0].iov_len = sizeof(prefix);
+	parts[0].iov_len = (size_t)length;
 	parts[1].iov_base = h->path;
 	parts[1].iov_len = h->length;
 	if (ack_ordinal == INT64_MAX)
 		fatal();
 	++ack_ordinal;
-	record('A', (off_t)ack_ordinal, sizeof(prefix) + h->length, parts, 2);
+	record('A', (off_t)ack_ordinal, (size_t)length + h->length, parts, 2);
 	pthread_mutex_unlock(&guard);
 }
 

@@ -39,28 +39,33 @@ def main(mount, trace, output, seed):
         f.write(doc0)
         f.flush()
         os.fsync(f.fileno())
-    sync_dir(mount)
-    state['doc0'] = doc0
-    checkpoint('doc0 saved', 2)
+        sync_dir(mount)
+        state['doc0'] = doc0
+        checkpoint('doc0 saved', 2)
 
-    os.mkdir(os.path.join(mount, 'sub'))
-    sync_dir(mount)
-    checkpoint('sub created', 3)
+        os.mkdir(os.path.join(mount, 'sub'))
+        sync_dir(mount)
+        checkpoint('sub created', 3)
 
-    os.rename(os.path.join(mount, 'doc0'), os.path.join(mount, 'sub', 'doc0'))
-    sync_dir(os.path.join(mount, 'sub'))
-    sync_dir(mount)
-    state['sub/doc0'] = state.pop('doc0')
-    checkpoint('doc0 renamed and saved', 5)
-
-    doc1 = content()
-    with open(os.path.join(mount, 'doc1'), 'wb') as f:
-        f.write(doc1)
-        f.flush()
+        os.rename(os.path.join(mount, 'doc0'), os.path.join(mount, 'sub', 'doc0'))
+        # The same open handle must still identify doc0 after its path moves.
         os.fsync(f.fileno())
-    sync_dir(mount)
-    state['doc1'] = doc1
-    checkpoint('doc1 saved', 7)
+        sync_dir(os.path.join(mount, 'sub'))
+        sync_dir(mount)
+        state['sub/doc0'] = state.pop('doc0')
+        checkpoint('doc0 renamed and saved', 6)
+
+        # Recreate the old name while the renamed file is still open. Both
+        # files opened as /doc0, so their fsyncs need distinct open tokens.
+        doc1 = content()
+        with open(os.path.join(mount, 'doc0'), 'wb') as new_doc:
+            new_doc.write(doc1)
+            new_doc.flush()
+            os.fsync(new_doc.fileno())
+        os.rename(os.path.join(mount, 'doc0'), os.path.join(mount, 'doc1'))
+        sync_dir(mount)
+        state['doc1'] = doc1
+        checkpoint('doc1 saved', 8)
 
     with open(output, 'x') as f:
         json.dump({'seed': seed, 'checkpoints': checkpoints}, f, sort_keys=True)

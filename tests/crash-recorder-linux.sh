@@ -103,7 +103,7 @@ import json, sys
 with open(sys.argv[1]) as f:
     checks = json.load(f)['checkpoints']
 ordinals = [c['ack_ordinal'] for c in checks]
-if ordinals != [2, 3, 5, 7]:
+if ordinals != [2, 3, 6, 8]:
     raise SystemExit('invalid crash workload acknowledgments: %r' % ordinals)
 PY
 after=$(flush_count) || exit 1

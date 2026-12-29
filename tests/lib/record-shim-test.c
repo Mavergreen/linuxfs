@@ -20,7 +20,8 @@ int main(int argc, char **argv)
 		(void)pwrite(atoi(argv[2]), "x", 1, 0);
 		return 0;
 	}
-	if (argc == 5 && strcmp(argv[4], "acks") == 0) {
+	if (argc == 5 && (strcmp(argv[4], "acks") == 0 ||
+	                  strcmp(argv[4], "rename-recreate-acks") == 0)) {
 		ack = dlsym(RTLD_DEFAULT, "linuxfs_record_ack");
 		bind = dlsym(RTLD_DEFAULT, "linuxfs_record_handle");
 		unbind = dlsym(RTLD_DEFAULT, "linuxfs_record_release");
@@ -34,6 +35,19 @@ int main(int argc, char **argv)
 		return 2;
 	if ((argc != 3 && argc != 4 && argc != 5) || (image = open(argv[1], O_RDWR)) < 0 || (other = open(argv[2], O_RDWR)) < 0)
 		return 2;
+	if (argc == 5 && strcmp(argv[4], "rename-recreate-acks") == 0) {
+		int replacement;
+		bind('f', (unsigned long long)image, "/doc0");
+		if (rename(argv[1], argv[3]) ||
+		    (replacement = open(argv[1], O_RDWR | O_CREAT | O_EXCL, 0600)) < 0)
+			return 1;
+		bind('f', (unsigned long long)replacement, "/doc0");
+		ack('f', (unsigned long long)image);
+		ack('f', (unsigned long long)replacement);
+		unbind('f', (unsigned long long)replacement);
+		unbind('f', (unsigned long long)image);
+		return close(image) || close(replacement) || close(other);
+	}
 	if (ack) {
 		bind('f', (unsigned long long)image, "/doc0");
 		bind('d', 42, "/");
