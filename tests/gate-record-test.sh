@@ -294,9 +294,9 @@ sed -n '/^ *suites) /p' "$ROOT/.github/workflows/on-mavericks.yml" | grep 'run-r
 whole 1; [ $? = 1 ] && grep -q '^FAIL tests/a-test.sh' "$T/out" && grep -q '^PASS tests/q-test.sh' "$T/out"; ok $? "one that fails fails the job, and the rest still run"
 whole 77; [ $? = 1 ] && grep -q '^FAIL tests/a-test.sh' "$T/out"; ok $? "and so does one that skips itself"
 
-verify() { "$PY" "$ROOT/tests/lib/suite.py" verify --record "$T/gate-record.json" --sha "${1:-$S}" --shipyard "${2:-1.0.5}" > "$T/out" 2>&1; }
+verify() { "$PY" "$ROOT/tests/lib/suite.py" verify --record "$T/gate-record.json" --sha "${1:-$S}" --shipyard "${2:-1.0.5}" --macfuse "${3:-5.5.0-m.1}" > "$T/out" 2>&1; }
 no() { [ "$1" = 1 ] && grep -q -- "$2" "$T/out"; _ok=$?; ok $_ok "$3"; [ $_ok = 0 ] || sed "s/^/#   exit $1: /" "$T/out"; }
-verify_release() { "$PY" "$ROOT/tests/lib/suite.py" verify --record "$T/gate-record.json" --sha "$S" --shipyard 1.0.5 --tier push --tier gate > "$T/out" 2>&1; }
+verify_release() { "$PY" "$ROOT/tests/lib/suite.py" verify --record "$T/gate-record.json" --sha "$S" --shipyard 1.0.5 --macfuse 5.5.0-m.1 --tier push --tier gate > "$T/out" 2>&1; }
 green; record; verify_release; no $? 'missing gate tier' "a push-only record cannot release"
 "$PY" - "$T/gate-record.json" <<'PY'
 import json, sys
@@ -309,6 +309,7 @@ verify_release; ok $? "a complete record of both tiers can release"
 green; record; verify; ok $? "publishing goes on with a passed record of this commit"
 verify fedcba9876543210fedcba9876543210fedcba98; no $? 'is for commit 01234567' "but not with one of another commit"
 verify "" 1.0.6; no $? 'shipyard 1.0.5' "nor of another shipyard"
+verify "" "" 5.5.0-m.2; no $? 'macFUSE 5.5.0-m.1' "nor of another macFUSE pin"
 rm -f "${T:?}/gate-record.json"; verify; no $? 'no gate record' "nor with none"
 echo '{' > "$T/gate-record.json"; verify; no $? 'cannot read' "nor with one it cannot read"
 a_says 1 'not ok 1 - x'; record; verify; no $? '^  tests/a-test.sh (build): exit 1' "nor with one that was refused, whose reasons it repeats"
