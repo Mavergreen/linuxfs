@@ -120,5 +120,100 @@ else
   echo 'not ok 5 - moving an open image path cannot silently stop the trace'
   bad=1
 fi
-echo '1..5'
+for n in 1 2 3; do
+  mkdir "$W/workload-$n"
+  : > "$W/workload-$n.trace"
+done
+python3 -I "$ROOT/tests/lib/crash-workload.py" "$W/workload-1" "$W/workload-1.trace" "$W/workload-1.json" 17 || exit 1
+python3 -I "$ROOT/tests/lib/crash-workload.py" "$W/workload-2" "$W/workload-2.trace" "$W/workload-2.json" 17 || exit 1
+python3 -I "$ROOT/tests/lib/crash-workload.py" "$W/workload-3" "$W/workload-3.trace" "$W/workload-3.json" 18 || exit 1
+python3 -I - "$W" <<'PY'
+import hashlib, json, os, sys
+root = sys.argv[1]
+def read(n):
+    with open(os.path.join(root, 'workload-%d.json' % n)) as f:
+        return json.load(f)
+a, b, c = read(1), read(2), read(3)
+assert a == b
+assert [x['files'] for x in a['checkpoints']] != [x['files'] for x in c['checkpoints']]
+checks = a['checkpoints']
+assert [c['label'] for c in checks] == [
+    'doc0 saved', 'sub created', 'doc0 renamed and saved', 'doc1 saved']
+assert [sorted(c['files']) for c in checks] == [
+    ['doc0'], ['doc0'], ['sub/doc0'], ['doc1', 'sub/doc0']]
+assert [c['record_bytes'] for c in checks] == [0] * 4
+for name, digest in checks[-1]['files'].items():
+    with open(os.path.join(root, 'workload-1', name), 'rb') as f:
+        assert hashlib.sha256(f.read()).hexdigest() == digest, name
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 6 - seeded workload records each fsynced name and content'; else echo 'not ok 6 - seeded workload records each fsynced name and content'; bad=1; fi
+python3 -I - "$ROOT/tests/lib/crash-log.py" "$ROOT/tests/lib/crash-prefix-ext4.py" "$W/trace" <<'PY'
+import importlib.util, sys
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    obj = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(obj)
+    return obj
+log, engine, trace = sys.argv[1:]
+entries = load('crash_log', log).records(trace)
+ends = [data + size for _, _, size, data in entries]
+checks = [{'record_bytes': x} for x in (0, ends[0], ends[-1])]
+assert [c['prefix'] for c in load('crash_engine', engine).boundaries(entries, checks)] == [0, 1, len(entries)]
+try:
+    load('crash_engine_again', engine).boundaries(entries, [{'record_bytes': ends[0] - 1}])
+except ValueError:
+    pass
+else:
+    raise AssertionError('a marker inside a write record was accepted')
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 7 - checkpoints name only whole write-log record boundaries'; else echo 'not ok 7 - checkpoints name only whole write-log record boundaries'; bad=1; fi
+python3 -I - "$ROOT/tests/lib/crash-prefix-ext4.py" "$W" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location('engine', sys.argv[1])
+e = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(e)
+class Result:
+    returncode = 0
+    stdout = b''
+e.run = lambda *args, **kwargs: Result()
+actual_read = e.read_file
+checks = [{'prefix': i, 'files': {'doc0': 'saved', 'doc1': 'second'}} for i in (1, 2, 3, 4)]
+def case(prefix, files, directory=True, passes=True):
+    e.read_file = lambda image, name, scratch: files.get(name)
+    e.is_dir = lambda image, name: directory
+    try:
+        e.check_one('unused', sys.argv[2], prefix, checks)
+    except RuntimeError:
+        if passes:
+            raise
+    else:
+        if not passes:
+            raise AssertionError('bad saved state accepted: %r %r' % (prefix, files))
+case(1, {'doc0': 'saved'})
+case(2, {'doc0': 'saved'})
+case(2, {'sub/doc0': 'saved'})
+case(2, {}, passes=False)
+case(2, {'doc0': 'saved', 'sub/doc0': 'saved'}, passes=False)
+case(2, {'doc0': 'saved'}, directory=False, passes=False)
+case(3, {'sub/doc0': 'saved'})
+case(3, {'doc0': 'saved'}, passes=False)
+case(4, {'sub/doc0': 'saved', 'doc1': 'second'})
+case(4, {'sub/doc0': 'saved'}, passes=False)
+class Failed:
+    returncode = 1
+    stdout = b'reader failed'
+e.run = lambda *args, **kwargs: Failed()
+e.read_file = actual_read
+try:
+    e.read_file('unused', 'doc0', sys.argv[2])
+except RuntimeError:
+    pass
+else:
+    raise AssertionError('reader failure was accepted as an absent file')
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 8 - missing, double and unreadable saved names are rejected'; else echo 'not ok 8 - missing, double and unreadable saved names are rejected'; bad=1; fi
+echo '1..8'
 exit "$bad"

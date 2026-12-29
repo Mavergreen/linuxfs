@@ -65,18 +65,14 @@ LINUXFS_RECORD_IMAGE="$W/live.img" LINUXFS_RECORD_LOG="$W/trace" \
 pid=$!
 fuse_up "$M" "$pid" || { cat "$W/daemon.log"; exit 1; }
 before=$(flush_count) || exit 1
-python3 -I - "$M" <<'PY' || exit 1
-import os, sys
-root = sys.argv[1]
-with open(os.path.join(root, 'saved'), 'wb') as f:
-    f.write(b'crash-recorder real image test\n' * 1024)
-    f.flush()
-    os.fsync(f.fileno())
-fd = os.open(root, os.O_RDONLY)
-try:
-    os.fsync(fd)
-finally:
-    os.close(fd)
+python3 -I "$ROOT/tests/lib/crash-workload.py" "$M" "$W/trace" "$W/checkpoints.json" 17 || exit 1
+python3 -I - "$W/checkpoints.json" "$W/trace" <<'PY' || exit 1
+import json, os, sys
+with open(sys.argv[1]) as f:
+    checks = json.load(f)['checkpoints']
+offsets = [c['record_bytes'] for c in checks]
+if len(offsets) != 4 or offsets != sorted(offsets) or offsets[0] <= 0 or offsets[-1] > os.path.getsize(sys.argv[2]):
+    raise SystemExit('invalid crash workload checkpoints: %r' % offsets)
 PY
 after=$(flush_count) || exit 1
 echo "# before fsync: $before flush records; after file and directory fsync: $after"
@@ -96,4 +92,11 @@ count=$(python3 -I "$ROOT/tests/lib/crash-log.py" summary "$W/trace" | python3 -
 python3 -I "$ROOT/tests/lib/crash-log.py" apply "$W/trace" "$W/fresh.img" "$W/replayed.img" "$count" || exit 1
 cmp "$W/live.img" "$W/replayed.img" || exit 1
 echo 'ok 2 - replaying every record reconstructs the actual disk image'
-echo '1..2'
+if [ -n "${CRASH_PREFIX_COUNT:-}" ]; then
+  python3 -I "$ROOT/tests/lib/crash-prefix-ext4.py" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" --limit "$CRASH_PREFIX_COUNT" || exit 1
+  echo 'ok 3 - focused crash prefixes pass the independent ext4 oracle'
+else
+  python3 -I "$ROOT/tests/lib/crash-prefix-ext4.py" "$W/fresh.img" "$W/trace" "$W/checkpoints.json" || exit 1
+  echo 'ok 3 - every recorded crash prefix passes the independent ext4 oracle'
+fi
+echo '1..3'

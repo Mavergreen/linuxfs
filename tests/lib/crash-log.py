@@ -93,7 +93,8 @@ def main(argv):
     if len(argv) == 3 and argv[1] == 'summary':
         entries = records(argv[2])
         print(json.dumps(dict(records=len(entries), writes=sum(k == b'W' for k, _, _, _ in entries),
-                              flushes=sum(k in (b'F', b'D') for k, _, _, _ in entries))))
+                              flushes=sum(k in (b'F', b'D') for k, _, _, _ in entries),
+                              bytes=(entries[-1][3] + entries[-1][2] if entries else 0))))
         return 0
     if len(argv) == 6 and argv[1] == 'apply':
         entries = records(argv[2])
