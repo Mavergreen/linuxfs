@@ -272,9 +272,26 @@ jobs:
     with: { artifact: linuxfs }
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
+  # The in-repo filesystem suite must establish an exact-commit release-tier record
+  # before another package can publish. Replace this temporary hold with that
+  # record's verification only after suite items 1-25 are complete.
+  suite-prerequisite:
+    name: The in-repo filesystem suite is complete
+    needs: [version-check]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          PUBLISH: ${{ needs.version-check.outputs.publish }}
+        run: |
+          if [ "$PUBLISH" = yes ]; then
+            echo '::error::Filesystem suite items 1-25 are incomplete; publication is held.'
+            exit 1
+          fi
+          echo 'This run does not publish a release.'
+
   publish:
-    needs: [version-check, build, on-mavericks, scan]
-    if: needs.version-check.outputs.publish == 'yes'
+    needs: [version-check, build, on-mavericks, scan, suite-prerequisite]
+    if: needs.version-check.outputs.publish == 'yes' && needs.suite-prerequisite.result == 'success'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
     with:
@@ -284,8 +301,8 @@ jobs:
       artifact: linuxfs
 
   retry:
-    needs: [version-check, build, publish]
-    if: always() && (needs.publish.result == 'failure' || (needs.publish.result == 'skipped' && needs.version-check.outputs.publish == 'yes'))
+    needs: [version-check, build, suite-prerequisite, publish]
+    if: always() && needs.suite-prerequisite.result == 'success' && (needs.publish.result == 'failure' || (needs.publish.result == 'skipped' && needs.version-check.outputs.publish == 'yes'))
     permissions: { contents: read, actions: write }
     uses: Mavergreen/shipyard/.github/workflows/retry-release.yml@v1
     with: { version: "${{ needs.build.outputs.version }}", publish-result: "${{ needs.publish.result }}", publishing: "${{ needs.version-check.outputs.publish }}" }
@@ -293,7 +310,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, build, on-mavericks, scan, publish, retry]
+    needs: [version-check, build, on-mavericks, scan, suite-prerequisite, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1
