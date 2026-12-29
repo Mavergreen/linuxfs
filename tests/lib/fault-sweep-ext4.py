@@ -3,6 +3,9 @@
 """Bounded Nth-call E3 sweep on ext4; requires Linux, root, /dev/fuse and loop mounts.
 
 FAULT_OPS and FAULT_NS narrow a diagnostic; defaults: read/write/flush, 1/2/3.
+FAULT_OPS=read FAULT_NS=all is a diagnostic of one measured no-fault preflight
+range, up to 64 read ordinals. It does not prove every possible call topology.
+The full E3 sweep remains open.
 Each failed trial keeps its image, fault log, workload outcome and reader logs.
 This is a focused E3 slice, not the eight-filesystem release sweep.
 """
@@ -25,7 +28,7 @@ ACTIONS = {'read': ('eio', 'EIO'), 'write': ('enospc', 'ENOSPC'),
            'flush': ('eio', 'EIO')}
 
 
-def run(args, timeout=30, log=None, env=None, acceptable=(0,)):
+def run(args, timeout=30, log=None, env=None, acceptable=(0,), return_code=False):
     result = subprocess.run([str(a) for a in args], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=timeout, env=env)
     if log is not None:
@@ -33,7 +36,7 @@ def run(args, timeout=30, log=None, env=None, acceptable=(0,)):
     if result.returncode not in acceptable:
         raise RuntimeError('%s exited %d: %s' %
                            (args[0], result.returncode, result.stdout[-400:].decode('utf-8', 'replace')))
-    return result.stdout
+    return (result.returncode, result.stdout) if return_code else result.stdout
 
 
 def digest(path):
@@ -44,12 +47,64 @@ def digest(path):
     return h.hexdigest()
 
 
-def required_manifests(evidence):
+def required_manifests(evidence, require_after=False):
     safe = evidence / 'safe.json'
     if not safe.is_file():
         raise ValueError('missing pre-fault survivor manifest safe.json')
     after = evidence / 'after.json'
+    if require_after and not after.is_file():
+        raise ValueError('missing fsynced post survivor manifest after.json')
     return [safe] + ([after] if after.is_file() else [])
+
+
+def post_succeeded(record):
+    return record.get('post') == {'stage': None, 'error': None, 'done': 4096}
+
+
+def workload_exit_error(code, record):
+    visible = record.get('visible_error')
+    if type(visible) is not bool:
+        return 'workload outcome has no boolean visible_error'
+    expected = 0 if visible else 1
+    if code != expected:
+        return 'workload exited %s while visible_error=%s requires exit %d' % (
+            code, visible, expected)
+    return None
+
+
+def no_fault_count(path, operation):
+    with open(path, 'rb') as stream:
+        lines = stream.readlines()
+    if not lines or not lines[-1].endswith(b'\n'):
+        raise ValueError('missing or incomplete all-N preflight fault log')
+    for ordinal, line in enumerate(lines, 1):
+        expected = ('%d %s NO_FAULT\n' % (ordinal, operation)).encode('ascii')
+        if line != expected:
+            raise ValueError('invalid all-N preflight call at ordinal %d: %r' %
+                             (ordinal, line))
+    if len(lines) > 64:
+        raise ValueError('all-N preflight reached %d calls, above the 64-call bound' % len(lines))
+    return len(lines)
+
+
+def validate_preflight(record, count, folder):
+    required_manifests(folder)
+    if not (folder / 'after.json').is_file():
+        raise ValueError('missing post-fault survivor manifest after.json')
+    target = record.get('target', {})
+    post = record.get('post', {})
+    calls = record.get('fault_calls', {})
+    if (record.get('operation') != 'read' or record.get('visible_error') is not False or
+            target.get('stage') is not None or target.get('error') is not None or
+            target.get('done') != 4096 or target.get('bytes_match') is not True or
+            not target.get('sha256') or target['sha256'] != target.get('expected_sha256') or
+            post.get('stage') is not None or post.get('error') is not None or
+            post.get('done') != 4096 or
+            record.get('followup') != [['open', 'ok', None], ['fsync', 'ok', None],
+                                       ['close', 'ok', None]] or
+            not (0 < calls.get('after_target', 0) <=
+                 calls.get('after_followup', -1) <= calls.get('after_post', -1) == count)):
+        raise RuntimeError('all-N preflight did not complete safely and account for every read')
 
 
 def mounted(path):
@@ -93,6 +148,9 @@ def recovered_read(record, detail, nth):
 
 
 def outcome_error(record, detail=None, nth=None):
+    post = record.get('post', {})
+    if post.get('error') is None and not post_succeeded(record):
+        return 'post operation reported incomplete success'
     target = record['target']
     if record['operation'] == 'read' and target['error'] is None and target.get('bytes_match') is not True:
         return 'target read returned wrong bytes: got %s, expected %s' % (
@@ -151,8 +209,8 @@ class Daemon:
             self.output.close()
 
 
-def native_check(image, point, folder, evidence):
-    manifests = required_manifests(evidence)
+def native_check(image, point, folder, evidence, require_after=False):
+    manifests = required_manifests(evidence, require_after=require_after)
     run(['e2fsck', '-E', 'journal_only', '-y', image], 30, folder / 'journal.log', acceptable=(0, 1))
     run(['e2fsck', '-fn', image], 30, folder / 'checker.log')
     before = digest(image)
@@ -167,6 +225,38 @@ def native_check(image, point, folder, evidence):
         raise RuntimeError('native read-only mount changed image')
 
 
+def discover_read_ordinals(work, baseline, fuse, native, prep):
+    folder = work / 'read-all-preflight'
+    folder.mkdir()
+    image = folder / 'image.img'
+    run(['cp', '--sparse=always', baseline, image])
+    run(['cp', prep / 'safe.json', folder / 'safe.json'])
+    fault_log = folder / 'fault.log'
+    arm = folder / 'arm'
+    extra = {'LINUXFS_FAULT_IMAGE': str(image), 'LINUXFS_FAULT_LOG': str(fault_log),
+             'LINUXFS_FAULT_ARM': str(arm), 'LINUXFS_FAULT_OP': 'read',
+             'LINUXFS_FAULT_N': '999999', 'LINUXFS_FAULT_ACTION': 'eio',
+             'LINUXFS_FAULT_DETAIL_LOG': str(folder / 'read-detail.log'),
+             'LD_PRELOAD': str(work / 'fault.so')}
+    daemon = Daemon(image, fuse, folder / 'daemon.log', extra)
+    try:
+        daemon.ready()
+        run([sys.executable, '-B', LIB / 'fault-workload.py', 'exercise', fuse,
+             arm, folder, 'read', fault_log, 999999], 30, folder / 'workload.log',
+            acceptable=(1,))
+    finally:
+        daemon.stop()
+    with open(folder / 'outcome.json') as stream:
+        record = json.load(stream)
+    count = no_fault_count(fault_log, 'read')
+    validate_preflight(record, count, folder)
+    run(['cp', '--sparse=always', image, folder / 'before-check.img'])
+    native_check(image, native, folder, folder)
+    image.unlink()
+    (folder / 'before-check.img').unlink()
+    return list(range(1, count + 1))
+
+
 def main():
     if os.uname().sysname != 'Linux' or os.geteuid() != 0 or not pathlib.Path('/dev/fuse').exists():
         print('fault-sweep-ext4: Linux root with /dev/fuse required', file=sys.stderr)
@@ -175,10 +265,15 @@ def main():
         print('fault-sweep-ext4: lklfuse missing: %s' % LKLFUSE, file=sys.stderr)
         return 2
     ops = os.environ.get('FAULT_OPS', 'read write flush').split()
-    ns = [int(item) for item in os.environ.get('FAULT_NS', '1 2 3').split()]
+    ns_text = os.environ.get('FAULT_NS', '1 2 3')
+    all_mode = ns_text.strip() == 'all'
+    ns = [] if all_mode else [int(item) for item in ns_text.split()]
     control = os.environ.get('FAULT_READ_CONTROL', '')
-    if not ops or set(ops) - set(ACTIONS) or not ns or any(n < 1 for n in ns):
+    if not ops or set(ops) - set(ACTIONS) or (not all_mode and
+            (not ns or any(n < 1 for n in ns))):
         raise ValueError('invalid FAULT_OPS or FAULT_NS')
+    if all_mode and (ops != ['read'] or control):
+        raise ValueError('FAULT_NS=all currently requires FAULT_OPS=read without a control')
     if control and (control not in ('sticky', 'poison') or ops != ['read']):
         raise ValueError('read control requires FAULT_OPS=read and sticky or poison')
     TMP.mkdir(parents=True, exist_ok=True)
@@ -210,7 +305,14 @@ def main():
         count = 1
         for operation in ops:
             action, result = ACTIONS[operation]
+            if all_mode:
+                ns = discover_read_ordinals(work, baseline, fuse, native, prep)
+                print('# diagnostic: read preflight observed %d calls; native survivors pass; '
+                      'other call topologies remain open' % len(ns),
+                      flush=True)
             for nth in ns:
+                if all_mode and shutil.disk_usage(work).free < 512 * 1024 * 1024:
+                    raise RuntimeError('less than 512 MiB free before all-N trial; prior cuts retained')
                 count += 1
                 folder = work / ('%s-%d' % (operation, nth))
                 folder.mkdir()
@@ -230,12 +332,16 @@ def main():
                     if control:
                         extra['LINUXFS_FAULT_READ_CONTROL'] = control
                 error = None
+                exercise_rc = None
+                post_ok = False
                 daemon = Daemon(image, fuse, folder / 'daemon.log', extra)
                 try:
                     daemon.ready()
-                    run([sys.executable, '-B', LIB / 'fault-workload.py',
-                         'exercise', fuse, arm, folder, operation, folder / 'fault.log', nth], 30,
-                        folder / 'workload.log')
+                    exercise_rc, _ = run([sys.executable, '-B', LIB / 'fault-workload.py',
+                                          'exercise', fuse, arm, folder, operation,
+                                          folder / 'fault.log', nth], 30,
+                                         folder / 'workload.log', acceptable=(0, 1),
+                                         return_code=True)
                 except (OSError, RuntimeError, subprocess.TimeoutExpired) as issue:
                     if not (folder / 'outcome.json').exists():
                         error = issue
@@ -248,13 +354,20 @@ def main():
                 if outcome.is_file():
                     try:
                         with open(outcome) as stream:
-                            verdict = outcome_error(json.load(stream),
+                            record = json.load(stream)
+                            post_ok = post_succeeded(record)
+                            verdict = outcome_error(record,
                                                     folder / 'read-detail.log' if operation == 'read' else None,
                                                     nth if operation == 'read' else None)
+                        status_verdict = workload_exit_error(exercise_rc, record)
+                        if status_verdict:
+                            error = RuntimeError((str(error) + '; ' if error else '') + status_verdict)
                         if verdict:
                             error = RuntimeError((str(error) + '; ' if error else '') + verdict)
                     except (OSError, ValueError, KeyError, TypeError) as issue:
                         error = RuntimeError('invalid workload outcome: %s' % issue)
+                else:
+                    error = error or RuntimeError('missing workload outcome.json')
                 try:
                     if control:
                         command = [sys.executable, '-B', LIB / 'fault-log.py', 'verify-control',
@@ -267,7 +380,7 @@ def main():
                     error = issue
                 try:
                     run(['cp', '--sparse=always', image, folder / 'before-check.img'])
-                    native_check(image, native, folder, folder)
+                    native_check(image, native, folder, folder, require_after=post_ok)
                 except (OSError, RuntimeError, subprocess.TimeoutExpired) as issue:
                     error = error or issue
                 if error:
@@ -282,6 +395,9 @@ def main():
                           flush=True)
                     if control:
                         print('# control evidence: %s' % folder, flush=True)
+                    elif all_mode:
+                        image.unlink()
+                        (folder / 'before-check.img').unlink()
                     else:
                         shutil.rmtree(folder)
         print('1..%d' % count)
@@ -295,7 +411,7 @@ def main():
             native.rmdir()
         if not mounted(fuse):
             fuse.rmdir()
-        if failed or not complete or control:
+        if failed or not complete or control or all_mode:
             print('# retained %s' % work, flush=True)
         else:
             shutil.rmtree(work)

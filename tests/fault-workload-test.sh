@@ -88,14 +88,15 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location('fault_sweep_outcome', sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+post = {'stage': None, 'error': None, 'done': 4096}
 wrong = {'operation': 'read', 'target': {'error': None, 'bytes_match': False,
-         'sha256': 'wrong', 'expected_sha256': 'expected'}, 'visible_error': True}
+         'sha256': 'wrong', 'expected_sha256': 'expected'}, 'post': post, 'visible_error': True}
 assert 'wrong bytes' in module.outcome_error(wrong)
 silent = {'operation': 'read', 'target': {'error': None, 'bytes_match': True},
-          'visible_error': False}
+          'post': post, 'visible_error': False}
 assert 'no injected error' in module.outcome_error(silent)
 good = {'operation': 'read', 'target': {'error': None, 'bytes_match': True},
-        'visible_error': True}
+        'post': post, 'visible_error': True}
 assert module.outcome_error(good) is None
 PY
 echo 'ok 7 - a successful read with wrong bytes is red even if a later error appears'
@@ -107,6 +108,7 @@ spec.loader.exec_module(module)
 out = pathlib.Path(sys.argv[2])
 record = {'operation': 'read', 'target': {'error': None, 'bytes_match': True,
           'done': 4096, 'sha256': 'correct', 'expected_sha256': 'correct'},
+          'post': {'stage': None, 'error': None, 'done': 4096},
           'visible_error': False, 'fault_calls': {'after_target': 4}}
 detail = out / 'read-detail.log'
 detail.write_text('1 read 8162304 1024 1024 0\n2 read 8210432 1024 1024 0\n'
@@ -123,4 +125,100 @@ detail.write_text('1 read 8162304 1024 1024 0\n2 read 8210432 1024 1024 0\n'
 assert module.outcome_error(record, detail, 3), 'unrelated read was accepted as retry'
 PY
 echo 'ok 8 - only correct bytes after an immediate same-span retry recover a read fault'
-echo '1..8'
+python3 -I - "$ROOT/tests/lib/fault-sweep-ext4.py" "$T/evidence" <<'PY'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location('fault_sweep_all', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+log = pathlib.Path(sys.argv[2]) / 'all-fault.log'
+log.write_text('1 read NO_FAULT\n2 read NO_FAULT\n3 read NO_FAULT\n')
+assert module.no_fault_count(log, 'read') == 3
+for invalid in ('', '1 read NO_FAULT\n3 read NO_FAULT\n',
+                '1 read NO_FAULT\n2 read EIO\n', '1 write NO_FAULT\n'):
+    log.write_text(invalid)
+    try:
+        module.no_fault_count(log, 'read')
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('invalid all-N preflight was accepted: %r' % invalid)
+PY
+echo 'ok 9 - all-N preflight requires a complete ordered no-fault trace'
+python3 -I - "$ROOT/tests/lib/fault-sweep-ext4.py" "$T/evidence" <<'PY'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location('fault_sweep_preflight', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+folder = pathlib.Path(sys.argv[2])
+(folder / 'safe.json').write_text('{}')
+record = {'operation': 'read', 'visible_error': False,
+          'target': {'stage': None, 'error': None, 'done': 4096,
+                     'sha256': 'same', 'expected_sha256': 'same', 'bytes_match': True},
+          'followup': [['open', 'ok', None], ['fsync', 'ok', None], ['close', 'ok', None]],
+          'post': {'stage': None, 'error': None, 'done': 4096},
+          'fault_calls': {'after_target': 1, 'after_followup': 1, 'after_post': 3}}
+module.validate_preflight(record, 3, folder)
+for change in ('missing-after', 'missing-followup', 'wrong-phase'):
+    changed = dict(record)
+    if change == 'missing-after':
+        (folder / 'after.json').rename(folder / 'saved-after.json')
+    elif change == 'missing-followup':
+        changed['followup'] = []
+    else:
+        changed['fault_calls'] = {'after_target': 4, 'after_followup': 4, 'after_post': 3}
+    try:
+        module.validate_preflight(changed, 3, folder)
+    except (ValueError, RuntimeError):
+        pass
+    else:
+        raise AssertionError('unsafe all-N preflight passed: ' + change)
+    if change == 'missing-after':
+        (folder / 'saved-after.json').rename(folder / 'after.json')
+PY
+echo 'ok 10 - all-N preflight refuses missing post survivor and incomplete phase evidence'
+python3 -I - "$ROOT/tests/lib/fault-log.py" "$T/evidence" <<'PY'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location('fault_log_unreached', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+log = pathlib.Path(sys.argv[2]) / 'all-unreached.log'
+log.write_text('1 read NO_FAULT\n2 read NO_FAULT\n3 read NO_FAULT\n')
+try:
+    module.verify(log, 'read', 4, 'EIO')
+except ValueError as error:
+    assert 'never reached' in str(error)
+else:
+    raise AssertionError('a selected N beyond the actual trial calls passed')
+PY
+echo 'ok 11 - observed-N diagnostic rejects a selected call not reached by its trial'
+python3 -I - "$ROOT/tests/lib/fault-sweep-ext4.py" "$T/evidence" <<'PY'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location('fault_sweep_post', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+folder = pathlib.Path(sys.argv[2])
+after = folder / 'after.json'
+after.rename(folder / 'saved-after.json')
+try:
+    module.required_manifests(folder, require_after=True)
+except ValueError as error:
+    assert 'after.json' in str(error)
+else:
+    raise AssertionError('a successful post write without its native manifest passed')
+(folder / 'saved-after.json').rename(after)
+assert [item.name for item in module.required_manifests(folder, require_after=True)] == ['safe.json', 'after.json']
+PY
+echo 'ok 12 - successful post write requires native after manifest'
+python3 -I - "$ROOT/tests/lib/fault-sweep-ext4.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('fault_sweep_exit_status', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+assert module.workload_exit_error(0, {'visible_error': True}) is None
+assert module.workload_exit_error(1, {'visible_error': False}) is None
+assert module.workload_exit_error(0, {'visible_error': False})
+assert module.workload_exit_error(1, {'visible_error': True})
+assert module.workload_exit_error(None, {'visible_error': False})
+PY
+echo 'ok 13 - workload exit status must agree with recorded visibility'
+echo '1..13'
