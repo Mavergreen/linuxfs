@@ -1,51 +1,70 @@
 diff --git a/tools/lkl/lklfuse.c b/tools/lkl/lklfuse.c
 --- a/tools/lkl/lklfuse.c
 +++ b/tools/lkl/lklfuse.c
-@@ -2298,15 +2298,24 @@
- 	return lklfuse_err(lkl_sys_close(fi->fh));
- }
+@@ -2083,2 +2083,8 @@
  
 +#ifdef __linux__
-+/* Test recorder hook. A normal lklfuse has no definition and does nothing. */
-+extern void linuxfs_record_ack(void) __attribute__((weak));
++extern void linuxfs_record_handle(char kind, unsigned long long handle, const char *path) __attribute__((weak));
++extern void linuxfs_record_release(char kind, unsigned long long handle) __attribute__((weak));
++extern void linuxfs_record_ack(char kind, unsigned long long handle) __attribute__((weak));
 +#endif
 +
- static int lklfuse_fsync(const char *path, int datasync,
- 		       struct fuse_file_info *fi)
+ static int lklfuse_open3(const char *path, bool create, mode_t mode,
+@@ -2154,2 +2160,6 @@
+ 	fi->fh = ret;
++#ifdef __linux__
++	if (linuxfs_record_handle)
++		linuxfs_record_handle('f', fi->fh, path);
++#endif
+ 
+@@ -2340,2 +2350,6 @@
+ 		return 0;
++#ifdef __linux__
++	if (linuxfs_record_release)
++		linuxfs_record_release('f', fi->fh);
++#endif
+ 	return lklfuse_err(lkl_sys_close(fi->fh));
+@@ -2346,8 +2360,11 @@
  {
 +	int ret;
  	if (lklfuse_volicon_fi(fi))
--		return 0;
+ 		return 0;
 -	if (datasync)
 -		return lklfuse_err(lkl_sys_fdatasync(fi->fh));
-+		ret = 0;
- 	else
+-	else
 -		return lklfuse_err(lkl_sys_fsync(fi->fh));
-+		ret = lklfuse_err(datasync ? lkl_sys_fdatasync(fi->fh) : lkl_sys_fsync(fi->fh));
++	ret = lklfuse_err(datasync ? lkl_sys_fdatasync(fi->fh) : lkl_sys_fsync(fi->fh));
 +#ifdef __linux__
 +	if (ret == 0 && linuxfs_record_ack)
-+		linuxfs_record_ack();
++		linuxfs_record_ack('f', fi->fh);
 +#endif
 +	return ret;
  }
+@@ -2454,2 +2471,6 @@
+ 	fi->fh = (uintptr_t)h;
++#ifdef __linux__
++	if (linuxfs_record_handle)
++		linuxfs_record_handle('d', fi->fh, path);
++#endif
  
- static int lklfuse_setxattr(const char *path, const char *name, const char *val,
-@@ -2583,11 +2592,13 @@
- 			  struct fuse_file_info *fi)
- {
+@@ -2618,2 +2639,6 @@
+ 
++#ifdef __linux__
++	if (linuxfs_record_release)
++		linuxfs_record_release('d', fi->fh);
++#endif
+ 	free(h->ents);
+@@ -2628,7 +2653,9 @@
  	int fd = ((struct lklfuse_dirh *)(uintptr_t)fi->fh)->fd;
--
++	int ret = lklfuse_err(datasync ? lkl_sys_fdatasync(fd) : lkl_sys_fsync(fd));
+ 
 -	if (datasync)
 -		return lklfuse_err(lkl_sys_fdatasync(fd));
 -	else
 -		return lklfuse_err(lkl_sys_fsync(fd));
-+	int ret = lklfuse_err(datasync ? lkl_sys_fdatasync(fd) : lkl_sys_fsync(fd));
-+
 +#ifdef __linux__
 +	if (ret == 0 && linuxfs_record_ack)
-+		linuxfs_record_ack();
++		linuxfs_record_ack('d', fi->fh);
 +#endif
 +	return ret;
  }
- 
- static int lklfuse_access(const char *path, int mode)

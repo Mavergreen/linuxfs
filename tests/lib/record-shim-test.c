@@ -13,14 +13,18 @@ int main(int argc, char **argv)
 {
 	int image, other;
 	struct iovec v[2] = { { (void *)"de", 2 }, { (void *)"fgh", 3 } };
-	void (*ack)(void) = NULL;
+	void (*ack)(char, unsigned long long) = NULL;
+	void (*bind)(char, unsigned long long, const char *) = NULL;
+	void (*unbind)(char, unsigned long long) = NULL;
 	if (argc == 3 && strcmp(argv[1], "exec-write") == 0) {
 		(void)pwrite(atoi(argv[2]), "x", 1, 0);
 		return 0;
 	}
 	if (argc == 5 && strcmp(argv[4], "acks") == 0) {
 		ack = dlsym(RTLD_DEFAULT, "linuxfs_record_ack");
-		if (!ack)
+		bind = dlsym(RTLD_DEFAULT, "linuxfs_record_handle");
+		unbind = dlsym(RTLD_DEFAULT, "linuxfs_record_release");
+		if (!ack || !bind || !unbind)
 			return 3;
 	}
 	if (argc == 5 && strcmp(argv[4], "fork") != 0 &&
@@ -30,6 +34,10 @@ int main(int argc, char **argv)
 		return 2;
 	if ((argc != 3 && argc != 4 && argc != 5) || (image = open(argv[1], O_RDWR)) < 0 || (other = open(argv[2], O_RDWR)) < 0)
 		return 2;
+	if (ack) {
+		bind('f', (unsigned long long)image, "/doc0");
+		bind('d', 42, "/");
+	}
 	if (argc == 5 && strcmp(argv[4], "fork-before-pin") == 0) {
 		int status;
 		pid_t child;
@@ -86,8 +94,12 @@ int main(int argc, char **argv)
 	    pwrite(other, "not-recorded", 12, 3) != 12 || fsync(other) ||
 	    fdatasync(image))
 		return 1;
-	if (ack) ack();
+	if (ack) ack('f', (unsigned long long)image);
 	if (fsync(image)) return 1;
-	if (ack) ack();
+	if (ack) {
+		ack('d', 42);
+		unbind('d', 42);
+		unbind('f', (unsigned long long)image);
+	}
 	return close(image) || close(other);
 }
