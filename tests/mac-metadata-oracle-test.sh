@@ -135,6 +135,60 @@ if case_pair:
         import shutil
         shutil.rmtree(control); shutil.rmtree(volume)
 
+fractional = [fn for name, fn, when in m.ROWS if name == 'fractional atime and mtime']
+check('fractional atime and mtime is an E5 parity row', len(fractional) == 1)
+if fractional:
+    control = tempfile.mkdtemp(prefix='metadata-time-control.')
+    volume = tempfile.mkdtemp(prefix='metadata-time-volume.')
+    old_rows, old_utime = m.ROWS, os.utime
+    try:
+        m.ROWS = [('fractional atime and mtime', fractional[0], None)]
+        def silently_shift_mtime(path, times):
+            if path.startswith(volume + '/'):
+                times = (times[0], times[1] + 1)
+            return old_utime(path, times)
+        m.os.utime = silently_shift_mtime
+        out, sys.stdout = sys.stdout, StringIO()
+        try:
+            rc = m.main([control, volume, '/dev/null', 'ext4'])
+            said = sys.stdout.getvalue()
+        finally:
+            sys.stdout = out
+        check('silent mtime shift makes fractional parity red', rc == 1 and
+              'not ok 1 - ext4: fractional atime and mtime' in said)
+    finally:
+        m.ROWS, m.os.utime = old_rows, old_utime
+        import shutil
+        shutil.rmtree(control); shutil.rmtree(volume)
+    control = tempfile.mkdtemp(prefix='metadata-fine-control.')
+    volume = tempfile.mkdtemp(prefix='metadata-fine-volume.')
+    old_rows, old_stat = m.ROWS, os.stat
+    try:
+        m.ROWS = [('fractional atime and mtime', fractional[0], None)]
+        class FineShift(object):
+            def __init__(self, actual):
+                self.actual = actual
+            def __getattr__(self, name):
+                if name == 'st_mtime':
+                    return self.actual.st_mtime + 0.0001
+                return getattr(self.actual, name)
+        def subtly_wrong_stat(path):
+            actual = old_stat(path)
+            return FineShift(actual) if path.startswith(volume + '/') else actual
+        m.os.stat = subtly_wrong_stat
+        out, sys.stdout = sys.stdout, StringIO()
+        try:
+            rc = m.main([control, volume, '/dev/null', 'ext4'])
+            said = sys.stdout.getvalue()
+        finally:
+            sys.stdout = out
+        check('sub-millisecond mtime difference makes parity red', rc == 1 and
+              'not ok 1 - ext4: fractional atime and mtime' in said)
+    finally:
+        m.ROWS, m.os.stat = old_rows, old_stat
+        import shutil
+        shutil.rmtree(control); shutil.rmtree(volume)
+
 many = [fn for name, fn, when in m.ROWS if name == '32 xattrs on one file, then remove half']
 if many:
     scratch = tempfile.mkdtemp(prefix='metadata-many.')
