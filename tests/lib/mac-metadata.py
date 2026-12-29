@@ -78,6 +78,14 @@ def write(p, data='data', mode='w'):
     f.close()
 
 
+def name_read(p):
+    try:
+        with open(p, 'rb') as f:
+            return f.read()
+    except (OSError, IOError) as x:
+        return errno.errorcode.get(x.errno, str(x.errno))
+
+
 def same(p, n, want, opt=0):
     v = attempt(xget, p, n, opt)
     return 'reads back' if v == want else 'gone (ENOATTR)' if v == 'ENOATTR' else v if v.startswith('E') and len(v) < 16 else 'reads back changed'
@@ -88,6 +96,29 @@ def row(name, when=None):
         ROWS.append((name, fn, when))
         return fn
     return add
+
+
+# E5 item 19: 10.9 HFS+ and mounted-volume outputs are UNVERIFIED until the guest runs.
+# Keep both spellings in one fresh directory, and report every lookup and the exclusive
+# create. A second name that reads as the first but then silently changes its bytes is red.
+@row('NFC and NFD name pair')
+def _(d, s):
+    composed, decomposed = 'caf\xc3\xa9', 'cafe\xcc\x81'
+    first, second = d + '/' + composed, d + '/' + decomposed
+    write(first, 'original')
+    before = name_read(second)
+
+    def exclusive_second():
+        fd = os.open(second, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, 'second')
+        finally:
+            os.close(fd)
+
+    created = attempt(exclusive_second)
+    names = sorted('NFC' if n == composed else 'NFD' if n == decomposed else 'other' for n in os.listdir(d))
+    return 'alternate before %s, exclusive %s, composed after %s, decomposed after %s, names %s' % (
+        before, created, name_read(first), name_read(second), ','.join(names))
 
 
 # attributes, one call at a time

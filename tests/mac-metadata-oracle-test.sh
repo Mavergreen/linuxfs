@@ -83,6 +83,32 @@ names = [name for name, fn, when in m.ROWS]
 check('xattr boundary and many-name parity rows exist', all(name in names for name in
       ('xattr of 4096 bytes', 'xattr of 65536 bytes', '32 xattrs on one file, then remove half')))
 
+pair = [fn for name, fn, when in m.ROWS if name == 'NFC and NFD name pair']
+check('NFC and NFD pair is an E5 parity row', len(pair) == 1)
+if pair:
+    control = tempfile.mkdtemp(prefix='metadata-norm-control.')
+    volume = tempfile.mkdtemp(prefix='metadata-norm-volume.')
+    old_rows, old_read = m.ROWS, m.name_read
+    try:
+        m.ROWS = [('NFC and NFD name pair', pair[0], None)]
+        def silently_change_alias(path):
+            if path.startswith(volume + '/') and path.endswith('cafe\xcc\x81'):
+                return 'changed'
+            return old_read(path)
+        m.name_read = silently_change_alias
+        out, sys.stdout = sys.stdout, StringIO()
+        try:
+            rc = m.main([control, volume, '/dev/null', 'ext4'])
+            said = sys.stdout.getvalue()
+        finally:
+            sys.stdout = out
+        check('silent normalization lookup change makes parity red', rc == 1 and
+              'not ok 1 - ext4: NFC and NFD name pair' in said)
+    finally:
+        m.ROWS, m.name_read = old_rows, old_read
+        import shutil
+        shutil.rmtree(control); shutil.rmtree(volume)
+
 many = [fn for name, fn, when in m.ROWS if name == '32 xattrs on one file, then remove half']
 if many:
     scratch = tempfile.mkdtemp(prefix='metadata-many.')
