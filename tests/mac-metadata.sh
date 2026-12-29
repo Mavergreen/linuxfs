@@ -123,7 +123,7 @@ for fs in "$@"; do
     continue
   fi
   echo "# $fs, $path: $(mount | grep -F " on $mp (")"
-  /usr/bin/python -B "$HERE/lib/mac-metadata.py" --fill ${finder:+"$finder"} ${apple:+"$apple"} "$W/hfs" "$mp" "$HERE/lib/mac-metadata.table" "$fs" > "$W/out"; rc=$?
+  /usr/bin/python -B "$HERE/lib/mac-metadata.py" --fill --show ${finder:+"$finder"} ${apple:+"$apple"} "$W/hfs" "$mp" "$HERE/lib/mac-metadata.table" "$fs" > "$W/out"; rc=$?
   sed 's/^\([^#]\)/#   \1/' "$W/out"
   if [ $rc -eq 0 ]; then ok "$fs, $path: Mac metadata as on HFS+, or as the table says"; else notok "$fs, $path: Mac metadata as on HFS+, or as the table says (exit $rc)"; fi
   if down; then

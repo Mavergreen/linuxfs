@@ -326,6 +326,28 @@ if many:
         m.xset = old_xset
         shutil.rmtree(scratch)
     check('many-name row detects an unexpected listed name', 'extra 1' in result)
+
+old_rows, old_result = m.ROWS, m.result
+def first_value(d, s): return 'first measured value'
+def second_value(d, s): return 'second measured value'
+m.ROWS = [('show first', first_value, None), ('show second', second_value, None)]
+m.result = lambda fn, d, scratch: fn(d, scratch)
+out, sys.stdout = sys.stdout, StringIO()
+try:
+    rc = m.main(['--show', 'hfs', 'volume', '/dev/null', 'ext4'])
+    said = sys.stdout.getvalue()
+finally:
+    sys.stdout = out
+    m.ROWS, m.result = old_rows, old_result
+check('successful rows show both HFS+ and volume values', rc == 0 and
+      said.count('#   HFS+:   first measured value') == 1 and
+      said.count('#   volume: first measured value') == 1 and
+      said.count('#   HFS+:   second measured value') == 1 and
+      said.count('#   volume: second measured value') == 1)
+wrapper = os.path.join(os.path.dirname(sys.argv[1]), '..', 'mac-metadata.sh')
+invocations = [line for line in open(wrapper) if '"$HERE/lib/mac-metadata.py"' in line]
+check('guest metadata runner enables complete row output', len(invocations) == 1 and
+      '--show' in invocations[0])
 print('1..%d' % n[0])
 sys.exit(n[1])
 PY
