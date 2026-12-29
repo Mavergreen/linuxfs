@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# platform: Linux -- first E1 prefix oracle: independent ext4 journal replay, checker and content reader
+# platform: host-agnostic -- first E1 prefix oracle uses Linux ext4 tools at runtime
 """crash-prefix-ext4.py FRESH_IMAGE WRITE_LOG CHECKPOINTS [--limit COUNT]
 
 Replays every prefix into disposable copies. --limit is an explicitly focused
@@ -24,17 +24,16 @@ def driver():
 
 
 def boundaries(entries, checks):
-    ends = [data + size for _, _, size, data in entries]
-    if ends != sorted(ends):
-        raise ValueError('write log records are not ordered')
-    complete = set(ends)
-    last = -1
+    expected = [('doc0 saved', 2), ('sub created', 3),
+                ('doc0 renamed and saved', 5), ('doc1 saved', 7)]
+    if [(c.get('label'), c.get('ack_ordinal')) for c in checks] != expected:
+        raise ValueError('workload checkpoints do not name the expected fsync acknowledgments')
+    markers = [(index + 1, off) for index, (kind, off, _, _) in enumerate(entries) if kind == b'A']
+    if len(markers) != 7 or [off for _, off in markers] != list(range(1, 8)):
+        raise ValueError('write log must contain exactly seven ordered fsync acknowledgments')
+    prefixes = dict((ordinal, prefix) for prefix, ordinal in markers)
     for check in checks:
-        point = check['record_bytes']
-        if point < last or point and point not in complete:
-            raise ValueError('checkpoint lies outside or backwards in the write log')
-        check['prefix'] = bisect.bisect_right(ends, point)
-        last = point
+        check['prefix'] = prefixes[check['ack_ordinal']]
     return checks
 
 

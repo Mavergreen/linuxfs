@@ -1,0 +1,51 @@
+diff --git a/tools/lkl/lklfuse.c b/tools/lkl/lklfuse.c
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2298,15 +2298,24 @@
+ 	return lklfuse_err(lkl_sys_close(fi->fh));
+ }
+ 
++#ifdef __linux__
++/* Test recorder hook. A normal lklfuse has no definition and does nothing. */
++extern void linuxfs_record_ack(void) __attribute__((weak));
++#endif
++
+ static int lklfuse_fsync(const char *path, int datasync,
+ 		       struct fuse_file_info *fi)
+ {
++	int ret;
+ 	if (lklfuse_volicon_fi(fi))
+-		return 0;
+-	if (datasync)
+-		return lklfuse_err(lkl_sys_fdatasync(fi->fh));
++		ret = 0;
+ 	else
+-		return lklfuse_err(lkl_sys_fsync(fi->fh));
++		ret = lklfuse_err(datasync ? lkl_sys_fdatasync(fi->fh) : lkl_sys_fsync(fi->fh));
++#ifdef __linux__
++	if (ret == 0 && linuxfs_record_ack)
++		linuxfs_record_ack();
++#endif
++	return ret;
+ }
+ 
+ static int lklfuse_setxattr(const char *path, const char *name, const char *val,
+@@ -2583,11 +2592,13 @@
+ 			  struct fuse_file_info *fi)
+ {
+ 	int fd = ((struct lklfuse_dirh *)(uintptr_t)fi->fh)->fd;
+-
+-	if (datasync)
+-		return lklfuse_err(lkl_sys_fdatasync(fd));
+-	else
+-		return lklfuse_err(lkl_sys_fsync(fd));
++	int ret = lklfuse_err(datasync ? lkl_sys_fdatasync(fd) : lkl_sys_fsync(fd));
++
++#ifdef __linux__
++	if (ret == 0 && linuxfs_record_ack)
++		linuxfs_record_ack();
++#endif
++	return ret;
+ }
+ 
+ static int lklfuse_access(const char *path, int mode)

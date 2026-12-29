@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-# platform: Linux FUSE -- seedable E1 workload with acknowledged durability checkpoints
+# platform: host-agnostic -- seedable E1 workload with acknowledged durability checkpoints
 """crash-workload.py MOUNT TRACE CHECKPOINTS SEED
 
-CHECKPOINTS is written outside the mounted image. Each checkpoint includes the
-recorder byte position after file and directory fsync return and the complete
-set of names and contents promised at that point. A replay driver maps that
-position to a complete record prefix before judging the cut image.
+CHECKPOINTS is written outside the mounted image. Each checkpoint names the
+ordinal of its completed FUSE fsync/fsyncdir callback and the complete set of
+names and contents promised at that point. The replay driver locates that A
+marker in the recorder trace, without sampling the trace after syscall return.
 """
 import hashlib
 import json
 import os
 import random
-import subprocess
 import sys
-import time
 
 
 def main(mount, trace, output, seed):
@@ -31,22 +29,8 @@ def main(mount, trace, output, seed):
         finally:
             os.close(fd)
 
-    def checkpoint(label):
-        # The daemon writes a header and payload separately. Parse a complete
-        # snapshot; never save a byte position in the middle of a live record.
-        size = None
-        driver = os.path.join(os.path.dirname(__file__), 'crash-log.py')
-        for _ in range(50):
-            try:
-                summary = subprocess.check_output([sys.executable, driver, 'summary', trace],
-                                                  stderr=subprocess.PIPE)
-                size = json.loads(summary.decode('utf-8'))['bytes']
-                break
-            except (OSError, subprocess.CalledProcessError):
-                time.sleep(0.1)
-        if size is None:
-            raise RuntimeError('recorder did not produce a complete checkpoint after fsync')
-        checkpoints.append({'label': label, 'record_bytes': size,
+    def checkpoint(label, ack_ordinal):
+        checkpoints.append({'label': label, 'ack_ordinal': ack_ordinal,
                             'files': dict((name, hashlib.sha256(data).hexdigest())
                                           for name, data in sorted(state.items()))})
 
@@ -57,17 +41,17 @@ def main(mount, trace, output, seed):
         os.fsync(f.fileno())
     sync_dir(mount)
     state['doc0'] = doc0
-    checkpoint('doc0 saved')
+    checkpoint('doc0 saved', 2)
 
     os.mkdir(os.path.join(mount, 'sub'))
     sync_dir(mount)
-    checkpoint('sub created')
+    checkpoint('sub created', 3)
 
     os.rename(os.path.join(mount, 'doc0'), os.path.join(mount, 'sub', 'doc0'))
     sync_dir(os.path.join(mount, 'sub'))
     sync_dir(mount)
     state['sub/doc0'] = state.pop('doc0')
-    checkpoint('doc0 renamed and saved')
+    checkpoint('doc0 renamed and saved', 5)
 
     doc1 = content()
     with open(os.path.join(mount, 'doc1'), 'wb') as f:
@@ -76,7 +60,7 @@ def main(mount, trace, output, seed):
         os.fsync(f.fileno())
     sync_dir(mount)
     state['doc1'] = doc1
-    checkpoint('doc1 saved')
+    checkpoint('doc1 saved', 7)
 
     with open(output, 'x') as f:
         json.dump({'seed': seed, 'checkpoints': checkpoints}, f, sort_keys=True)

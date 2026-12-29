@@ -141,7 +141,7 @@ assert [c['label'] for c in checks] == [
     'doc0 saved', 'sub created', 'doc0 renamed and saved', 'doc1 saved']
 assert [sorted(c['files']) for c in checks] == [
     ['doc0'], ['doc0'], ['sub/doc0'], ['doc1', 'sub/doc0']]
-assert [c['record_bytes'] for c in checks] == [0] * 4
+assert [c['ack_ordinal'] for c in checks] == [2, 3, 5, 7]
 for name, digest in checks[-1]['files'].items():
     with open(os.path.join(root, 'workload-1', name), 'rb') as f:
         assert hashlib.sha256(f.read()).hexdigest() == digest, name
@@ -156,19 +156,31 @@ def load(name, path):
     spec.loader.exec_module(obj)
     return obj
 log, engine, trace = sys.argv[1:]
-entries = load('crash_log', log).records(trace)
-ends = [data + size for _, _, size, data in entries]
-checks = [{'record_bytes': x} for x in (0, ends[0], ends[-1])]
-assert [c['prefix'] for c in load('crash_engine', engine).boundaries(entries, checks)] == [0, 1, len(entries)]
-try:
-    load('crash_engine_again', engine).boundaries(entries, [{'record_bytes': ends[0] - 1}])
-except ValueError:
-    pass
-else:
-    raise AssertionError('a marker inside a write record was accepted')
+oracle = load('crash_engine', engine)
+labels = ['doc0 saved', 'sub created', 'doc0 renamed and saved', 'doc1 saved']
+checks = [{'label': label, 'ack_ordinal': ordinal, 'files': {'doc0': 'saved', 'doc1': 'second'}}
+          for label, ordinal in zip(labels, (2, 3, 5, 7))]
+def entry(kind, off=0): return (kind, off, 0, 0)
+# W,F,A,W is the red window: a cut after A must check the promise even if
+# the following write damages it before a delayed trace-size sample.
+entries = [entry(b'W'), entry(b'F'), entry(b'A', 1), entry(b'A', 2), entry(b'W')]
+entries += [entry(b'A', i) for i in range(3, 8)]
+assert [c['prefix'] for c in oracle.boundaries(entries, checks)] == [4, 6, 8, 10]
+for cut in (4, 5):
+    try:
+        oracle.require_saved(cut, checks, lambda name: None, lambda name: False)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('post-ack cut %d with missing saved content was accepted' % cut)
+for bad in (entries[:-1], entries + [entry(b'A', 8)]):
+    try: oracle.boundaries(bad, checks)
+    except ValueError: pass
+    else: raise AssertionError('missing or extra ack accepted')
+assert len(load('crash_log', log).records(trace)) == 4
 PY
 r=$?
-if [ "$r" = 0 ]; then echo 'ok 7 - checkpoints name only whole write-log record boundaries'; else echo 'not ok 7 - checkpoints name only whole write-log record boundaries'; bad=1; fi
+if [ "$r" = 0 ]; then echo 'ok 7 - exact ack markers activate saved content and reject missing or extra callbacks'; else echo 'not ok 7 - exact ack markers activate saved content and reject missing or extra callbacks'; bad=1; fi
 python3 -I - "$ROOT/tests/lib/crash-prefix-ext4.py" "$W" <<'PY'
 import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location('engine', sys.argv[1])
