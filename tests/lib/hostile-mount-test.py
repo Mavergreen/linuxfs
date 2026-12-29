@@ -18,8 +18,11 @@ spec.loader.exec_module(mount)
 cases = [
     ('mounted and read', dict(code=0, mounted=True, listed=True, timed_out=False,
                               clean=True, output=b''), True),
-    ('named parser refusal', dict(code=1, mounted=False, listed=False, timed_out=False,
-                                  clean=True, output=b"can't mount disk: Invalid argument\n"), True),
+    ('successful listing contradicts daemon refusal text',
+     dict(code=0, mounted=True, listed=True, timed_out=False, clean=True,
+          output=b"can't mount disk: Invalid argument\n"), False),
+    ('unmeasured bare EINVAL refusal', dict(code=1, mounted=False, listed=False, timed_out=False,
+                                            clean=True, output=b"can't mount disk: Invalid argument\n"), False),
     ('silent refusal', dict(code=1, mounted=False, listed=False, timed_out=False,
                             clean=True, output=b''), False),
     ('unrelated boot noise', dict(code=1, mounted=False, listed=False, timed_out=False,
@@ -36,9 +39,11 @@ cases = [
                        clean=True, output=b'AddressSanitizer: failure'), False),
     ('unreadable mount', dict(code=0, mounted=True, listed=False, timed_out=False,
                               clean=True, output=b''), False),
-    ('transient mount with named parser refusal', dict(code=1, mounted=True, listed=False,
+    ('unmeasured transient EINVAL refusal', dict(code=1, mounted=True, listed=False,
              timed_out=False, clean=True, output=b"can't mount disk: Invalid argument\n",
-             disconnected=True), True),
+             disconnected=True, listing_status=2,
+             listing_output=b"ls: cannot access '/tmp/hostile-mnt-example': Transport endpoint is not connected\n",
+             mountpoint=pathlib.Path('/tmp/hostile-mnt-example')), False),
     ('listed then refused', dict(code=1, mounted=True, listed=False, timed_out=False,
              clean=True, output=b"can't mount disk: Invalid argument\n", read_ok=True), False),
     ('unrelated listing error before refusal', dict(code=1, mounted=True, listed=False,
@@ -58,12 +63,66 @@ disconnected_refusal = (ext4_checksum_refusal +
 auto_detached_refusal = (disconnected_refusal +
                          b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Invalid argument\n\n'
                          b'unmount returned nonzero\n')
+already_unmounted_refusal = (disconnected_refusal +
+                             b'umount: /tmp/hostile-mnt-example: not mounted.\n')
+mountpoint = pathlib.Path('/tmp/hostile-mnt-example')
+enotconn = b"ls: cannot access '/tmp/hostile-mnt-example': Transport endpoint is not connected\n"
+already_unmounted = b'umount: /tmp/hostile-mnt-example: not mounted.\n'
 cases.extend([
     ('measured ext4 checksum refusal', dict(base_refusal, output=ext4_checksum_refusal), True),
     ('transient ext4 checksum refusal with exact disconnected listing',
-     dict(base_refusal, mounted=True, disconnected=True, output=disconnected_refusal), True),
+     dict(base_refusal, mounted=True, disconnected=True, output=ext4_checksum_refusal,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint), True),
     ('transient ext4 checksum refusal with auto-detached unmount race',
-     dict(base_refusal, mounted=True, disconnected=True, output=auto_detached_refusal), True),
+     dict(base_refusal, mounted=True, disconnected=True, output=ext4_checksum_refusal,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint,
+          cleanup_output=b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Invalid argument\n',
+          cleanup_code=1), True),
+    ('transient ext4 checksum refusal with already-unmounted cleanup',
+     dict(base_refusal, mounted=True, disconnected=True, output=ext4_checksum_refusal,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint,
+          cleanup_output=already_unmounted, cleanup_code=0), True),
+    ('structured ext4 refusal with separately verified auto-detach cleanup',
+     dict(base_refusal, mounted=True, disconnected=True, output=ext4_checksum_refusal,
+          listing_output=enotconn, listing_status=2, cleanup_output=already_unmounted,
+          cleanup_code=0, mountpoint=mountpoint), True),
+    ('structured refusal rejects wrong cleanup path',
+     dict(base_refusal, mounted=True, disconnected=True, output=ext4_checksum_refusal,
+          listing_output=enotconn, listing_status=2,
+          cleanup_output=b'umount: /tmp/hostile-mnt-other: not mounted.\n',
+          cleanup_code=0, mountpoint=mountpoint), False),
+    ('structured refusal rejects cleanup permission error',
+     dict(base_refusal, mounted=True, disconnected=True, output=ext4_checksum_refusal,
+          listing_output=enotconn, listing_status=2,
+          cleanup_output=b'umount: /tmp/hostile-mnt-example: Permission denied\n',
+          cleanup_code=1, mountpoint=mountpoint), False),
+    ('structured refusal rejects signaled cleanup despite matching text',
+     dict(base_refusal, mounted=True, disconnected=True, output=ext4_checksum_refusal,
+          listing_output=enotconn, listing_status=2,
+          cleanup_output=b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Invalid argument\n',
+          cleanup_code=-9, mountpoint=mountpoint), False),
+    ('structured refusal rejects surviving mount or image write',
+     dict(base_refusal, mounted=True, disconnected=True, clean=False,
+          output=ext4_checksum_refusal, listing_output=enotconn, listing_status=2,
+          cleanup_output=already_unmounted, cleanup_code=0, mountpoint=mountpoint), False),
+    ('structured refusal rejects successful listing before disconnect',
+     dict(base_refusal, mounted=True, disconnected=True, read_ok=True,
+          output=ext4_checksum_refusal, listing_output=enotconn, listing_status=2,
+          mountpoint=mountpoint), False),
+    ('structured refusal rejects unverified listing path',
+     dict(base_refusal, mounted=True, disconnected=True, output=ext4_checksum_refusal,
+          listing_output=b"ls: cannot access '/tmp/hostile-mnt-other': Transport endpoint is not connected\n",
+          listing_status=2, mountpoint=mountpoint), False),
+    ('transient ext4 checksum refusal with wrong already-unmounted path',
+     dict(base_refusal, mounted=True, disconnected=True,
+          output=disconnected_refusal + b'umount: /tmp/hostile-mnt-other: not mounted.\n'), False),
+    ('transient ext4 checksum refusal with cleanup permission denial',
+     dict(base_refusal, mounted=True, disconnected=True,
+          output=disconnected_refusal +
+          b'umount: /tmp/hostile-mnt-example: Permission denied\n'), False),
+    ('transient ext4 checksum refusal with already-unmounted text but mount left',
+     dict(base_refusal, mounted=True, disconnected=True, clean=False,
+          output=already_unmounted_refusal), False),
     ('transient ext4 checksum refusal with mount left behind',
      dict(base_refusal, mounted=True, disconnected=True, clean=False,
           output=auto_detached_refusal), False),
@@ -121,7 +180,10 @@ cases.extend([
     ('measured APFS volume-superblock refusal',
      dict(apfs_state, output=apfs_super_refusal), True),
     ('transient APFS volume-superblock refusal with auto-detach',
-     dict(apfs_state, mounted=True, disconnected=True, output=apfs_disconnect), True),
+     dict(apfs_state, mounted=True, disconnected=True, output=apfs_super_refusal,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint,
+          cleanup_output=b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Invalid argument\n',
+          cleanup_code=1), True),
     ('APFS refusal with successful listing',
      dict(apfs_state, mounted=True, disconnected=True, read_ok=True,
           output=apfs_disconnect), False),
@@ -140,6 +202,32 @@ cases.extend([
      dict(apfs_state, output=b'[    0.100000] BUG: invalid page state\n' +
           apfs_super_refusal), False),
 ])
+btrfs_refusal = (b'[    0.106920] Run /init as init process\n'
+                 b'[    0.111099] BTRFS: device fsid 885a7196-26ac-4f81-a918-cf6d28129cbf '
+                 b'devid 1 transid 8 /dev/0000fe00 (254:0) scanned by host1 (28)\n'
+                 b'[    0.111400] BTRFS info (device vda): first mount of filesystem '
+                 b'885a7196-26ac-4f81-a918-cf6d28129cbf\n'
+                 b'[    0.111780] BTRFS info (device vda): using crc32c (crc32c-lib) checksum algorithm\n'
+                 b'[    0.111813] BTRFS error (device vda): superblock checksum mismatch\n'
+                 b'[    0.111838] BTRFS error (device vda): open_ctree failed: -22\n'
+                 b"can't mount disk: Invalid argument\n"
+                 b'[    0.112690] reboot: Restarting system\n')
+btrfs_state = dict(code=1, mounted=False, listed=False, timed_out=False,
+                   clean=True, fs='btrfs')
+cases.extend([
+    ('measured Btrfs checksum EINVAL refusal',
+     dict(btrfs_state, output=btrfs_refusal), True),
+    ('measured Btrfs transient EINVAL and already-detached cleanup',
+     dict(btrfs_state, mounted=True, disconnected=True, output=btrfs_refusal,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint,
+          cleanup_output=already_unmounted, cleanup_code=0), True),
+    ('Btrfs EINVAL with unrelated trailing permission denial',
+     dict(btrfs_state, output=btrfs_refusal + b'Permission denied\n'), False),
+    ('Btrfs EINVAL with unrelated preceding failure',
+     dict(btrfs_state, output=b'[    0.100000] unrelated failure\n' + btrfs_refusal), False),
+    ('Btrfs checksum EINVAL from another filesystem',
+     dict(btrfs_state, fs='ext4', output=btrfs_refusal), False),
+])
 bad = 0
 for n, (label, state, expected) in enumerate(cases, 1):
     got = mount.classify(**state) is None
@@ -148,7 +236,11 @@ for n, (label, state, expected) in enumerate(cases, 1):
     bad += not good
 path = pathlib.Path('/tmp/hostile-listing-fixture')
 listing_cases = [
-    ('successful listing', 0, b'', True),
+    ('empty successful listing has no root evidence', 0, b'', False),
+    ('header-only successful listing has no root entries', 0, b'total 0\n', False),
+    ('successful listing has root dot entries', 0,
+     b'total 4\ndrwxr-xr-x 1 root root 0 Dec 29 10:19 .\n'
+     b'drwxrwxrwt 1 root root 4096 Dec 29 10:22 ..\n', True),
     ('named listing error', 2, b"ls: cannot access '/tmp/hostile-listing-fixture': Input/output error\n", True),
     ('signaled ls after named error', -11, b"ls: cannot access '/tmp/hostile-listing-fixture': Input/output error\n", False),
     ('unrelated ls error', 2, b"ls: invalid option -- 'z'\n", False),

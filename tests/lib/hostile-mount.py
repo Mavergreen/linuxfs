@@ -43,27 +43,8 @@ def mounted(path):
     return needle in pathlib.Path('/proc/mounts').read_bytes()
 
 
-def without_auto_detach_cleanup(output):
-    """Remove only the measured fusermount3 race after an exact ENOTCONN ls."""
-    cleanup = re.search(
-        rb"(?P<listing>\nls: cannot access '(?P<mount>/tmp/hostile-mnt-[^'\n]+)': "
-        rb'Transport endpoint is not connected\n)'
-        rb'fusermount3: failed to unmount (?P=mount): Invalid argument\n\n'
-        rb'unmount returned nonzero\n\Z', output)
-    if cleanup:
-        return output[:cleanup.start()] + cleanup.group('listing')
-    return output
-
-
-def ext4_checksum_refusal(output, disconnected=False):
+def ext4_checksum_refusal(output):
     """Measured ext4 descriptor-checksum EUCLEAN, followed by clean LKL exit."""
-    if disconnected:
-        output = without_auto_detach_cleanup(output)
-        listing = re.search(rb"\nls: cannot access '/tmp/hostile-mnt-[^'\n]+': "
-                            rb'Transport endpoint is not connected\n\Z', output)
-        if not listing:
-            return False
-        output = output[:listing.start()]
     raw = output.splitlines()
     if (len(raw) < 6 or
             any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-5])):
@@ -87,15 +68,8 @@ def ext4_checksum_refusal(output, disconnected=False):
             output.count(b"can't mount disk:") == 1)
 
 
-def apfs_volume_super_refusal(output, disconnected=False):
+def apfs_volume_super_refusal(output):
     """Measured pinned-APFS volume-superblock ENODATA refusal, with no mount."""
-    if disconnected:
-        output = without_auto_detach_cleanup(output)
-        listing = re.search(rb"\nls: cannot access '/tmp/hostile-mnt-[^'\n]+': "
-                            rb'Transport endpoint is not connected\n\Z', output)
-        if not listing:
-            return False
-        output = output[:listing.start()]
     raw = output.splitlines()
     if (len(raw) < 4 or
             any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-3])):
@@ -116,29 +90,76 @@ def apfs_volume_super_refusal(output, disconnected=False):
             output.count(b"can't mount disk:") == 1)
 
 
+def btrfs_checksum_refusal(output):
+    """Measured pinned-Btrfs checksum EINVAL, with no extra daemon error."""
+    raw = output.splitlines()
+    if (len(raw) < 8 or
+            any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-2])):
+        return False
+    lines = [re.sub(rb'^\[\s*[0-9.]+\] ', b'', line) for line in raw]
+    if lines[-8] != b'Run /init as init process':
+        return False
+    known_boot_noise = (b'lkl_pci lkl_pci: probe with driver lkl_pci failed with error -1',
+                        b'Warning: unable to open an initial console.')
+    diagnostic = rb'\b(?:warning|error|fail(?:ed|ure)?|denied|panic|oops|bug|corrupt|invalid)\b'
+    if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
+           for line in lines[:-8]):
+        return False
+    device = re.fullmatch(rb'BTRFS: device fsid ([0-9a-f-]{36}) devid 1 transid [0-9]+ '
+                          rb'/dev/0000fe00 \(254:0\) scanned by host1 \([0-9]+\)', lines[-7])
+    return (bool(device) and
+            lines[-6] == b'BTRFS info (device vda): first mount of filesystem ' + device.group(1) and
+            lines[-5:] == [b'BTRFS info (device vda): using crc32c (crc32c-lib) checksum algorithm',
+                           b'BTRFS error (device vda): superblock checksum mismatch',
+                           b'BTRFS error (device vda): open_ctree failed: -22',
+                           b"can't mount disk: Invalid argument",
+                           b'reboot: Restarting system'] and
+            output.count(b"can't mount disk:") == 1)
+
+
+def cleanup_ok(code, output, mountpoint, allow_auto_detach):
+    """Distinguish successful cleanup from the two measured already-gone races."""
+    if code is None:
+        return output == b''
+    if code == 0 and output == b'':
+        return True
+    if not allow_auto_detach or mountpoint is None:
+        return False
+    path = os.fsencode(mountpoint)
+    return ((code > 0 and output == b'fusermount3: failed to unmount ' +
+             path + b': Invalid argument\n') or
+            (code == 0 and output == b'umount: ' + path + b': not mounted.\n'))
+
+
 def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
-             disconnected=False, fs=None):
+             disconnected=False, fs=None, listing_output=b'', listing_status=None,
+             cleanup_output=b'', cleanup_code=None, mountpoint=None):
     if not clean:
         return 'image changed or FUSE mount remained'
     if timed_out:
         return 'mount, listing, or unmount timed out'
-    if any(mark in output for mark in SANITIZER):
+    if any(mark in output + listing_output + cleanup_output for mark in SANITIZER):
         return 'sanitizer report'
     if code is None:
         return 'daemon did not exit'
     if code < 0:
         return 'daemon died by signal %d' % -code
-    if (code == 1 and b"can't mount disk: Invalid argument\n" in output and
-            (not mounted or (disconnected and not read_ok))):
+    valid_disconnect = (mounted and disconnected and not read_ok and
+                        mountpoint is not None and
+                        disconnected_listing(listing_status, listing_output, mountpoint))
+    if not cleanup_ok(cleanup_code, cleanup_output, mountpoint, valid_disconnect):
+        return 'unmount failed or emitted unexpected output'
+    if (code == 1 and fs == 'btrfs' and (not mounted or valid_disconnect) and
+            btrfs_checksum_refusal(output)):
         return None
     if (code == 1 and fs == 'ext4' and
-            (not mounted or (disconnected and not read_ok)) and
-            ext4_checksum_refusal(output, disconnected=disconnected)):
+            (not mounted or valid_disconnect) and ext4_checksum_refusal(output)):
         return None
     if (code == 1 and fs == 'apfs' and
-            (not mounted or (disconnected and not read_ok)) and
-            apfs_volume_super_refusal(output, disconnected=disconnected)):
+            (not mounted or valid_disconnect) and apfs_volume_super_refusal(output)):
         return None
+    if b"can't mount disk:" in output:
+        return 'daemon reported an unverified mount refusal'
     if mounted:
         if not listed:
             return 'mounted image gave neither a listing nor a named error'
@@ -151,7 +172,11 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
 
 def listing_named(status, output, mountpoint):
     if status == 0:
-        return True
+        lines = output.splitlines()
+        return (len(lines) >= 3 and bool(re.fullmatch(rb'total [0-9]+', lines[0])) and
+                sum(line.endswith(b' .') for line in lines[1:]) == 1 and
+                sum(line.endswith(b' ..') for line in lines[1:]) == 1 and
+                not any(line.startswith(b'ls:') for line in lines[1:]))
     if status not in (1, 2):
         return False
     path = re.escape(os.fsencode(mountpoint))
@@ -240,7 +265,8 @@ def run_mount(binary, image, fs, scratch, name, require_mount=False):
     logfile = scratch / (name + '.mount.log')
     started = digest(image)
     seen = listed = timed_out = read_ok = disconnected = False
-    code = None
+    code = listing_status = cleanup_code = None
+    listing_output = cleanup_output = b''
     with open(logfile, 'wb', buffering=0) as log:
         process = subprocess.Popen([str(binary), '-f', '-o', 'type=%s,ro' % fs,
                                     str(image), str(mountpoint)],
@@ -262,24 +288,27 @@ def run_mount(binary, image, fs, scratch, name, require_mount=False):
                     read = subprocess.run(['ls', '-la', str(mountpoint)],
                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                           timeout=5, env=dict(os.environ, LC_ALL='C'))
-                    log.write(read.stdout)
+                    listing_status = read.returncode
+                    listing_output = read.stdout
                     read_ok = read.returncode == 0
                     listed = listing_named(read.returncode, read.stdout, mountpoint)
                     disconnected = disconnected_listing(read.returncode, read.stdout, mountpoint)
                 except subprocess.TimeoutExpired as e:
                     timed_out = True
-                    log.write((e.stdout or b'') + b'\nlisting timed out\n')
+                    listing_output = (e.stdout or b'') + b'\nlisting timed out\n'
         finally:
             if seen and not mounted(mountpoint):
                 listed = False
             if mounted(mountpoint):
                 try:
                     unmount = subprocess.run(['fusermount3', '-uz', str(mountpoint)],
-                                             stdout=log, stderr=subprocess.STDOUT, timeout=5)
-                    if unmount.returncode:
-                        log.write(b'\nunmount returned nonzero\n')
-                except subprocess.TimeoutExpired:
+                                             stdout=subprocess.PIPE,
+                                             stderr=subprocess.STDOUT, timeout=5)
+                    cleanup_code = unmount.returncode
+                    cleanup_output = unmount.stdout
+                except subprocess.TimeoutExpired as e:
                     timed_out = True
+                    cleanup_output = (e.stdout or b'') + b'\nunmount timed out\n'
             try:
                 code = process.wait(timeout=3)
             except subprocess.TimeoutExpired:
@@ -303,8 +332,16 @@ def run_mount(binary, image, fs, scratch, name, require_mount=False):
     if not left:
         mountpoint.rmdir()
     output = logfile.read_bytes()
+    with open(logfile, 'ab') as log:
+        log.write(listing_output)
+        log.write(cleanup_output)
+        if cleanup_code not in (None, 0):
+            log.write(b'\nunmount returned nonzero\n')
     reason = classify(code, seen, listed, timed_out, digest(image) == started and not left,
-                      output, read_ok=read_ok, disconnected=disconnected, fs=fs)
+                      output, read_ok=read_ok, disconnected=disconnected, fs=fs,
+                      listing_output=listing_output, listing_status=listing_status,
+                      cleanup_output=cleanup_output, cleanup_code=cleanup_code,
+                      mountpoint=mountpoint)
     if require_mount and not seen and reason is None:
         reason = 'valid seed was refused before mounting'
     return reason, logfile
