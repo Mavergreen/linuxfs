@@ -13,6 +13,7 @@
 #            --ops N --procs N --remounts N   operations, processes and remounts for each seed (2000, 3, 2)
 #            --also CMD       after each seed, CMD with an empty folder on the volume as its last argument must exit 0
 #            --out DIR        where a failing seed's operations go, as WHERE-SEED.ops (default: the current folder)
+#            --manifest DIR   run/replay: export the checked model tree outside the volume and keep its matching trial folder
 #            --seconds N      minimize: stop looking for fewer after so long (600)
 #            --renew CMD      minimize: a shell command that makes the volume new and empty, before each trial: for a fault that ruins it
 #            --limit N        seconds one operation may take (300); after one that takes longer nothing else is tried on the volume
@@ -1336,6 +1337,30 @@ def swept(base):
     shutil.rmtree(base.encode('utf-8'), True)
 
 
+def write_manifest(opt, run):
+    """Keep the model's expected bytes separate from the mounted volume to read its image elsewhere."""
+    entries = {}
+    for path, node in run.model.paths():
+        entry = {'kind': node.kind}
+        if node.kind == 'f':
+            entry.update(size=len(node.data), sha256=hashlib.sha256(bytes(node.data)).hexdigest())
+        elif node.kind == 'l':
+            entry['target'] = node.target
+        entries[path] = entry
+    root = os.path.basename(run.base)
+    where = opt.where.encode('utf-8') if isinstance(opt.where, text) else opt.where
+    name = '%s-%s-%s.json' % (opt.fs, hashlib.sha256(where).hexdigest()[:12], root)
+    path = os.path.join(opt.manifest, name)
+    tmp = path + '.new'
+    record = {'version': 1, 'root': root, 'fs': opt.fs, 'where': opt.where, 'entries': entries}
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(json.dumps(record, sort_keys=True).encode('utf-8'))
+        os.rename(tmp, path)
+    except (IOError, OSError) as e:
+        raise Wrong('manifest', 'exporting the checked model tree failed: %s' % e)
+
+
 def random_run(opt, seed):
     rng = Dice(seed)
     run = Run(opt, fresh(opt, u's%d' % seed), opt.procs)
@@ -1349,11 +1374,14 @@ def random_run(opt, seed):
                 run.do(0, ('remount',))
             elif i % 400 == 0:
                 run.do(0, ('walk',))
+        if opt.manifest:
+            run.remount()
+            write_manifest(opt, run)
     except Wrong as e:
         fault = e
     finally:
         run.end()
-    if not fault:
+    if not fault and not opt.manifest:
         swept(run.base)
     return run, fault
 
@@ -1370,11 +1398,13 @@ def play(opt, name, procs, ops):
         run.flush()
         if not ops or ops[-1][1] != 'remount':
             run.remount()
+        if opt.manifest:
+            write_manifest(opt, run)
     except Wrong as e:
         fault = e
     finally:
         run.end()
-        if not opt.renew and not isinstance(fault, Gone):
+        if not opt.manifest and not opt.renew and not isinstance(fault, Gone):
             swept(run.base)
     return fault
 
@@ -1638,7 +1668,7 @@ class Full(object):
 # ---------------------------------------------------------------- the command
 
 class Options(object):
-    fs, where, remount, procs, ops, remounts, also, out, seconds, tries, plant, limit, renew, around = 'ext4', 'here', None, 3, 2000, 2, None, '.', 600, 2, None, 300, None, None
+    fs, where, remount, procs, ops, remounts, also, out, seconds, tries, plant, limit, renew, around, manifest = 'ext4', 'here', None, 3, 2000, 2, None, '.', 600, 2, None, 300, None, None, None
 
 
 class Tap(object):
@@ -1687,7 +1717,7 @@ def on_macfuse(path):
 def main(argv):
     if len(argv) < 2 or argv[1] not in ('run', 'full', 'replay', 'minimize'):
         misuse('run|full|replay|minimize [OPTION...] DIR [FILE.ops...]')
-    names = ['remount', 'fs', 'where', 'seed', 'seeds', 'commit', 'ops', 'procs', 'remounts', 'also', 'out', 'seconds', 'tries', 'plant', 'limit', 'renew', 'around']
+    names = ['remount', 'fs', 'where', 'seed', 'seeds', 'commit', 'ops', 'procs', 'remounts', 'also', 'out', 'seconds', 'tries', 'plant', 'limit', 'renew', 'around', 'manifest']
     try:
         given, args = getopt.getopt(argv[2:], '', [n + '=' for n in names])
     except getopt.GetoptError as e:
@@ -1708,6 +1738,19 @@ def main(argv):
     opt.dir = args[0].decode('utf-8') if PY2 else args[0]
     if not os.path.isdir(args[0]):
         misuse(args[0] + ' is no folder')
+    if opt.manifest:
+        if argv[1] not in ('run', 'replay'):
+            misuse('--manifest is for run or replay')
+        if not opt.remount:
+            misuse('--manifest requires a remount command')
+        opt.manifest = opt.manifest.decode('utf-8') if PY2 else opt.manifest
+        if not os.path.isdir(opt.manifest):
+            misuse('--manifest needs an existing output directory')
+        volume, output = os.path.realpath(opt.dir), os.path.realpath(opt.manifest)
+        if output == volume or output.startswith(volume + os.sep):
+            misuse('--manifest output must be outside the volume under test')
+        if os.stat(output).st_dev == os.stat(volume).st_dev:
+            misuse('--manifest output must be on another filesystem')
     several = max([opt.procs] + [ops_read(f)[0]['procs'] for f in (args[1:] if argv[1] == 'replay' else args[1:2])])
     if (several > 1 or opt.also) and os.environ.get('LINUXFS_DISPOSABLE_GUEST') != '1' and on_macfuse(args[0]):
         misuse('programs that race on a macFUSE volume can hang 10.9 in the kernel: several processes and --also run only where '

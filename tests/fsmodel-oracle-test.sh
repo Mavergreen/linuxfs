@@ -5,8 +5,15 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PY=$(command -v python2.7 || command -v python3) || exit 77
 "$PY" -B - "$ROOT/tests/lib/fsmodel.py" <<'PY'
 from __future__ import print_function
-import hashlib, imp, os, shutil, sys, tempfile
-m = imp.load_source('fsmodel', sys.argv[1])
+import hashlib, os, shutil, sys, tempfile
+if sys.version_info[0] == 2:
+    import imp
+    m = imp.load_source('fsmodel', sys.argv[1])
+else:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('fsmodel', sys.argv[1])
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
 n = [0, 0]
 def check(ok, label):
     n[0] += 1
@@ -136,6 +143,7 @@ try:
     check(fault is None and os.path.exists(marker), 'a replay finishes with an actual remount')
 finally:
     shutil.rmtree(scratch)
+
 print('1..%d' % n[0])
 sys.exit(n[1])
 PY

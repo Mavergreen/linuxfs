@@ -33,6 +33,7 @@ tests/fetch-lkl-test.sh               linux      push build
 tests/formatters-test.sh              linux      push build suites
 tests/fs-test.sh                      guest      push suites
 tests/fsmodel-oracle-test.sh           linux      push build
+tests/fsmodel-readback-test.sh         linux      push build
 tests/fsmodel-test.sh                  linux      push build
 tests/fsrules-test.sh                 linux      push build
 tests/fstab-test.sh                   linux      push build
