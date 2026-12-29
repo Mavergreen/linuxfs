@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: Linux FUSE -- a focused ext4 check for the two readdir mutants; the full listing-linux.sh covers all eight
+# platform: host-agnostic -- a focused ext4 Linux FUSE check for the two readdir mutants; the full listing-linux.sh covers all eight
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LISTING_ONLY=rewind
