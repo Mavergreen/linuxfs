@@ -1,0 +1,2 @@
+tests/fsrules-test.sh
+a name with a comma left in is refused

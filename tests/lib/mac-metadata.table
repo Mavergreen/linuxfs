@@ -1,0 +1,28 @@
+# Where a linuxfs volume does not do what HFS+ does: COLUMN[,COLUMN...] | ROW | RESULT | WHY
+# tests/lib/mac-metadata.py refuses a RESULT that shows the user no visible error, a line nothing used,
+# and a result HFS+ gives too.
+ext4,btrfs,xfs,f2fs,ntfs,apfs | mv of a forked file with a name of 255 bytes | exit 1, says "mv: B/n*: unable to move extended attributes and ACL from A/n*: File name too long", source kept, copy: without fork, big xattr | the fork is ._NAME's, and there is no room for the two bytes
+exfat | mv of a forked file with a name of 255 bytes | exit 1, says "mv: B/n*: unable to move extended attributes and ACL from A/n*: File name too long", source kept, copy: without fork, FinderInfo, small xattr, big xattr, mode | as above, and so is every attribute
+vfat | mv of a forked file with a name of 255 bytes | exit 1, says "mv: B/n*: unable to move extended attributes and ACL from A/n*: Operation not permitted", source kept, copy: without fork, FinderInfo, small xattr, big xattr, mode | the same
+# Release blocker: previous table expectation (UNVERIFIED in this session): mv exits 0 after losing mode and source; no allowance.
+ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | cp -p of a setuid program to the volume | exit 1, says "cp: chmod: B/f: Permission denied", source kept, copy: without mode | setuid
+ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | cp -pR of a setuid program to the volume | exit 1, says "cp: chmod: B/f: Permission denied", source kept, copy: without mode | setuid
+ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | tar of a setuid program to the volume | exit 1, says "f: Can't set permissions to 04755", source kept, copy: without mode | setuid
+ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | rsync -aE of a setuid program to the volume | exit 23, says "rsync: failed to set permissions on "B/.f.*": Permission denied (13)", source kept, copy: without mode | setuid
+# Release blocker: previous table expectation (UNVERIFIED in this session): Finder copy and move lose mode silently; no allowance.
+ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | chmod 4755 on a file | EACCES, mode kept but for 4000 | setuid
+ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | chmod 2755 on a file | EACCES, mode kept but for 2000 | setgid
+ext4,btrfs,xfs,f2fs,ntfs,apfs | chmod 6711 on a file | EACCES, mode kept but for 6000 | both
+exfat,vfat | chmod 6711 on a file | EACCES, mode not kept | both; FAT has no modes
+exfat,vfat | chmod 1755 on a file | EPERM, mode not kept | Linux's FAT drivers refuse a sticky bit
+exfat,vfat | chmod 1777 on a folder | EPERM, mode not kept | the same
+ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | an append-only file refuses | read not locked: ENOTSUP, write not locked: ENOTSUP, append not locked: ENOTSUP, truncate not locked: ENOTSUP, rename not locked: ENOTSUP, rename over not locked: ENOTSUP, unlink not locked: ENOTSUP | macFUSE does not say a file was opened to append
+ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | chflags uappnd on a file | ENOTSUP, flags 0x0, cleared ok, flags 0x0 | the same
+exfat,vfat | chflags nodump on a file | ENOTSUP, flags 0x0, cleared ok, flags 0x0 | FAT has a read-only and a hidden attribute only
+exfat,vfat | chflags opaque on a folder | ENOTSUP, flags 0x0, cleared ok, flags 0x0 | the same
+exfat | chflags uchg on a folder | ENOTSUP, flags 0x0, cleared ok, flags 0x0 | Linux's exFAT driver keeps no read-only attribute of a folder
+exfat | a locked folder refuses | make in not locked: ENOTSUP, mkdir in not locked: ENOTSUP, unlink in not locked: ENOTSUP, rename out not locked: ENOTSUP, rmdir not locked: ENOTSUP | the same
+ext4,btrfs,xfs,f2fs,ntfs,apfs | chflags hidden on a symlink | ENOTSUP, flags 0x0, its target 0x0 | Linux keeps no user attribute of a symlink
+exfat,vfat | chflags hidden on a symlink | no symlink: EPERM | FAT has none
+exfat,vfat | xattr on a symlink itself | no symlink: EPERM | FAT has none
+ext4,btrfs,xfs,f2fs,ntfs,exfat,vfat,apfs | ACL | exit 1, says "chmod: Failed to set ACL on file 'A/f': Operation not supported", not listed | macFUSE keeps none

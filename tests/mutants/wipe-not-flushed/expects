@@ -1,0 +1,2 @@
+tests/wipe-test.sh
+m.flush_calls == 1

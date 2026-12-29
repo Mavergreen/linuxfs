@@ -1,0 +1,9 @@
+--- a/tools/media-gpt.c
++++ b/tools/media-gpt.c
+@@ -49,5 +49,5 @@
+ 	    backup <= last || backup >= sectors - 1 || table > sectors - 1 - backup) return 0;
+ 	start = offset / sector;
+ 	len = length / sector;
+-	return start >= first && start <= last && len - 1 <= last - start;
++	return start <= last && len - 1 <= last - start;
+ }

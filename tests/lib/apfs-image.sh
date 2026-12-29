@@ -9,7 +9,10 @@ set -eu
 [ "$#" -eq 1 ] || { echo "usage: apfs-image.sh IMAGE" >&2; exit 2; }
 [ "$(uname -s)" = Linux ] || { echo "apfs-image.sh: Linux only" >&2; exit 77; }
 LKLFUSE=${LKLFUSE:-/work/gate0-linux/out/lklfuse}
-img=$1 m=$(mktemp -d "${TMPDIR:-/tmp}/apfs-image.XXXXXX")
+# platform: fusermount3 under Ubuntu's AppArmor cannot enter a mount point only its owner may, nor one under the container's TMPDIR,
+#           /work/tmp (CI runs 52070275264 and 52013149900: "fusermount3: mount failed: Permission denied")
+img=$1 m=$(mktemp -d /tmp/apfs-image-mnt.XXXXXX); chmod 755 "$m"
+trap 'fusermount3 -uz "$m" 2>/dev/null || :; rmdir "$m" 2>/dev/null || :; rm -f "$m.log"' EXIT
 rm -f "$img"; truncate -s 64M "$img"; mkapfs -L linuxfs "$img" > /dev/null
 "$LKLFUSE" -f -o type=apfs,opts=readwrite "$img" "$m" > "$m.log" 2>&1 & p=$!
 i=0; until grep -q " $m " /proc/mounts; do
@@ -18,5 +21,4 @@ done
 echo "hello apfs" > "$m/hello.txt"; mkdir "$m/d"
 i=1; while [ $i -le 50 ]; do echo $i > "$m/d/f$i"; i=$((i + 1)); done
 fusermount3 -u "$m"; wait "$p"
-rmdir "$m"; rm -f "$m.log"
 apfsck "$img" > /dev/null

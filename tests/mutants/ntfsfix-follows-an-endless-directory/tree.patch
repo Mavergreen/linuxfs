@@ -1,0 +1,11 @@
+--- a/patches/formatters/ntfs-3g-media-guard.patch
++++ b/patches/formatters/ntfs-3g-media-guard.patch
+@@ -14,7 +14,7 @@
+  		/* Child node present, descend into it. */
+  		vcn = sle64_to_cpup((sle64*)((u8*)ie + le16_to_cpu(ie->length) - 8));
+ -		if (vcn >= 0)
+-+		if (vcn >= 0 && ++depth < MAX_PARENT_VCN)
+++		if (vcn >= 0 && ++depth)
+  			goto descend_into_child_node;
+ +		if (vcn >= 0) {
+ +			/* linuxfs: a block that is its own descendant */

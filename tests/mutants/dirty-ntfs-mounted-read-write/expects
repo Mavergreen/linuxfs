@@ -1,0 +1,2 @@
+tests/probe-test.sh
+--access ntfs3  dirty

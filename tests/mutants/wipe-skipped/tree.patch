@@ -1,0 +1,11 @@
+--- a/tools/media-darwin.c
++++ b/tools/media-darwin.c
+@@ -914,7 +914,7 @@
+ 		}
+ 		expected = observed;
+ 		if ((flags & O_ACCMODE) == O_RDWR && !wiped) {
+-			if (formatter_wipe(fd, path)) {
++			if (0 && formatter_wipe(fd, path)) {
+ 				fprintf(stderr, "linuxfs formatter: refusing to erase %s: cannot clear stale filesystem signatures\n", path);
+ 				close(fd);
+ 				errno = EIO;

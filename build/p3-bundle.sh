@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- packages the 10.9 build for a 10.9 guest with Mavergreen macFUSE (Linux, via Docker, makes the images)
+# platform: host-agnostic -- packages the 10.9 build for a 10.9 guest with Mavergreen macFUSE (Linux, via Docker, makes the images)
 #   usage: p3-bundle.sh BUILT DEST
 #          Makes DEST, a self-contained P3 run of linuxfs (CLI, root helper):
 #          - bin/{lklfuse,linuxfs-probe,linuxfs-open,linuxfs-helper} from BUILT
@@ -9,7 +9,7 @@
 #            images/apfs.img.gz, filled by Linux's lklfuse (tests/lib/apfs-image.sh), and images/enc.img.gz with
 #            enc-expected.txt, the encrypted container macOS made (tests/fixtures/apfs);
 #          - README and SHA256SUMS.
-#          After the run, tests/p3-check-bundle.sh DEST checks the images it left in DEST/out.
+#          After the run, tests/lib/p3-check-bundle.sh DEST checks the images it left in DEST/out.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [ "$#" -eq 2 ] || { echo "usage: p3-bundle.sh BUILT DEST" >&2; exit 2; }

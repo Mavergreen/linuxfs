@@ -1,0 +1,11 @@
+--- a/tools/fsrules.c
++++ b/tools/fsrules.c
+@@ -231,7 +231,7 @@
+ 		return 3;
+ 	}
+ 	if (s[0] >= 0xf0 && s[0] <= 0xf4) {
+-		if ((s[1] & 0xc0) != 0x80 || (s[2] & 0xc0) != 0x80 || (s[3] & 0xc0) != 0x80)
++		if (((s[1] & 0xc0) != 0x80) | ((s[2] & 0xc0) != 0x80) | ((s[3] & 0xc0) != 0x80))
+ 			return 0;
+ 		if (s[0] == 0xf0 && s[1] < 0x90)
+ 			return 0;

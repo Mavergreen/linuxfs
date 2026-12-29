@@ -1,0 +1,12 @@
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -3209,7 +3209,8 @@
+ 	if (ret) {
+ 		fprintf(stderr, "can't mount disk: %s\n", lkl_strerror(ret));
+ 	} else {
+-		status = lklfuse_hibernated(mpoint) ? LKLFUSE_HIBERNATED : 0;
++		lklfuse_hibernated(mpoint);
++		status = 0;
+ 		lkl_umount_dev(lklfuse.disk_id, lklfuse.part, 0, 1000);
+ 	}
+ 	lkl_sys_halt();

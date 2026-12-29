@@ -1,0 +1,1 @@
+Folders on linuxfs volumes list completely when several programs read them while files come and go; before, copying or deleting such a folder could silently skip files.

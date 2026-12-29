@@ -1,0 +1,2 @@
+tests/fstab-test.sh
+an add to an empty fstab writes the one line

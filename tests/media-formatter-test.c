@@ -1,7 +1,7 @@
 /* All descriptors, paths and media observations are synthetic. */
 #include "media-darwin.h"
 
-#include <assert.h>
+#include "check.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -357,6 +357,5 @@ int main(void)
 	assert(fd == FILE_FD && truncations == 1);
 	close(fd);
 	fclose(fake_stderr);
-	puts("formatter lock, identity, layout, mount, root, retry, GPT, wipe and file fault tests passed");
-	return 0;
+	return checks_done();
 }

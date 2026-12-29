@@ -1,12 +1,12 @@
 #!/bin/sh
-# platform: macOS-only -- checks, with Linux via build/linux-host.sh, a Gate 0b bundle after its run
+# platform: host-agnostic -- checks, with Linux via build/linux-host.sh, a Gate 0b bundle after its run
 #   usage: gate0b-check-bundle.sh DIR
 #          For every DIR/run-*/snapshots/N-FS-WHAT.img.gz the 10.9 run left, does the Linux check it
 #          stands for: WHAT=clean means check-fs.sh must pass; needs-replay means the ext4 journal must
 #          still need replaying. Prints TAP; exits 0 only if every snapshot shows what it should.
 set -u
 [ "$#" -eq 1 ] || { echo "usage: gate0b-check-bundle.sh DIR" >&2; exit 2; }
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 D=$(cd "$1" && pwd)
 ls "$D"/run-*/snapshots/*.img.gz > /dev/null 2>&1 || { echo "gate0b-check-bundle.sh: no snapshots in $D" >&2; exit 1; }
 sh "$ROOT/build/linux-host.sh" sh -c '

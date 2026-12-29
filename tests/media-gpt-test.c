@@ -1,6 +1,6 @@
 #include "media-gpt.h"
 
-#include <assert.h>
+#include "check.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -60,6 +60,5 @@ int main(void)
 	put32(b + 40, 35);
 	checksum(b);
 	assert(!media_gpt_slice_usable(a, b, 512, 1000, 34 * 512, 512));
-	puts("8 GPT metadata boundary cases passed");
-	return 0;
+	return checks_done();
 }

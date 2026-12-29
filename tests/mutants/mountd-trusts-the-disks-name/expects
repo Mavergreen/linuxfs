@@ -1,0 +1,2 @@
+tests/mountd-test.sh
+serve_rdev: another device under the same name

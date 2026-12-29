@@ -18,8 +18,12 @@ if [ -z "$MKFS" ]; then
   sh "$ROOT/build/linux-host.sh" sh "$ROOT/build/build-formatters.sh" "$D/built" > "$D/build.log" 2>&1 || { tail -n 20 "$D/build.log"; exit 1; }
   MKFS=$D/built/mkfs.xfs
 fi
-cc -arch x86_64 -mmacosx-version-min=10.9 -Wall -Werror -dynamiclib -o "$D/io-fault.dylib" "$ROOT/tests/lib/io-fault.c" || exit 1
-IMG=$D/xfs.img
+. "$ROOT/build/msc.sh"
+CL=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/clang22" 2>/dev/null) || exit 1
+SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" 2>/dev/null) || exit 1
+"$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -Wall -Werror -fuse-ld=lld -dynamiclib -o "$D/io-fault.dylib" "$ROOT/tests/lib/io-fault.c" || exit 1
+# spec: tests/lib/linux-side.sh check -- the image is alone in its directory
+mkdir "$D/img"; IMG=$D/img/xfs.img
 
 # spec: packaging/newfs-linuxfs -- its own mkfs.xfs command, taken from it, on IMG
 sed -n '/"\$here\/mkfs.xfs"/,/;;/p' "$ROOT/packaging/newfs-linuxfs" | tr -d '\\\n' | tr -s ' ' | sed 's/.*"$here\/mkfs.xfs" *//; s/ -L .*//' > "$D/options"
@@ -32,11 +36,7 @@ size 314572800
 format 'Café ü1234'; rc=$?
 ok $rc "300 MiB formats with a 12-byte UTF-8 label (rc $rc: $(said))"
 if [ $rc = 0 ]; then
-  sh "$ROOT/build/linux-host.sh" sh -c 'xfs_repair -n "$1" > "$2" 2>&1; r=$?; xfs_db -r -c label -c version "$1" > "$3" 2>&1; exit $r' _ "$IMG" "$D/repair" "$D/db"; rc=$?
-  ok $rc "Linux's xfs_repair -n finds it clean (rc $rc: $(tail -n 1 "$D/repair"))"
-  grep -q '^label = "Café ü1234"$' "$D/db"; ok $? "and Linux reads its label ($(head -n 1 "$D/db"))"
-  want=V5,NLINK,DIRV2,ATTR,ALIGN,LOGV2,EXTFLG,MOREBITS,ATTR2,LAZYSBCOUNT,PROJID32BIT,CRC,FTYPE,FINOBT,SPARSE_INODES,REFLINK,INOBTCNT,BIGTIME
-  grep -q "= $want\$" "$D/db"; ok $? "and the features are Linux 6.1's defaults, no more ($(tail -n 1 "$D/db"))"
+  sh "$ROOT/tests/lib/linux-side.sh" check xfs-format "$D/img" || failed=1
 fi
 format 0123456789abc; rc=$?
 [ $rc = 1 ]; ok $? "a 13-byte label is refused (rc $rc: $(head -n 1 "$D/out"))"

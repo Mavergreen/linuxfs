@@ -1,0 +1,11 @@
+--- a/tools/media-darwin.c
++++ b/tools/media-darwin.c
+@@ -707,7 +707,7 @@
+ 		errno = EBUSY;
+ 		return -1;
+ 	}
+-	if (!before.leaf) {
++	if (0) {
+ 		fprintf(stderr, "linuxfs formatter: refusing to erase %s: %s\n", path,
+ 		    before.is_whole ? "whole disk has partitions" : "device is not a leaf volume");
+ 		close(fd);

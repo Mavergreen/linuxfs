@@ -1,0 +1,280 @@
+lklfuse: a listing misses and repeats nothing when others list the folder as it changes
+
+macFUSE gives all openers of a folder one FUSE handle, whichever programs they are in. libfuse 3 keeps one list of entries per
+handle when readdir gives no offsets, and serves a later piece of a listing by counting that many entries into it. lklfuse
+gave none, so each new listing threw the list away and made another from the folder as it was by then; a listing under way
+in another program went on from its count in the new list. With files deleted in between it missed as many that nobody had
+touched; with files made it had some twice. cp -R, a backup or rm -r beside Finder, Spotlight or an ls could skip files.
+
+Now readdir gives offsets, and one belongs to its name: see the comment in the code. An offset is one of those
+small numbers, so a 32-bit program's long holds it, and it stays good for as long as the handle is open.
+
+Patch 0018 made the second listing of a handle start over; this replaces that rewind and keeps what it was for.
+
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2363,7 +2363,33 @@
+ }
+ 
++/*
++ * An open directory. macFUSE has one FUSE handle for all openers of a directory, so nothing here belongs to one listing:
++ * every name gets a number when it is first seen, its place in every listing through this handle, and keeps it while it
++ * exists. A listing goes by number, and its offsets are those numbers. One that starts (offset 0, and so rewinddir)
++ * reads the directory again: names gone since are dropped, new ones are numbered after all others, so a listing another
++ * reader is in the middle of goes on where it was and misses or repeats nothing that was there all along.
++ *
++ * The filesystem's own offsets would not do: APFS's is a count of the names before, and NTFS's a place in a B-tree node,
++ * and both shift when another name comes or goes. libfuse holds a lock per handle around readdir.
++ */
++struct lklfuse_dirent {
++	unsigned int num;	/* its number, from 1 */
++	unsigned int at;	/* its struct lkl_linux_dirent64, in raw */
++};
++
++struct lklfuse_dirh {
++	int fd;
++	int read;			/* the directory has been read */
++	unsigned int n, last;		/* entries, and the last number given */
++	struct lklfuse_dirent *ents;	/* by number */
++	char *raw;
++};
++
++/* room that Linux always finds enough for one more entry */
++#define LKLFUSE_DIRENT_ROOM	4096
++
+ static int lklfuse_opendir(const char *path, struct fuse_file_info *fi)
+ {
+-	struct lkl_dir *dir;
++	struct lklfuse_dirh *h;
+ 	char pbuf[LKLFUSE_PATH_MAX];
+ 	int err;
+@@ -2373,49 +2399,160 @@
+ 	if ((err = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path)))
+ 		return err;
+-	dir = lkl_opendir(path, &err);
+-	if (!dir)
+-		return lklfuse_err(err);
++	h = calloc(1, sizeof(*h));
++	if (!h)
++		return -ENOMEM;
++	h->fd = lkl_sys_open(path, LKL_O_RDONLY | LKL_O_DIRECTORY, 0);
++	if (h->fd < 0) {
++		err = lklfuse_err(h->fd);
++		free(h);
++		return err;
++	}
+ 
+-	fi->fh = (uintptr_t)dir;
++	fi->fh = (uintptr_t)h;
+ 
+ 	return 0;
+ }
+ 
+-/** Read directory
+- *
+- * This supersedes the old getdir() interface.  New applications
+- * should use this.
+- *
+- * The filesystem may choose between two modes of operation:
+- *
+- * 1) The readdir implementation ignores the offset parameter, and
+- * passes zero to the filler function's offset.  The filler
+- * function will not return '1' (unless an error happens), so the
+- * whole directory is read in a single readdir operation.  This
+- * works just like the old getdir() method.
+- *
+- * 2) The readdir implementation keeps track of the offsets of the
+- * directory entries.  It uses the offset parameter and always
+- * passes non-zero offset to the filler function.  When the buffer
+- * is full (or an error happens) the filler function will return
+- * '1'.
+- *
+- * Introduced in version 2.3
++/*
++ * The whole directory FD as one getdents64 writes it, into *RAW (malloc'd): its length, or a negative LKL errno. One
++ * call, because Linux keeps a directory from changing for as long as a call lasts and no longer; so a buffer too small
++ * is thrown away, not added to. The call after it, which finds the end, could give a name again if one came between the
++ * two (lklfuse serves one request at a time, so none does today); lklfuse_dir_refresh takes each name once.
+  */
++static long lklfuse_dir_read(int fd, char **raw)
++{
++	size_t size = 65536, len;
++	char *buf = NULL, *p;
++	long n;
++
++	for (;; size *= 4) {
++		p = size <= INT_MAX ? realloc(buf, size) : NULL;
++		if (!p) {
++			free(buf);
++			return -LKL_ENOMEM;
++		}
++		buf = p;
++		len = 0;
++		n = lkl_sys_lseek(fd, 0, LKL_SEEK_SET);
++		if (n >= 0)
++			while (size - len >= LKLFUSE_DIRENT_ROOM &&
++			       (n = lkl_sys_getdents64(fd, (struct lkl_linux_dirent64 *)(buf + len), size - len)) > 0)
++				len += n;
++		if (n < 0) {
++			free(buf);
++			return n;
++		}
++		if (n == 0)
++			break;
++	}
++	p = realloc(buf, len ? len : 1);
++	*raw = p ? p : buf;
++	return len;
++}
++
++static struct lkl_linux_dirent64 *lklfuse_dirent_at(char *raw, unsigned int at)
++{
++	return (struct lkl_linux_dirent64 *)(raw + at);
++}
++
++static unsigned int lklfuse_name_hash(const char *s)
++{
++	unsigned int h = 2166136261u;
++
++	while (*s)
++		h = (h ^ (unsigned char)*s++) * 16777619u;
++	return h ^ h >> 15;
++}
++
++/* read the directory again: 0, or a negative host errno with H as it was */
++static int lklfuse_dir_refresh(struct lklfuse_dirh *h)
++{
++	unsigned int last = h->last;
++	unsigned int *slot, mask, count = 0, kept = 0, i, k;
++	struct lklfuse_dirent *ents;
++	char *raw, *name;
++	long len, at;
++
++	len = lklfuse_dir_read(h->fd, &raw);
++	if (len < 0)
++		return lklfuse_err(len);
++	for (at = 0; at < len; at += lklfuse_dirent_at(raw, at)->d_reclen)
++		count++;
++	/* the old entries first, each at its index and num 0 until it is found again, then the new ones */
++	ents = malloc(((size_t)h->n + count + 1) * sizeof(*ents));
++	for (mask = 1; mask < (h->n + (unsigned long long)count) * 2; mask *= 2)
++		;
++	slot = calloc(mask--, sizeof(*slot));	/* by name: an index into ents, plus 1 */
++	if (!ents || !slot) {
++		free(ents);
++		free(slot);
++		free(raw);
++		return -ENOMEM;
++	}
++	for (i = 0; i < h->n; i++) {
++		ents[i].num = 0;
++		k = lklfuse_name_hash(lklfuse_dirent_at(h->raw, h->ents[i].at)->d_name) & mask;
++		while (slot[k])
++			k = (k + 1) & mask;
++		slot[k] = i + 1;
++	}
++	count = h->n;
++	for (at = 0; at < len; at += lklfuse_dirent_at(raw, at)->d_reclen) {
++		name = lklfuse_dirent_at(raw, at)->d_name;
++		for (k = lklfuse_name_hash(name) & mask; slot[k]; k = (k + 1) & mask) {
++			i = slot[k] - 1;
++			if (!strcmp(name, i < h->n ? lklfuse_dirent_at(h->raw, h->ents[i].at)->d_name :
++						     lklfuse_dirent_at(raw, ents[i].at)->d_name))
++				break;
++		}
++		if (!slot[k]) {
++			if (last == INT_MAX) {
++				free(slot);
++				free(ents);
++				free(raw);
++				return -EOVERFLOW;
++			}
++			slot[k] = count + 1;
++			ents[count].num = ++last;
++			ents[count++].at = at;
++		} else if (i < h->n) {
++			ents[i].num = h->ents[i].num;
++			ents[i].at = at;
++		}
++	}
++	for (i = 0; i < count; i++)
++		if (ents[i].num)
++			ents[kept++] = ents[i];
++	free(slot);
++	free(h->ents);
++	free(h->raw);
++	h->ents = ents;
++	h->raw = raw;
++	h->last = last;
++	h->n = kept;
++	h->read = 1;
++	return 0;
++}
++
+ static int lklfuse_readdir(const char *path, void *buf, fuse_fill_dir_t fill,
+ 			 off_t off, struct fuse_file_info *fi,
+ 			 enum fuse_readdir_flags flags)
+ {
+-	struct lkl_dir *dir = (struct lkl_dir *)(uintptr_t)fi->fh;
+-	struct lkl_linux_dirent64 *de;
++	struct lklfuse_dirh *h = (struct lklfuse_dirh *)(uintptr_t)fi->fh;
++	unsigned int lo = 0, hi, mid;
++	int err;
+ 
+-	/*
+-	 * Every call lists the whole directory from its start (the offset is ignored, mode 1 above). libfuse calls again
+-	 * for each read at offset 0 (SUS's rewinddir), on the handle it already read to its end; and macFUSE gives every
+-	 * opener of a directory the one FUSE handle it has open, so ls while another process (mds, fseventsd, Finder)
+-	 * holds the directory open reads from offset 0 on that same handle. Without the rewind, that listing was empty.
+-	 */
+-	lkl_rewinddir(dir);
+-	while ((de = lkl_readdir(dir))) {
++	if ((off == 0 || !h->read) && (err = lklfuse_dir_refresh(h)))
++		return err;
++	/* the first entry numbered over OFF, which is the number of the last one the reader has */
++	for (hi = h->n; lo < hi; ) {
++		mid = lo + (hi - lo) / 2;
++		if (h->ents[mid].num > off)
++			hi = mid;
++		else
++			lo = mid + 1;
++	}
++	for (; lo < h->n; lo++) {
++		struct lkl_linux_dirent64 *de = lklfuse_dirent_at(h->raw, h->ents[lo].at);
+ 		struct stat st = { 0, };
+ 		char shown[NAME_MAX + 1];
+@@ -2425,11 +2562,8 @@
+ 
+ 		/* HFS+'s form, or the name as stored when that is over NAME_MAX */
+-		if (fill(buf, lklfuse_nf_shown(de->d_name, shown, sizeof(shown)), &st, 0, 0))
++		if (fill(buf, lklfuse_nf_shown(de->d_name, shown, sizeof(shown)), &st, h->ents[lo].num, 0))
+ 			break;
+ 	}
+ 
+-	if (!de)
+-		return lklfuse_err(lkl_errdir(dir));
+-
+ 	return 0;
+ }
+@@ -2437,7 +2571,11 @@
+ static int lklfuse_releasedir(const char *path, struct fuse_file_info *fi)
+ {
+-	struct lkl_dir *dir = (struct lkl_dir *)(uintptr_t)fi->fh;
++	struct lklfuse_dirh *h = (struct lklfuse_dirh *)(uintptr_t)fi->fh;
++	int ret = lkl_sys_close(h->fd);
+ 
+-	return lklfuse_err(lkl_closedir(dir));
++	free(h->ents);
++	free(h->raw);
++	free(h);
++	return lklfuse_err(ret);
+ }
+ 
+@@ -2445,6 +2583,5 @@
+ 			  struct fuse_file_info *fi)
+ {
+-	struct lkl_dir *dir = (struct lkl_dir *)(uintptr_t)fi->fh;
+-	int fd = lkl_dirfd(dir);
++	int fd = ((struct lklfuse_dirh *)(uintptr_t)fi->fh)->fd;
+ 
+ 	if (datasync)

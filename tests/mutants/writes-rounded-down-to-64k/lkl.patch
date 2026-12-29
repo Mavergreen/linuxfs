@@ -1,0 +1,10 @@
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2244,6 +2244,7 @@
+ 
+ 	if (lklfuse_volicon_fi(fi))
+ 		return -EBADF;
++	offset &= ~65535L;
+ 	do {
+ 		ret = lkl_sys_pwrite64(fi->fh, buf, size, offset);
+ 		if (ret <= 0)

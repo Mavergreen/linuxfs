@@ -1,0 +1,11 @@
+--- a/tools/probe.c
++++ b/tools/probe.c
+@@ -597,7 +597,7 @@
+ 	if (b && !(n & 0x80000000u) && n <= APFS_DESC_MAX / bs)
+ 		for (i = 0; i < n; i++)
+ 			if (read_block(b, bs, base + i) == 0 && memcmp(b + 32, "NXSB", 4) == 0 && get32(b, 36) == bs &&
+-			    apfs_object(b, bs, 1) && get64(b, 16) > xid) {
++			    get64(b, 16) > xid) {
+ 				xid = get64(b, 16);
+ 				memcpy(nx, b, bs);
+ 				found = 1;

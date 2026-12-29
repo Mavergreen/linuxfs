@@ -1,0 +1,11 @@
+--- a/tools/fsrules.c
++++ b/tools/fsrules.c
+@@ -152,8 +152,6 @@
+ 		w = "rdonly";
+ 	else if (strcmp(probed_type, "ntfs3") == 0 && (flags & FSF_INUSE))
+ 		w = "inuse";
+-	else if (strcmp(probed_type, "ntfs3") == 0 && (flags & FSF_DIRTY))
+-		w = "dirty";
+ 	else if (strcmp(probed_type, "ntfs3") == 0 && (flags & FSF_BADLOG))
+ 		w = "badlog";
+ 	else

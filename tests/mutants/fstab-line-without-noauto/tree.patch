@@ -1,0 +1,11 @@
+--- a/tools/fstab.c
++++ b/tools/fstab.c
+@@ -144,7 +144,7 @@
+ 	    (bundle && fstab_bundle_refusal(bundle)))
+ 		return -1;
+ 	if (bundle) {
+-		snprintf(entry, sizeof entry, "%s none %s rw,noauto %s", espec, bundle, TAG);
++		snprintf(entry, sizeof entry, "%s none %s rw %s", espec, bundle, TAG);
+ 		elen = strlen(entry);
+ 	}
+ 	if (cap > FSTAB_MAX + 1)

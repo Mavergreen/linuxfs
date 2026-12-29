@@ -31,7 +31,7 @@ printf '#!/bin/sh\necho "$*" >> "%s/cli.calls"\nexit 0\n' "$D" > "$D/cli"; chmod
 dd if=/dev/zero of="$D/blank.img" bs=1m count=16 2>/dev/null
 dev=
 ap=
-trap 'kill $ap 2>/dev/null; [ -z "$dev" ] || hdiutil detach -quiet -force "$dev" 2>/dev/null; rm -rf "$H"' EXIT
+trap 'kill $ap 2>/dev/null; [ -z "$dev" ] || hdiutil detach -quiet -force "$dev" 2>/dev/null; rm -rf "$H"; test -z "${passed:-}" || sh "$ROOT/tests/lib/drop-work.sh" "$D"' EXIT
 agent() { HOME=$H LINUXFS_CLI=$D/cli LINUXFS_KEYCHAIN=off LINUXFS_SWEEP_DELAY=${SWEEP:-600} "$D/agent" 2>> "$D/agent.log" & ap=$!
   i=0; while [ -z "$(printf 'find\tdisk0\n' | nc -w 1 -U "$SOCK" 2>/dev/null)" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; }
 req() { nc -w 5 -U "$SOCK"; }
@@ -125,4 +125,5 @@ defaults write "$LINUXFS_PREFS_DOMAIN" "Ignore:new one" -bool true
 : > "$D/notices"; agent; sleep 1
 [ "$(cat "$D/notices")" = 'linuxfs no longer skips "new one" by name: attach it and run linuxfs ignore' ]; ok $? "a label added later is told of, alone (got: $(tr '\n' '|' < "$D/notices"))"
 kill $ap; wait $ap 2>/dev/null
+[ $bad != 0 ] || passed=1
 echo "1..$n"; exit $bad

@@ -1,0 +1,11 @@
+--- a/tools/media.c
++++ b/tools/media.c
+@@ -23,7 +23,7 @@
+ 			continue;
+ 		}
+ 		if (target.backing == m.backing && target.offset < m.offset + m.length &&
+-		    m.offset < target.offset + target.length)
++		    m.offset <= target.offset)
+ 			return MEDIA_OVERLAP;
+ 	}
+ 	return result;

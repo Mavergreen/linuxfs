@@ -1,0 +1,11 @@
+--- a/tools/probe.c
++++ b/tools/probe.c
+@@ -657,8 +657,6 @@
+ 			size_t k = keys + (b[e] | b[e + 1] << 8), back = b[e + 2] | b[e + 3] << 8, v;
+ 			uint64_t oid, kx;
+ 
+-			if (back > vend)
+-				goto done;
+ 			v = vend - back;
+ 			if (k + 16 > bs || v + 16 > bs || v < keys)
+ 				goto done;

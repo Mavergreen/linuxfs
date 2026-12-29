@@ -1,0 +1,9 @@
+--- a/tools/wipe.c
++++ b/tools/wipe.c
+@@ -128,5 +128,5 @@
+ 		}
+ 	}
+ 
+-	return io->flush(io->context) == 0 ? 0 : -1;
++	return 0;
+ }

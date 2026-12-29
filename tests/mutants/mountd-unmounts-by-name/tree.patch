@@ -1,0 +1,12 @@
+--- a/tools/mountd.c
++++ b/tools/mountd.c
+@@ -1174,8 +1174,7 @@
+  * says "unmount MNT" instead. */
+ static void undo_orphan(const struct mountd_req *r, const char *mnt)
+ {
+-	if (!topmost_is_roots(r->fs, r->bsd, mnt))
+-		return;
++	(void)topmost_is_roots(r->fs, r->bsd, mnt);
+ #ifdef LINUXFS_MOUNTD_TEST
+ 	fprintf(stderr, "unmount %s\n", mnt);
+ #else

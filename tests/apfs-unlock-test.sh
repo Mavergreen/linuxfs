@@ -8,7 +8,10 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 D=$(mktemp -d "${TMPDIR:-/tmp}/apfs-unlock-test.XXXXXX")
 trap 'rm -rf "$D"' EXIT
-cc -std=c99 -Wall -Wextra -Werror -I"$ROOT/tests/lib" -I"$ROOT/components/linux-apfs/src" \
+. "$ROOT/build/msc.sh"
+CL=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/clang22" 2>/dev/null) || exit 1
+SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" 2>/dev/null) || exit 1
+"$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -fuse-ld=lld -std=c99 -Wall -Wextra -Werror -I"$ROOT/tests/lib" -I"$ROOT/components/linux-apfs/src" \
   -o "$D/t" "$ROOT/tests/apfs-unlock-test.c" "$ROOT/components/linux-apfs/src/unlock.c"
 gzip -dc "$ROOT/tests/fixtures/apfs/enc.img.gz" > "$D/enc.img"
 "$D/t" "$D/enc.img"

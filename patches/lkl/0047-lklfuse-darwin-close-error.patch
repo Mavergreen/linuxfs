@@ -1,0 +1,215 @@
+lklfuse: close() fails when an attribute of the file could not be stored
+
+10.9's mv and cp hear that a fork or an attribute could not be stored (a full disk, say), and go on: mv exits 0 with the source
+deleted, cp exits 0. An error from close() stops both: mv keeps the source, and both exit 1. So a file open for writing whose
+attribute was refused for want of room, or whose ._NAME could not grow, says so once more when it is closed. A refusal by
+kind (ENOTSUP), by XATTR_CREATE or by permission is not such a loss.
+
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -1479,6 +1479,121 @@
+ 	return has;
+ }
+ 
++/*
++ * A copier hears of an attribute it could not store, warns or not, and goes on: 10.9's mv then deletes the source, and cp
++ * exits 0. An error from close() stops both (mv keeps the source, and both exit 1). So the files open for writing are
++ * kept here, and one whose attribute was refused for want of room says so once more when it is closed. What 10.9 fails to
++ * write into ._NAME counts as NAME's.
++ */
++struct lklfuse_wfile {
++	uint64_t fh;
++	unsigned long long dev, ino;	/* the file, or for a ._NAME (ad) NAME */
++	int ad;
++	long err;
++};
++static struct lklfuse_wfile *lklfuse_wfiles;
++static int lklfuse_wn, lklfuse_wmax;
++
++/* the errors that lose an attribute the caller was entitled to: not a refusal by kind, by flags or by permission */
++static int lklfuse_xlost(long ret)
++{
++	return ret == -LKL_ENOSPC || ret == -LKL_EDQUOT || ret == -LKL_EFBIG || ret == -LKL_EIO || ret == -LKL_ENAMETOOLONG;
++}
++
++static void lklfuse_wmark(unsigned long long dev, unsigned long long ino, long ret)
++{
++	int i;
++
++	for (i = 0; lklfuse_xlost(ret) && i < lklfuse_wn; i++)
++		if (!lklfuse_wfiles[i].ad && lklfuse_wfiles[i].dev == dev && lklfuse_wfiles[i].ino == ino)
++			lklfuse_wfiles[i].err = ret;
++}
++
++/* RET, a set of an attribute of PATH */
++static long lklfuse_wset(const char *path, long ret)
++{
++	struct lkl_stat st;
++
++	if (lklfuse_wn && lklfuse_xlost(ret) && lkl_sys_lstat(path, &st) == 0)
++		lklfuse_wmark(st.st_dev, st.st_ino, ret);
++	return ret;
++}
++
++/* PATH, a ._NAME, into the path of NAME: 1, or 0 when PATH is no ._ file */
++static int lklfuse_adf_of(const char *path, char *buf, size_t len)
++{
++	const char *name = strrchr(path, '/');
++	int n;
++
++	name = name ? name + 1 : path;
++	if (strncmp(name, "._", 2) || !name[2])
++		return 0;
++	n = snprintf(buf, len, "%.*s%s", (int)(name - path), path, name + 2);
++	return n >= 0 && (size_t)n < len;
++}
++
++/* PATH was opened for writing as FH (FH -1: it could not be, RET) */
++static void lklfuse_wopen(const char *path, uint64_t fh, long ret)
++{
++	char nbuf[LKLFUSE_PATH_MAX], rbuf[LKLFUSE_PATH_MAX];
++	int ad = lklfuse_adf_of(path, nbuf, sizeof(nbuf));
++	struct lklfuse_wfile *w;
++	const char *of = path;
++	struct lkl_stat st;
++
++	if (ad && lklfuse_resolve(nbuf, rbuf, sizeof(rbuf), 0, &of))
++		return;
++	if (lkl_sys_lstat(of, &st))
++		return;
++	if (fh == (uint64_t)-1) {
++		if (ad)
++			lklfuse_wmark(st.st_dev, st.st_ino, ret);
++		return;
++	}
++	if (lklfuse_wn == lklfuse_wmax) {
++		w = realloc(lklfuse_wfiles, (lklfuse_wmax + 64) * sizeof(*w));
++		if (!w)
++			return;
++		lklfuse_wfiles = w;
++		lklfuse_wmax += 64;
++	}
++	w = &lklfuse_wfiles[lklfuse_wn++];
++	w->fh = fh;
++	w->dev = st.st_dev;
++	w->ino = st.st_ino;
++	w->ad = ad;
++	w->err = 0;
++}
++
++/* RET, a write to FH or its new size: a ._NAME that could not grow is an attribute NAME lost */
++static long lklfuse_wrote(uint64_t fh, long ret)
++{
++	int i;
++
++	for (i = 0; lklfuse_xlost(ret) && i < lklfuse_wn; i++)
++		if (lklfuse_wfiles[i].fh == fh && lklfuse_wfiles[i].ad)
++			lklfuse_wmark(lklfuse_wfiles[i].dev, lklfuse_wfiles[i].ino, ret);
++	return ret;
++}
++
++/* what close() of FH answers, once; GONE: FH is released */
++static long lklfuse_wclose(uint64_t fh, int gone)
++{
++	long ret = 0;
++	int i;
++
++	for (i = 0; i < lklfuse_wn; i++) {
++		if (lklfuse_wfiles[i].fh != fh)
++			continue;
++		ret = lklfuse_wfiles[i].err;
++		lklfuse_wfiles[i].err = 0;
++		if (gone)
++			lklfuse_wfiles[i] = lklfuse_wfiles[--lklfuse_wn];
++		break;
++	}
++	return ret;
++}
++
+ /* the answer that has 10.9 put an attribute of PATH in ._NAME, unless there can be none: then RET, or why */
+ static long lklfuse_xspill(const char *path, long ret)
+ {
+@@ -1572,9 +1687,9 @@
+ 	if (strcmp(mac, LKLFUSE_FINDERINFO) == 0 && size != LKLFUSE_FINDERINFO_LEN)
+ 		return -ERANGE;
+ 	if (lklfuse_xnone(path))
+-		return lklfuse_err(lklfuse_xspill(path, -LKL_EOPNOTSUPP));
++		return lklfuse_err(lklfuse_wset(path, lklfuse_xspill(path, -LKL_EOPNOTSUPP)));
+ 	if (strcmp(mac, LKLFUSE_RESOURCEFORK) == 0)
+-		return lklfuse_err(lklfuse_xfork_set(path, val, size, flags, pos));
++		return lklfuse_err(lklfuse_wset(path, lklfuse_xfork_set(path, val, size, flags, pos)));
+ 	if (pos)
+ 		return -EINVAL;
+ 	ret = lklfuse_xfind(path, mac, &at);
+@@ -1590,7 +1705,7 @@
+ 		ret = at.loc == XL_NONE ? lklfuse_xspill(path, -LKL_ENOSPC) : -LKL_ENOSPC;
+ 	}
+ 	free(at.val);
+-	return lklfuse_err(ret);
++	return lklfuse_err(lklfuse_wset(path, ret));
+ }
+ 
+ static int lklfuse_xset(const char *path, const char *mac, const char *val, size_t size, int flags)
+@@ -1804,6 +1919,9 @@
+ #define lklfuse_xlist(path, list, size) lklfuse_err(lkl_sys_llistxattr(path, list, size))
+ #define lklfuse_xremove(path, name) lklfuse_err(lkl_sys_lremovexattr(path, name))
+ #define lklfuse_rename_flags(flags) (flags)
++#define lklfuse_wopen(path, fh, ret) ((void)0)
++#define lklfuse_wrote(fh, ret) (ret)
++static inline long lklfuse_wclose(uint64_t fh, int gone) { return 0; }
+ 
+ static inline int lklfuse_resolve(const char *path, char *buf, size_t len, int create, const char **out)
+ {
+@@ -2319,7 +2437,7 @@
+ 	if (!fi && lklfuse_volicon_is(path) && (ret = lklfuse_mknod(path, S_IFREG | 0644, 0)))
+ 		return ret;
+ 	if (fi)
+-		ret = lkl_sys_ftruncate(fi->fh, off);
++		ret = lklfuse_wrote(fi->fh, lkl_sys_ftruncate(fi->fh, off));
+ 	else if ((ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path)))
+ 		return ret;
+ 	else
+@@ -2401,6 +2519,8 @@
+ #endif
+ 
+ 	ret = lkl_sys_open(path, flags, mode);
++	if ((fi->flags & O_ACCMODE) != O_RDONLY)
++		lklfuse_wopen(path, ret < 0 ? (uint64_t)-1 : (uint64_t)ret, ret);
+ 	if (ret < 0)
+ 		return lklfuse_err(ret);
+ 
+@@ -2480,6 +2600,7 @@
+ 		return 0;
+ 	r = n;
+ undo:
++	lklfuse_wclose(fi->fh, 1);
+ 	lkl_sys_close(fi->fh);
+ 	lklfuse_unlink(path);
+ 	return n < 0 ? n : r < 0 ? lklfuse_err(r) : -EIO;
+@@ -2541,7 +2662,7 @@
+ 		buf += ret;
+ 	} while (size > 0);
+ 
+-	return lklfuse_err(ret < 0 ? ret : orig_size - (ssize_t)size);
++	return lklfuse_err(ret < 0 ? lklfuse_wrote(fi->fh, ret) : orig_size - (ssize_t)size);
+ }
+ 
+ 
+@@ -2576,13 +2697,16 @@
+ 
+ static int lklfuse_flush(const char *path, struct fuse_file_info *fi)
+ {
+-	return 0;
++	if (lklfuse_volicon_fi(fi))
++		return 0;
++	return lklfuse_err(lklfuse_wclose(fi->fh, 0));
+ }
+ 
+ static int lklfuse_release(const char *path, struct fuse_file_info *fi)
+ {
+ 	if (lklfuse_volicon_fi(fi))
+ 		return 0;
++	lklfuse_wclose(fi->fh, 1);
+ 	return lklfuse_err(lkl_sys_close(fi->fh));
+ }
+ 

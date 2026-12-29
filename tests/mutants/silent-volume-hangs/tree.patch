@@ -1,0 +1,11 @@
+--- a/cli/linuxfs
++++ b/cli/linuxfs
+@@ -685,7 +685,7 @@
+     case $r in
+       0) [ "$(field 1 "$there")" != "$1" ] || { at=$p; break; } ;;
+       1) ;;
+-      3) [ "$(field 1 "$there")" != "$1" ] && [ -n "$there" ] || no_answer "$mnt" ;;
++      3) ;;
+       4) die "$mnt: several volumes are mounted there, and it cannot be told which is $src; unmount the others first" ;;
+       *) die "cannot read the mount table" ;;
+     esac

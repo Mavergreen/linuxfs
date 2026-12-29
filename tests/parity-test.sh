@@ -507,7 +507,7 @@ names_log() {
   if test -f "$STUB/names-scanning"; then m=scanning; else m=exact; fi
   printf '%s\n' "lklfuse: mounting" "lklfuse: names: $m (stub)" > "$STUB/rootlogs/r$1.log"
   f=$(fs_of "$1") mp=$(field "$1" mp)
-  { echo "Nov 25 10:00:00 stubhost linuxfs-mount[9]: mount_$f: $1 on $mp: mount_macfuse -o allow_other,nosuid,nodev,local,volname=$(field "$1" vol),fsname=/dev/$1,noappledouble,blocksize=4096,fstypename=$f (pid 99)"
+  { echo "Nov 25 10:00:00 stubhost linuxfs-mount[9]: mount_$f: $1 on $mp: mount_macfuse -o allow_other,nosuid,nodev,local,volname=$(field "$1" vol),fsname=/dev/$1,blocksize=4096,fstypename=$f (pid 99)"
     test ! -f "$STUB/da-macfuse-failed" || echo "Nov 25 10:00:00 stubhost mount_macfuse[99]: mount_macfuse: failed to mount $mp@/dev/macfuse0: Operation not permitted"
     test ! -f "$STUB/da-owner-pseudo" || echo "Nov 25 10:00:00 stubhost diskarbitrationd[8]: created disk, id = $mp?owner=0"
     echo "Nov 25 10:00:00 stubhost linuxfs-mount[9]: mount_$f: $1 mounted on $mp by root, served by _linuxfs"; } >> "$PARITY_SYSLOG"
@@ -1055,7 +1055,7 @@ expect census_busy_force_unmount_fs grep -q '^diskutil unmount force .*/vols/bus
 uaa_stopped() { awk '/osascript .*eject disk/ { e = 1; k = 0 } /^guest-macosx-aqua killall UnmountAssistantAgent$/ { if (e) k = 1 }
   e && /TextEdit.*quit saving no/ { f = 1; ok = k; exit } END { exit !(f && ok) }' "$S/calls"; }
 expect census_busy_unmount_assistant_stopped uaa_stopped
-expect census_busy_eject_retried grep -q '^# census: retrying diskutil eject /dev/disk' "$P/busy.ext4.cycles.txt"
+expect census_busy_eject_retried grep -q '^# RETRIED census-eject: diskutil eject /dev/disk' "$P/busy.ext4.cycles.txt"
 expect census_busy_eject_lsof grep -q '^#   COMMAND PID USER (stub lsof lsof .*/vols/busy-ext4)' "$P/busy.ext4.cycles.txt"
 # spec: tests/lib/parity.sh census_busy_bar -- (a)'s bar: ext4 busy once (the stub's busy-ext4), HFS+ never: not ok, and why; the only not ok
 expect census_busy_bar_notok has "$r" "^not ok - parity busy.ext4.cycles (hfs 0 of 20, ext4 1 of 20)$"
@@ -1530,7 +1530,7 @@ expect census_finder_apfs_icon_by_design test "$(grep -c '^icon apfs: differs fr
 # spec: tests/lib/parity.sh census_trash_tags_case -- census_trash_tags_case: Finder's delete, .Trashes and empty trash; a tag and a label, after a remount too; the
 #   oversized xattr; pathconf against HFS+ and against HFSX. APFS, read-only, gets the case step alone.
 # spec: tests/lib/parity.sh census_trashes -- census_trashes MP UID: .Trashes/UID alone (its mode, owner and group, then what it holds, less Finder's .DS_Store and ._
-#   files, which noappledouble keeps off a linuxfs volume); census_trashes_dir MP: .Trashes itself, a record
+#   files, which come and go by themselves); census_trashes_dir MP: .Trashes itself, a record
 mkdir -p "$T/tr/.Trashes/501"; : > "$T/tr/.Trashes/501/.DS_Store"; : > "$T/tr/.Trashes/501/._trash-me"; : > "$T/tr/.Trashes/501/trash-me"
 r=$(census_trashes "$T/tr" 501 2>&1)
 expect census_trashes_uid_only test "$(printf '%s\n' "$r" | grep -c '/\.Trashes ')" -eq 0 -a "$(printf '%s\n' "$r" | grep -c '/\.Trashes/501 ')" -eq 1
@@ -2125,12 +2125,12 @@ expect smoke_share_opt_seen not nso 601 /h/mnt allow_root
 printf '%s\n' '  601 /p/lklfuse -f -o type=ext4,local /h/ext4.img /h/mnt2' > "$T/nso.ps"
 expect smoke_no_share_opt_none not nso 601 /h/mnt allow_root
 # spec: tests/smoke-mavericks.sh lklfuse_opts_of -- the real image's volname is "my data": the -o is read whole, past its space
-printf '%s\n' '  601 /p/lklfuse -f -o type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,noappledouble,fstypename=ext4,fssubtype=7,allow_root,uid=601,gid=20,owner=root /h/ext4.img /h/mnt' > "$T/nso.ps"
+printf '%s\n' '  601 /p/lklfuse -f -o type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,fstypename=ext4,fssubtype=7,allow_root,uid=601,gid=20,owner=root /h/ext4.img /h/mnt' > "$T/nso.ps"
 expect smoke_share_opt_seen_spaced not nso 601 /h/mnt allow_root
-printf '%s\n' '  601 /p/lklfuse -f -o type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,noappledouble,fstypename=ext4,fssubtype=7,uid=601,gid=20,owner=root /h/ext4.img /h/mnt' > "$T/nso.ps"
+printf '%s\n' '  601 /p/lklfuse -f -o type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,fstypename=ext4,fssubtype=7,uid=601,gid=20,owner=root /h/ext4.img /h/mnt' > "$T/nso.ps"
 expect smoke_no_share_opt_spaced nso 601 /h/mnt allow_root
 r=$( (eval "$(smoke_fn lklfuse_opts_of)"; ps() { cat "$T/nso.ps"; }; lklfuse_opts_of 601 /h/mnt) )
-expect smoke_lklfuse_opts_whole test "$r" = "type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,noappledouble,fstypename=ext4,fssubtype=7,uid=601,gid=20,owner=root"
+expect smoke_lklfuse_opts_whole test "$r" = "type=ext4,lock=/l,local,volname=my data,fsname=linuxfs@ext4.img,fstypename=ext4,fssubtype=7,uid=601,gid=20,owner=root"
 rm -f "$T/nso.ps"
 # spec: tests/smoke-mavericks.sh lklfuse_opts_of -- its ps, and the section's dscl reads, are bounded
 expect smoke_lklfuse_opts_bounded test -n "$(smoke_fn lklfuse_opts_of | grep 'bounded 100 ps ')"
@@ -2341,24 +2341,7 @@ expect smoke_log_pos_backslash test "$(lpfn log_pos)" = "2|$(head -n 1 "$lp_l")"
 r=$( (PARITY_SYSLOG=$lp_l; lpfn eval 'p=$(log_pos); echo two >> "$PARITY_SYSLOG"; log_since "$p"') )
 expect smoke_log_since_backslash test "$r" = two
 rm -f "$lp_l"
-# spec: cli/linuxfs image_lock -- the before-login held-lock case holds the lock the CLI takes for $dev (cli/linuxfs image_lock: a disk hdiutil
-#   attached from an image takes the image file's lock, -sN for a partition), never the first file in _linuxfs's lock
-#   directory, which every root mount since login now fills
-ll_d=/private/var/db/linuxfs/Library/Caches/dev.mavergreen.linuxfs/locks
-if test "$(uname -s)" = Darwin; then   # platform: stat -f %d is BSD stat's device number
-  : > "$T/ll.img"
-  # spec: cli/linuxfs image_lock -- the CLI's own lines name the expected lock: image_lock, and cmd_mount's whole-disk and -sN derivation
-  #   (cli/linuxfs: whole=${blk%s[0-9]*}, then lockname=...-s${blk##*s} for a partition), image_of standing in for hdiutil
-  cli_lock() { (blk=$1; eval "$(grep '^image_lock()' "$here/../cli/linuxfs")"; image_of() { echo "$T/ll.img"; }
-    eval "$(grep -E '^ *whole=\$\{blk%s\[0-9\]\*\}; img=\$\(image_of "\$whole"\)$' "$here/../cli/linuxfs")"
-    eval "$(grep -E '^ *lockname=\$\(image_lock "\$img"\); \[ "\$whole" = "\$blk" \] \|\| lockname=' "$here/../cli/linuxfs")"
-    echo "$lockname"); }
-  ll() { (eval "$(smoke_fn login_lock)"; login_lock "$@"); }
-  expect smoke_login_lock_cli_lines test "$(cli_lock /dev/disk2s1)" != "$(cli_lock /dev/disk2)" -a -n "$(cli_lock /dev/disk2)"
-  expect smoke_login_lock_whole test "$(ll "$T/ll.img" /dev/disk2)" = "$ll_d/linuxfs-$(cli_lock /dev/disk2).lock"
-  expect smoke_login_lock_partition test "$(ll "$T/ll.img" /dev/disk2s1)" = "$ll_d/linuxfs-$(cli_lock /dev/disk2s1).lock"
-  rm -f "$T/ll.img"
-else for t in smoke_login_lock_cli_lines smoke_login_lock_whole smoke_login_lock_partition; do echo "ok - $t # SKIP not a Mac"; done; fi
+# spec: tests/login-lock-darwin.sh -- that login_lock names the lock the CLI takes
 expect smoke_login_lock_used test -n "$(grep 'lk=$(login_lock "$W/img/login-ext4.img" "$dev")' "$sm")"
 expect smoke_login_lock_not_first test -z "$(grep -e '/\*\.lock' "$sm")"
 
@@ -2499,15 +2482,15 @@ echo ar > "$W/img/retry-once.img"; echo ar > "$W/img/retry-always.img"; echo ar 
 rm -f "$P/attach-retries.txt"
 r=$(da_attach_retry "$W/img/plain-ar.img" 2>&1); rc=$?
 expect attach_retry_none_rc test "$rc" -eq 0
-expect attach_retry_none_quiet hasnt "$r" "retrying"
+expect attach_retry_none_quiet hasnt "$r" "RETRIED"
 expect attach_retry_none_unrecorded test ! -e "$P/attach-retries.txt"
 r=$(da_attach_retry "$W/img/retry-once.img" 2>&1); rc=$?
 expect attach_retry_once_rc test "$rc" -eq 0
-expect attach_retry_once_said has "$r" "^# retrying hdiutil attach: hdiutil: attach failed - no mountable file systems$"
+expect attach_retry_once_said has "$r" "^# RETRIED attach-stall: hdiutil attach: hdiutil: attach failed - no mountable file systems$"
 expect attach_retry_once_recorded grep -q "retry-once.img: no mountable file systems$" "$P/attach-retries.txt"
 r=$(da_attach_retry "$W/img/retry-always.img" 2>&1); rc=$?
 expect attach_retry_always_fails test "$rc" -ne 0
-expect attach_retry_always_once test "$(printf '%s\n' "$r" | grep -c '^# retrying hdiutil attach')" -eq 1
+expect attach_retry_always_once test "$(printf '%s\n' "$r" | grep -c '^# RETRIED attach-stall: ')" -eq 1
 expect attach_retry_always_recorded test "$(grep -c "retry-always.img" "$P/attach-retries.txt")" -eq 1
 expect attach_retry_counted test "$(attach_retries)" -eq 2
 # spec: tests/lib/attach-retry.sh da_attach_retry -- any other failure is not retried: no retry line, no record
@@ -2515,7 +2498,7 @@ echo ar > "$W/img/other-fail.img"
 mkdir -p "$T/bin2"; printf '#!/bin/sh\necho "hdiutil: attach failed - Resource temporarily unavailable" >&2; exit 1\n' > "$T/bin2/hdiutil"; chmod +x "$T/bin2/hdiutil"
 r=$(PATH=$T/bin2:$PATH; da_attach_retry "$W/img/other-fail.img" 2>&1); rc=$?
 expect attach_retry_other_fails test "$rc" -ne 0
-expect attach_retry_other_quiet hasnt "$r" "retrying"
+expect attach_retry_other_quiet hasnt "$r" "RETRIED"
 expect attach_retry_other_unrecorded test "$(attach_retries)" -eq 2
 rm -f "$W/img/other-fail.img"; rm -rf "$T/bin2"
 # spec: tests/lib/attach-retry.sh da_attach_retry -- the census counts stalls, so it never retries one; the smoke's finish says the count
@@ -2819,13 +2802,13 @@ rm -rf "${T:?}/rs"; rm -f "${T:?}/rl.ps" "${T:?}/rl.ax" "${T:?}/rl.log"
 # spec: tests/smoke-mavericks.sh da_root_mount -- da_root_mount: root's mount_macfuse line must name this disk's fsname
 r=$( (eval "$(smoke_fn da_root_mount)"; mounted_by_root() { :; }
   mount() { echo "/dev/disk5 on /Volumes/x (macfuse_ext4, local, nodev, nosuid, synchronous)"; }
-  syslog_since() { echo "Nov 25 x[9]: mount_ext4: disk5 on /Volumes/x: mount_macfuse -o allow_other,nosuid,nodev,fsname=/dev/disk9,noappledouble,blocksize=4096 (pid 9)"; echo "Nov 25 x[9]: mount_ext4: disk5 mounted on /Volumes/x by root, served by _linuxfs"; }
+  syslog_since() { echo "Nov 25 x[9]: mount_ext4: disk5 on /Volumes/x: mount_macfuse -o allow_other,nosuid,nodev,fsname=/dev/disk9,blocksize=4096 (pid 9)"; echo "Nov 25 x[9]: mount_ext4: disk5 mounted on /Volumes/x by root, served by _linuxfs"; }
   da_root_mount /Volumes/x /dev/disk5 ext4 '5|head'; echo "rc $?") 2>&1)
 expect smoke_da_root_mount_fsname has "$r" "^rc 1$"
 # spec: tools/fsrules.c fsrules_root_opts -- and its blocksize: a larger one than 4096 sends requests to the wrong offset
 drmb() { (eval "$(smoke_fn da_root_mount)"; mounted_by_root() { :; }
   mount() { echo "/dev/disk5 on /Volumes/x (macfuse_ext4, local, nodev, nosuid, synchronous)"; }
-  syslog_since() { echo "Nov 25 x[9]: mount_ext4: disk5 on /Volumes/x: mount_macfuse -o allow_other,nosuid,nodev,fsname=/dev/disk5,noappledouble$drmb_o,fstypename=ext4 (pid 9)"; echo "Nov 25 x[9]: mount_ext4: disk5 mounted on /Volumes/x by root, served by _linuxfs"; }
+  syslog_since() { echo "Nov 25 x[9]: mount_ext4: disk5 on /Volumes/x: mount_macfuse -o allow_other,nosuid,nodev,fsname=/dev/disk5$drmb_o,fstypename=ext4 (pid 9)"; echo "Nov 25 x[9]: mount_ext4: disk5 mounted on /Volumes/x by root, served by _linuxfs"; }
   da_root_mount /Volumes/x /dev/disk5 ext4 '5|head') > /dev/null 2>&1; }
 drmb_o=,blocksize=4096; expect smoke_da_root_mount_blocksize drmb
 drmb_o=,blocksize=65536; expect smoke_da_root_mount_big_blocksize not drmb

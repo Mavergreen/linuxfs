@@ -1,0 +1,11 @@
+--- a/tools/mountd.c
++++ b/tools/mountd.c
+@@ -1513,7 +1513,7 @@
+ 	uid_t console = console_uid();
+ 
+ 	for (i = 0; i < nqueued && nkids < lim.slots;)
+-		if (mountd_peer(queue[i].uid, console) != MP_SERVE) {
++		if (mountd_peer(queue[i].uid, console) != MP_SERVE && nqueued < 0) {
+ 			/* the console changed while it waited (a fast user switch): its own path, and no child */
+ 			int c = queue[i].fd;
+ 			uid_t uid = queue[i].uid;

@@ -10,7 +10,8 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/build/msc.sh"
-D=$HOME/Library/Caches/mm-build/linuxfs-fs-test; rm -rf "$D"; mkdir -p "$D"
+# platform: two checkouts may run this at once, so each has its own directory
+D=$HOME/Library/Caches/mm-build/linuxfs-fs-test-$(printf %s "$ROOT" | cksum | cut -d" " -f1); rm -rf "$D"; mkdir -p "$D"
 CL=$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$ROOT/components/clang22" 2>/dev/null) || exit 1
 SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" 2>/dev/null) || exit 1
 "$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -O2 -Wall -Werror -fuse-ld=lld -DLINUXFS_PROBE_NO_MAIN \
@@ -18,7 +19,7 @@ SDK=$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" 2>/dev/null) || exit 1
   -framework CoreFoundation -framework DiskArbitration || exit 1
 for n in macfuse_ext4.util macfuse_ntfs.util macfuse_btrfs.util fsck_macfuse_ext4 mount_macfuse_ext4 bogus.util; do cp "$D/linuxfs-fs" "$D/$n"; done
 # spec: tools/fs.c lock_disks -- gpt2.img: two ext4 partitions on one GPT disk (tests/lib/gpt-wrap.py), for the sibling partitions
-sh "$ROOT/build/linux-host.sh" sh -c "cd '$D' && sh '$ROOT/tests/lib/probe-images.sh' '$D' && blkid -s UUID -o value ext4.img > ext4.uuid && blkid -s UUID -o value btrfs.img > btrfs.uuid && python3 -I '$ROOT/tests/lib/gpt-wrap.py' ext4.img gpt2.img 0FC63DAF-8483-4772-8E79-3D69D8477DE4 ext4.img 0FC63DAF-8483-4772-8E79-3D69D8477DE4" || exit 1
+sh "$ROOT/tests/lib/linux-side.sh" make fs-test "$D" || exit 1
 n=0 bad=0
 # spec: tools/fs.c ask_mountd -- the console user's mount program asks root's daemon first; no case here meets a real one (the ask: cases name their own)
 LINUXFS_MOUNTD_SOCK=$D/no-mountd.sock; export LINUXFS_MOUNTD_SOCK
@@ -32,7 +33,7 @@ cleanup() {
   for p in $mdpid $tp $wd; do kill "$p" 2>/dev/null; done
   test -z "$lastcg" || ! kill -0 -- "-$lastcg" 2>/dev/null || kill -9 -- "-$lastcg" 2>/dev/null
   for d in $devs; do hdiutil detach -quiet "$d" 2>/dev/null || hdiutil detach -quiet -force "$d" 2>/dev/null; done
-  test -z "${passed:-}" || rm -f "$D"/*.img; }
+  test -z "${passed:-}" || sh "$ROOT/tests/lib/drop-work.sh" "$D"; }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 e=$(att ext4.img); b=$(att btrfs.img); t=$(att ntfs.img); g=$(att gpt2.img); devs="$e $b $t $g"
@@ -164,7 +165,7 @@ kcstop() { kill "$KCPID" 2>/dev/null; wait "$KCPID" 2>/dev/null; }
 printf 'macfuse_ext4\t/dev/disk909\t/tmp/m\t%s\n' "$(id -u)" > "$M/mnttab"
 mt() { # ARGS...: the mount role with a bare environment, HOME unset, the stand-ins in place
   rm -f "$M/log" "$M/log.n"
-  env -u HOME STUB_LOG="$M/log" LINUXFS_CLI="$M/cli" LINUXFS_DIALOG="$M/dialog" LINUXFS_KEYCHAIN_SOCK="$SOCK" LINUXFS_MNTTAB="$M/mnttab" "$@"; }
+  (unset HOME; exec env STUB_LOG="$M/log" LINUXFS_CLI="$M/cli" LINUXFS_DIALOG="$M/dialog" LINUXFS_KEYCHAIN_SOCK="$SOCK" LINUXFS_MNTTAB="$M/mnttab" "$@"); }
 rm -f "$SOCK"
 mt "$MD" -o nodev -o noowners /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && grep -qx 'args: da-mount /dev/disk909 /tmp/m' "$M/log"; ok $? "mount runs 'da-mount DEV MNT' for -o nodev -o noowners (rc $rc: $(head -1 "$M/log" 2>/dev/null))"
@@ -189,7 +190,7 @@ cat > "$M/cli7" <<'EOS'
 exit 7
 EOS
 chmod +x "$M/cli7"
-env -u HOME LINUXFS_CLI="$M/cli7" "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
+(unset HOME; exec env LINUXFS_CLI="$M/cli7" "$MD" /dev/disk909 /tmp/m) >/dev/null 2>&1; rc=$?
 [ $rc = 7 ]; ok $? "the CLI's exit status is the mount's (rc $rc)"
 # spec: tools/fs.c -- encrypted: the keeper has nothing, the dialog gives pw and says remember
 kc none
@@ -269,7 +270,7 @@ exit 0
 EOS
 chmod +x "$M/clibg"
 t0=$(date +%s)
-rm -f "$M/log"; env -u HOME STUB_LOG="$M/log" LINUXFS_CLI="$M/clibg" LINUXFS_MNTTAB="$M/mnttab" "$MD" /dev/disk909 /tmp/m >/dev/null 2>&1; rc=$?
+rm -f "$M/log"; (unset HOME; exec env STUB_LOG="$M/log" LINUXFS_CLI="$M/clibg" LINUXFS_MNTTAB="$M/mnttab" "$MD" /dev/disk909 /tmp/m) >/dev/null 2>&1; rc=$?
 t1=$(date +%s)
 [ $rc = 0 ] && [ $((t1 - t0)) -lt 3 ]; ok $? "a CLI that leaves a background child: the mount returns in $((t1 - t0)) s, not when the child ends (rc $rc)"
 fds=$(sed -n 's/^fds: //p' "$M/log" | tr -d '\n'); case " $fds " in *" 255 "*) fds=$(echo " $fds " | sed 's/ 255 / /') ;; esac
@@ -445,10 +446,10 @@ fwant() { # RW HELPER-OPTIONS DEV MNT [ARGV-FLAGS]: the plan root's mount must p
 }
 F2=$MF/5.5.0-mavericks.2.plist
 fplan "$F2" "$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
-fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7" "$E" "$V/NAME" > "$M/want"
+fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,blocksize=4096,fstypename=ext4,fssubtype=7" "$E" "$V/NAME" > "$M/want"
 [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root plan: a device named without /dev/ is accepted and passed as /dev/DEV (rc $rc)"
 # spec: tools/fs.c mount_by_root -- root's mount is named for its disk, as HFS+'s is, so DiskArbitration and Finder tie it to the disk
-grep -q "^helper-argv .*,fsname=/dev/$E,noappledouble," "$M/plan"; ok $? "root plan: mount_macfuse's -o holds fsname=/dev/$E ($(grep '^helper-argv a' "$M/plan"))"
+grep -q "^helper-argv .*,fsname=/dev/$E," "$M/plan"; ok $? "root plan: mount_macfuse's -o holds fsname=/dev/$E ($(grep '^helper-argv a' "$M/plan"))"
 # spec: tools/fs.c mount_by_root -- root's mount (after login and before it) has macFUSE's blocksize at the page size: mount_macfuse's
 #       -o holds blocksize=4096, once, whatever -o the mount program itself was given
 test "$(grep '^helper-argv a' "$M/plan" | tr , '\n' | grep -c '^blocksize=')" = 1 && grep -q "^helper-argv .*,blocksize=4096," "$M/plan"
@@ -632,16 +633,16 @@ ok $? "root plan: ${E}2 is another disk than $E: its own lock, not refused as un
 FP_ENV="LINUXFS_CLI=/bin/false LINUXFS_OPEN=/bin/false LINUXFS_LKLFUSE=/bin/false" fplan "$F2" "/dev/$E" "$V/NAME" > "$M/plan" 2>&1
 grep -qx "env LINUXFS_OPEN=$H/linuxfs-open" "$M/plan" && grep -qx "env LINUXFS_LKLFUSE=$H/lklfuse" "$M/plan"; ok $? "root plan: a caller's LINUXFS_OPEN and LINUXFS_LKLFUSE are not passed on"
 fplan "$MF/5.5.0-mavericks.2.plist" -o nodev -o noowners -o nosuid "/dev/$E" "$V/NAME" > "$M/plan" 2>"$M/plan.err"; rc=$?
-fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7" "$E" "$V/NAME" > "$M/want"
+fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,blocksize=4096,fstypename=ext4,fssubtype=7" "$E" "$V/NAME" > "$M/want"
 [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root mount plan: mount_macfuse's fixed path, argv, the libfuse handshake's environment, the CLI's channel as fd 6, LINUXFS_FUSE_FD=4, LINUXFS_FUSE_CHAN=6 (rc $rc: $(diff "$M/plan" "$M/want" | head -4 | tr '\n' ';'))"
 fplan "$MF/5.5.0-mavericks.2.plist" -o rdonly "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
-fwant ro "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7,rdonly" "$E" "$V/NAME" --ro > "$M/want"
+fwant ro "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,blocksize=4096,fstypename=ext4,fssubtype=7,rdonly" "$E" "$V/NAME" --ro > "$M/want"
 [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root mount plan: rdonly adds rdonly to mount_macfuse's options and --ro to the CLI's (rc $rc: $(diff "$M/plan" "$M/want" | head -4 | tr '\n' ';'))"
 # spec: docs/DETAILS.md "Ownership" -- with owners the volume shows Linux's ids to every user (allow_other), so the kernel checks
 #       them (default_permissions) and a setuid file stays inert (nosuid, as on every root mount: DiskArbitration asks it for
 #       an external disk)
 fplan "$MF/5.5.0-mavericks.2.plist" -o nodev,noowners,nosuid,owners,rdonly "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
-fwant ro "allow_other,nosuid,nodev,default_permissions,local,volname=NAME,fsname=/dev/$E,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7,rdonly" "$E" "$V/NAME" --ro --owners > "$M/want"
+fwant ro "allow_other,nosuid,nodev,default_permissions,local,volname=NAME,fsname=/dev/$E,blocksize=4096,fstypename=ext4,fssubtype=7,rdonly" "$E" "$V/NAME" --ro --owners > "$M/want"
 [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root mount plan: owners adds default_permissions to mount_macfuse's options and --owners to the CLI's (rc $rc: $(diff "$M/plan" "$M/want" | head -4 | tr '\n' ';'))"
 fplan "$MF/5.5.0-mavericks.2.plist" -o owners,noowners "/dev/$E" "$V/NAME" > "$M/plan" 2>&1
 ! grep -q 'default_permissions\|^argv --owners$' "$M/plan" || false; ok $? "root mount plan: a later noowners leaves neither default_permissions nor --owners"
@@ -649,10 +650,10 @@ fplan "$MF/5.5.0-mavericks.2.plist" -o update "/dev/$E" "$V/NAME" > "$M/plan" 2>
 [ $rc = 1 ] && ! grep -q '^fd3\|^helper' "$M/plan"; ok $? "root mount plan: an update is refused before the device is opened (rc $rc: $(tail -1 "$M/plan"))"
 mkdir -p "$V/a,blocksize=65536"
 fplan "$MF/5.5.0-mavericks.2.plist" "/dev/$E" "$V/a,blocksize=65536" > "$M/plan" 2>&1
-grep -qx "helper-argv allow_other,nosuid,nodev,local,volname=a-blocksize-65536,fsname=/dev/$E,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7" "$M/plan"; ok $? "root mount plan: a volume named a,blocksize=65536 mounts with blocksize 4096 alone ($(grep '^helper-argv a' "$M/plan"))"
+grep -qx "helper-argv allow_other,nosuid,nodev,local,volname=a-blocksize-65536,fsname=/dev/$E,blocksize=4096,fstypename=ext4,fssubtype=7" "$M/plan"; ok $? "root mount plan: a volume named a,blocksize=65536 mounts with blocksize 4096 alone ($(grep '^helper-argv a' "$M/plan"))"
 mkdir -p "$V/a,b=c"
 fplan "$MF/5.5.0-mavericks.2.plist" "/dev/$E" "$V/a,b=c" > "$M/plan" 2>&1
-grep -qx "helper-argv allow_other,nosuid,nodev,local,volname=a-b-c,fsname=/dev/$E,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7" "$M/plan"; ok $? "root mount plan: the volume name is the mount point's, made safe for an option list ($(grep '^helper-argv a' "$M/plan"))"
+grep -qx "helper-argv allow_other,nosuid,nodev,local,volname=a-b-c,fsname=/dev/$E,blocksize=4096,fstypename=ext4,fssubtype=7" "$M/plan"; ok $? "root mount plan: the volume name is the mount point's, made safe for an option list ($(grep '^helper-argv a' "$M/plan"))"
 # spec: tools/fs.c mount_by_root -- long options root makes still fit: a 255-byte volume name (the most fsrules_volname
 #       gives: 85 three-byte characters, under its 200-character cut), with owners and rdonly
 ln=$(printf '\342\202\254%.0s' $(seq 1 85)); mkdir -p "$V/$ln"
@@ -669,7 +670,7 @@ DM=$DM_EXT
 cp "$DM" "$D/drop/mount_macfuse_ntfs"
 DM_EXT=$DM; DM=$D/drop/mount_macfuse_ntfs
 fplan "$F2" "/dev/$E" "$V/NAME" > "$M/plan" 2>&1; rc=$?
-fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,noappledouble,blocksize=4096,fstypename=ntfs,fssubtype=8" "$E" "$V/NAME" > "$M/want"
+fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,blocksize=4096,fstypename=ntfs,fssubtype=8" "$E" "$V/NAME" > "$M/want"
 [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root mount plan: an NTFS mount ends ,fstypename=ntfs,fssubtype=8 (rc $rc: $(diff "$M/plan" "$M/want" | head -4 | tr '\n' ';'))"
 DM=$DM_EXT
 fplan "$F2" "/dev/$E" "$V/NAME" 2>&1 >/dev/null | grep -q .; [ $? -ne 0 ]; ok $? "root mount plan: a good run writes nothing to stderr"
@@ -700,12 +701,12 @@ plist "$D/apfsoff.plist" "<key>APFSWrite</key><false/>"
 plist "$D/readonly.plist" "<key>ReadOnly</key><true/>"
 fro() { # DEV WHAT [MACHINE-PREFS]: root's mount of DEV is read-only (rdonly, --ro), the device still opened read-write
   MACHP=${3:-} fplan "$F2" "/dev/$1" "$V/NAME" > "$M/plan" 2>&1; rc=$?
-  fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$1,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7,rdonly" "$1" "$V/NAME" --ro > "$M/want"
+  fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$1,blocksize=4096,fstypename=ext4,fssubtype=7,rdonly" "$1" "$V/NAME" --ro > "$M/want"
   [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root mount plan: $2: rdonly to mount_macfuse, --ro to the CLI (rc $rc: $(diff "$M/plan" "$M/want" | head -4 | tr '\n' ';'))"
 }
 frw() { # DEV WHAT [MACHINE-PREFS]: root's mount of DEV is read-write
   MACHP=${3:-} fplan "$F2" "/dev/$1" "$V/NAME" > "$M/plan" 2>&1; rc=$?
-  fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$1,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7" "$1" "$V/NAME" > "$M/want"
+  fwant rw "allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$1,blocksize=4096,fstypename=ext4,fssubtype=7" "$1" "$V/NAME" > "$M/want"
   [ $rc = 0 ] && cmp -s "$M/plan" "$M/want"; ok $? "root mount plan: $2: read-write (rc $rc: $(diff "$M/plan" "$M/want" | head -4 | tr '\n' ';'))"
 }
 fro "$TD" "a dirty NTFS volume"
@@ -799,7 +800,7 @@ ok $? "the helper holds 0-2, its socket and the disk's lock only, never the disk
 #       closes it before it becomes _linuxfs, so nothing of _linuxfs's ever holds a disk root believes free
 test -n "$lfd" && ! grep -q "^fdpath .*dev\.mavergreen\.linuxfs\.mount\." "$M/fdcli.log" && grep -q "^fdpath 3 /dev/r$E\$" "$M/fdcli.log"
 ok $? "root plan (helper stand-in): the CLI does not hold the lock, mount_macfuse does (helper's lock fd '$lfd'; CLI's $(grep '^fdpath' "$M/fdcli.log" | tr '\n' ' '))"
-[ "$(grep '^argv ' "$D/drop/mhelper.log" | tr '\n' '|')" = "argv -o|argv allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,noappledouble,blocksize=4096,fstypename=ext4,fssubtype=7|argv $V/NAME|" ]; ok $? "the helper's argv is -o OPTIONS MNT"
+[ "$(grep '^argv ' "$D/drop/mhelper.log" | tr '\n' '|')" = "argv -o|argv allow_other,nosuid,nodev,local,volname=NAME,fsname=/dev/$E,blocksize=4096,fstypename=ext4,fssubtype=7|argv $V/NAME|" ]; ok $? "the helper's argv is -o OPTIONS MNT"
 # spec: tools/fs.c mount_by_root -- every other descriptor is closed: descriptors the mount program inherited (3, 4, 5, 9) are gone
 #       in the CLI and in the helper, and with stdin closed the device still lands on fd 3 and nothing on 0-2
 hs "" ok 4</dev/null 5</dev/null 9</dev/null 3</dev/null; fdl=$(sed -n 's/^fds: //p' "$M/fdcli.log" | sed 's/ *255//')
@@ -975,7 +976,7 @@ mdstop() { kill "$mdpid" 2>/dev/null; wait "$mdpid" 2>/dev/null; mdpid=; }
 # spec: tools/fs.c ask_mountd -- ask ARGS...: the mount role as the console user, asking the stand-in (ASK_ROOT=1: root required, no stand-in uid; ASK_ENV adds
 #   to its environment; ASK_SOCK names another socket path); rc, stderr in $M/ask.err, seconds taken in $t
 ask() {
-  if test -n "${ASK_ROOT:-}"; then pu="-u LINUXFS_MOUNTD_PEER_UID"; else pu="LINUXFS_MOUNTD_PEER_UID=$(id -u)"; fi
+  if test -n "${ASK_ROOT:-}"; then unset LINUXFS_MOUNTD_PEER_UID; pu=; else pu="LINUXFS_MOUNTD_PEER_UID=$(id -u)"; fi
   s0=$(date +%s)
   mt env $pu LINUXFS_MOUNTD_SOCK="${ASK_SOCK:-$MS}" LINUXFS_MNTTAB="$M/ask9.mnttab" ${ASK_ENV:-} "$MD" "$@" > /dev/null 2> "$M/ask.err"; rc=$?
   t=$(( $(date +%s) - s0 )); }
@@ -1294,7 +1295,7 @@ for node in "/dev/r$E" "/dev/$E"; do
   ok $? "fsck_refuses_open_device: with $node held open by another process (exec 3<), exits 8, says so and never runs the checker (rc $rc, '$(cat "$FA/out")')"
 done
 # spec: .superpowers/sdd/2026-12-24-rename-format-ux/task-6-review.md Minor 1 -- a scan that fails part-way refuses
-cc -arch x86_64 -mmacosx-version-min=10.9 -Wall -Werror -dynamiclib -o "$D/io-fault.dylib" "$ROOT/tests/lib/io-fault.c" || exit 1
+"$CL/bin/clang" --target=x86_64-apple-macos10.9 -isysroot "$SDK" -Wall -Werror -fuse-ld=lld -dynamiclib -o "$D/io-fault.dylib" "$ROOT/tests/lib/io-fault.c" || exit 1
 for f in list fds fd; do
   ( DYLD_INSERT_LIBRARIES=$D/io-fault.dylib IOF_PROC=$f; export DYLD_INSERT_LIBRARIES IOF_PROC; fa ext4 -n "/dev/r$E" ); rc=$?
   [ $rc = 8 ] && [ -z "$(ran)" ] && grep -q 'cannot tell whether another program' "$FA/out"
@@ -1343,7 +1344,6 @@ if [ -z "$CK" ]; then
   CK=$D/checkers
   sh "$ROOT/build/linux-host.sh" sh "$ROOT/build/build-formatters.sh" "$CK" --checkers > "$D/checkers.log" 2>&1 || { tail -n 20 "$D/checkers.log"; exit 1; }
 fi
-sh "$ROOT/build/linux-host.sh" sh "$ROOT/tests/lib/first-aid-images.sh" "$D" > "$D/fa-images.log" 2>&1 || { tail -n 20 "$D/fa-images.log"; exit 1; }
 real() { # FS VERIFY|REPAIR IMAGE: the bundle's checker, with fsck_macfuse_FS's arguments and environment, on IMAGE; output in $FA/out
   img=$3
   case $1:$2 in
@@ -1483,7 +1483,8 @@ done
 grep -q '^failed read' "$D/iof.log" && grep -q 'Attempting to correct errors' "$FA/out" && ! grep -q '^open rw' "$D/iof.log"
 ok $? "ntfsfix -n never opens the volume read-write, not even after its first mount fails (rc $rc, $(tr '\n' '|' < "$D/iof.log"))"
 rm -f "$D"/fa-*.img
-! strings "$D/linuxfs-fs" | grep -qE 'LINUXFS_FS_TEST|unmount-attempt' || false; ok $? "the shipped build carries no LINUXFS_FS_TEST_* code and no unmount-attempt line"
+"$CL/bin/llvm-strings" "$D/linuxfs-fs" > "$D/shipped.s" && ! grep -qE 'LINUXFS_FS_TEST|unmount-attempt' "$D/shipped.s"; ok $? "the shipped build carries no LINUXFS_FS_TEST_* code and no unmount-attempt line"
+"$CL/bin/llvm-strings" "$D/drop/mount_macfuse_ext4" > "$D/drop.s" && grep -q LINUXFS_FS_TEST "$D/drop.s" && grep -q unmount-attempt "$D/drop.s"; ok $? "the test build carries both (so the check above can fail)"
 ! grep -q 'LINUXFS_FS_TEST' "$ROOT"/build/*.sh || false; ok $? "no build script defines LINUXFS_FS_TEST_DROP"
 [ $bad != 0 ] || passed=1
 echo "1..$n"; exit $bad

@@ -1,0 +1,11 @@
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2833,7 +2833,7 @@
+ 	if (ret != LKL_DEV_BLK_STATUS_IOERR)
+ 		return ret;
+ 	err = errno;
+-	if ((err == ENXIO || err == ENODEV) && !lklfuse_gone) {
++	if (err < 0) {
+ 		lklfuse_gone = 1;
+ 		fprintf(stderr, "lklfuse: %s is gone (%s); unmounting\n", lklfuse.file, strerror(err));
+ 		pthread_kill(lklfuse_loop_thread, SIGTERM);

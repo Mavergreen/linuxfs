@@ -1,0 +1,2 @@
+tests/label-bounds-test.sh
+fsrules: a label that ends in 2 of 4 bytes

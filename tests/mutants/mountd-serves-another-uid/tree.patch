@@ -1,0 +1,12 @@
+--- a/tools/mountd.c
++++ b/tools/mountd.c
+@@ -1587,7 +1587,8 @@
+ 			say("mountd: a peer's credential cannot be read: %s", why);
+ 		return;
+ 	}
+-	switch (mountd_peer(xu.cr_uid, console_uid())) {
++	console_uid();
++	switch (mountd_peer(xu.cr_uid, xu.cr_uid)) {
+ 	case MP_USER:
+ 		refuse(c, xu.cr_uid, MD_USER, 0, "not the user at the console");
+ 		return;

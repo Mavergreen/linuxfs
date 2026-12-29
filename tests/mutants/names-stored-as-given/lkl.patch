@@ -1,0 +1,11 @@
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -566,7 +566,7 @@
+ 			}
+ 			if (!hit) {
+ 				missing = 1;
+-				if (last && create && lklfuse_nf == NF_STORE_NFC) {
++				if (0 && last && create && lklfuse_nf == NF_STORE_NFC) {
+ 					if (!cand[0])
+ 						return -ENAMETOOLONG;
+ 					name = cand[0];

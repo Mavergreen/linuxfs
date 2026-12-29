@@ -1,0 +1,11 @@
+--- a/tools/fsrules.c
++++ b/tools/fsrules.c
+@@ -286,7 +286,7 @@
+ struct label_rule { const char *fs; size_t max; int utf16, ntfs; };
+ 
+ static const struct label_rule label_rules[] = {
+-	{ "ext4", 16, 0, 0 }, { "xfs", 12, 0, 0 }, { "btrfs", 255, 0, 0 }, { "apfs", 255, 0, 0 },
++	{ "ext4", 32, 0, 0 }, { "xfs", 12, 0, 0 }, { "btrfs", 255, 0, 0 }, { "apfs", 255, 0, 0 },
+ 	{ "f2fs", 255, 1, 0 }, { "ntfs", 32, 1, 1 }, { "ntfs3", 32, 1, 1 }, { "exfat", 11, 1, 1 },
+ };
+ 

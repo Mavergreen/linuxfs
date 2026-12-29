@@ -1,0 +1,1 @@
+Changing a file's owner on a linuxfs volume that ignores ownership now says when it is refused, as on a Mac disk; before, it claimed success.

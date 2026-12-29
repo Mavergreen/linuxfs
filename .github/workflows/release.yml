@@ -27,6 +27,11 @@ on:
         description: "Set by the nightly reconcile backstop; decided like a push (release-decision.sh)"
         type: boolean
         default: false
+      # spec: tests/lib/suite.py override -- it excuses only this commit's earlier red runs, never anything of this run's own, and only a person may give it
+      gate_override:
+        description: "RUN[, RUN]...: REASON, naming every earlier run of this commit that began a test and did not pass"
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -182,11 +187,28 @@ jobs:
 
       # spec: build/linux-host/Dockerfile -- the suites that need Linux's mkfs and fsck tools, kbuild and FUSE run in the
       #       build container, with /dev/fuse (gate0b-linux.sh mounts through lklfuse); one file at a time, because
-      #       gate0-linux.sh and gate0b-linux.sh share the container's LKL build and images
+      #       gate0-linux.sh and gate0b-linux.sh share the container's LKL build and images. tests/lib/evidence.sh gives
+      #       shipyard's run-repo-tests.sh the tests tests/SUITE lists for this job, and keeps what each printed
       - name: Run the repo's tests
         env:
           LINUX_HOST_FUSE: 1
-        run: sh build/linux-host.sh env MAVERICKS_TEST_JOBS=1 sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh"
+        run: |
+          set -eu
+          sh tests/lib/evidence.sh start build "$RUNNER_TEMP/suite-evidence"
+          sh build/linux-host.sh env MAVERICKS_TEST_JOBS=1 sh tests/lib/evidence.sh suite "$RUNNER_TEMP/suite-evidence" \
+            sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
+      # spec: tests/lib/pkg-is-built.sh -- the suites test what the build left, and users install the pkg: the same bytes
+      - name: The pkg holds the programs that were tested
+        if: ${{ !cancelled() }}
+        run: sh tests/lib/evidence.sh run "$RUNNER_TEMP/suite-evidence" step:pkg-is-built sh tests/lib/pkg-is-built.sh "$MAVERICKS_BUILD_ROOT/built" "$DIST/linuxfs-$VER.pkg"
+        env:
+          VER: ${{ steps.ver.outputs.full }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: suite-evidence-build-a${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/suite-evidence
 
       # spec: tests/lib/integrity-linux.sh -- the Linux lklfuse the tests above built (tests/gate0-linux.sh) reads APFS for on-mavericks.yml's
       #       integrity-linux job
@@ -197,6 +219,24 @@ jobs:
           name: linuxfs-linux-lklfuse
           if-no-files-found: error
           path: ${{ runner.temp }}/lklfuse
+
+      # spec: .github/workflows/on-mavericks.yml on-mavericks-suites -- what a build makes for the 10.9 suites: LKL's own programs and headers, lklfuse, the
+      #       formatters and checkers, the patched tools/lkl, and the Gate 0b and P3 bundles with their images. One tar, since an artifact drops modes
+      - name: What the 10.9 suites need built
+        run: |
+          set -eu
+          o="$RUNNER_TEMP/suites-build"; mkdir -p "$o"
+          export GATE0_DARWIN_OUT="$MAVERICKS_BUILD_ROOT/built"
+          sh build/gate0b-bundle.sh "$o/gate0b"
+          sh build/p3-bundle.sh "$GATE0_DARWIN_OUT" "$o/p3"
+          sh build/linux-host.sh cp -R /work/gate0-linux/out/src/tools/lkl "$o/lkl-tools"
+          tar -czf "$RUNNER_TEMP/suites-build.tar.gz" -C "$MAVERICKS_BUILD_ROOT" built -C "$o" gate0b p3 lkl-tools
+          ls -l "$RUNNER_TEMP/suites-build.tar.gz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linuxfs-suites-build
+          if-no-files-found: error
+          path: ${{ runner.temp }}/suites-build.tar.gz
 
       # platform: a FUSE mount the container is refused leaves its reason in the host's kernel log (an AppArmor denial,
       #           say), which the container cannot read
@@ -262,9 +302,25 @@ jobs:
             ${{ env.DIST }}/RELEASE_NOTES.md
             ${{ env.DIST }}/*.xml
 
+  # spec: tests/lib/mutants.py built -- the 10.9 formatters and checkers with a fault in them, which on-mavericks.yml's mutants-* guests run
+  mutants-built:
+    name: Formatters and checkers with a fault put in
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - run: LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh env FORMATTER_JOBS="$(nproc)" python3 tests/lib/mutants.py built "$RUNNER_TEMP/mutants-built"
+      - run: tar -czf "$RUNNER_TEMP/mutants-built.tar.gz" -C "$RUNNER_TEMP" mutants-built
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linuxfs-mutants-built
+          if-no-files-found: error
+          path: ${{ runner.temp }}/mutants-built.tar.gz
+
   on-mavericks:
-    needs: [build]
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'renovate/')
+    needs: [build, mutants-built]
     permissions:
       contents: read
       packages: write
@@ -275,6 +331,125 @@ jobs:
     secrets:
       MAVERICKS_VM_KEY: ${{ secrets.MAVERICKS_VM_KEY }}
 
+  # spec: tests/lib/mutants.py -- each fault of tests/mutants put into a copy of the tree, or into LKL's kernel and lklfuse, and the test that must see it
+  #       run with and without it: a mutant nothing sees fails its job, and the gate record with it. tests/mutants/JOBS shards them: these parts run in
+  #       the build container, those that need a 10.9 guest beside its suites (on-mavericks.yml on-mavericks-suites)
+  mutants:
+    name: Every fault is seen (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [mutants-cli-1, mutants-cli-2, mutants-tools, mutants-lkl-1, mutants-lkl-2]
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - run: sh tests/lib/evidence.sh start "${{ matrix.part }}" "$RUNNER_TEMP/suite-evidence"
+      - uses: actions/cache@v6
+        if: startsWith(matrix.part, 'mutants-lkl')
+        with:
+          path: ~/Library/Caches/mavericks-sources/linux-*.tar.gz
+          key: lkl-source-${{ hashFiles('components/lkl/version') }}
+      # spec: build/build-lkl-linux.sh -- the kernel and lklfuse with no fault in them; each mutant's is made from this tree, which is put back after
+      - name: LKL without a fault
+        if: startsWith(matrix.part, 'mutants-lkl')
+        run: LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh sh build/build-lkl-linux.sh /work/lkl/out
+      - name: The faults of this part, and the tests that must see them
+        env:
+          PART: ${{ matrix.part }}
+          LINUX_HOST_FUSE: ${{ startsWith(matrix.part, 'mutants-lkl') && '1' || '0' }}
+        run: |
+          set -eu
+          # A baseline test and another mutant's LKL rebuild share this base output: keep the kernel shard serial.
+          case $PART in mutants-lkl*) lkl=/work/lkl/out; at_once=1 ;; *) lkl=; at_once=3 ;; esac
+          LINUX_HOST_SHARE="$HOME" sh build/linux-host.sh env LINUXFS_MUTANT_LOGS="$RUNNER_TEMP/suite-evidence/mutant-logs" LINUXFS_MUTANT_LKL="$lkl" \
+            python3 tests/lib/mutants.py job "$PART" "$RUNNER_TEMP/suite-evidence" /work/mutants-scratch "$at_once"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: suite-evidence-${{ matrix.part }}-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/suite-evidence
+
+  # spec: .superpowers/plans/2026-12-28-filesystem-suite.md -- the rename and Erase release awaits items 1-25.
+  # Replace this hold only after those engines run in the exact-commit gate record and the release tier passes.
+  suite-prerequisite:
+    name: The in-repo filesystem suite is complete
+    needs: [version-check]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          PUBLISH: ${{ needs.version-check.outputs.publish }}
+        run: |
+          if [ "$PUBLISH" = yes ]; then
+            echo '::error::Filesystem suite items 1-25 are not yet complete; rename and Erase release is held.'
+            exit 1
+          fi
+          echo 'This commit does not publish a release.'
+
+  # spec: tests/lib/suite.py record -- one record of this run for this commit: each test of tests/SUITE, where it ran and what it counted. It passes only
+  #       when all of them ran and nothing failed, was skipped, left to do or tried again; a job may run again only when it died before its first
+  #       test. The gate tier's jobs, when they come, add their evidence, their lines in tests/SUITE and --tier gate
+  gate-record:
+    name: The gate record, of every test in tests/SUITE
+    needs: [version-check, build, mutants, mutants-built, on-mavericks, suite-prerequisite]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    # spec: tests/lib/github-runs.py LINUXFS_RUNS_WAIT -- up to 45 minutes for this commit's earlier runs to end, then their logs
+    timeout-minutes: 75
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with: { pattern: "suite-evidence-*", path: "${{ runner.temp }}/evidence" }
+      # spec: tests/lib/github-runs.py -- GitHub's own list of what ran more than once, for a job whose evidence was lost, and of this commit's earlier runs
+      - name: Every attempt of this run, and this commit's earlier runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tests/lib/github-runs.py "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$RUNNER_TEMP/gate/attempts"
+      - name: The record, or why there is none that passes
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          OVERRIDE: ${{ inputs.gate_override }}
+          EVENT: ${{ inputs.reconcile && 'reconcile' || github.event_name }}
+          BY: ${{ github.triggering_actor }}
+        run: |
+          set -eu
+          printf '%s\n' "$NEEDS" > "$RUNNER_TEMP/needs.json"
+          python3 tests/lib/suite.py record --root . --evidence "$RUNNER_TEMP/evidence" --out "$RUNNER_TEMP/gate/gate-record.json" \
+            --sha "$GITHUB_SHA" --shipyard "${SHIPYARD_VERSION:?install@v1 named no shipyard release}" \
+            --macfuse "$(tr -d '[:space:]' < components/macfuse/version)" --needs "$RUNNER_TEMP/needs.json" --attempts "$RUNNER_TEMP/gate/attempts" \
+            --summary "$GITHUB_STEP_SUMMARY" --event "$EVENT" --by "$BY" --override "$OVERRIDE"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: gate-record
+          overwrite: true
+          if-no-files-found: error
+          path: ${{ runner.temp }}/gate
+
+  # spec: tests/lib/suite.py verify -- what publish waits for: the record, fetched back, is of this commit and shipyard, and passed
+  gate-check:
+    name: This commit has a gate record that passed
+    needs: [gate-record]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with: { name: gate-record, path: "${{ runner.temp }}/gate" }
+      - run: |
+          python3 tests/lib/suite.py verify --record "$RUNNER_TEMP/gate/gate-record.json" --sha "$GITHUB_SHA" \
+            --shipyard "${SHIPYARD_VERSION:?install@v1 named no shipyard release}" --tier push --tier gate
+
   scan:
     needs: [build]
     if: always() && needs.build.outputs.publish == 'yes'
@@ -284,7 +459,7 @@ jobs:
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
   publish:
-    needs: [version-check, build, on-mavericks, scan]
+    needs: [version-check, build, on-mavericks, gate-record, gate-check, suite-prerequisite, scan]
     if: needs.version-check.outputs.publish == 'yes'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
@@ -304,7 +479,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, build, on-mavericks, scan, publish, retry]
+    needs: [version-check, build, mutants, mutants-built, on-mavericks, gate-record, gate-check, suite-prerequisite, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1

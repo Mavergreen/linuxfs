@@ -1,0 +1,11 @@
+--- a/cli/linuxfs
++++ b/cli/linuxfs
+@@ -558,7 +558,7 @@
+   vi=$(volicon_opt "$type"); [ -z "$vi" ] || opts="$opts,$vi"
+   # an APFS volume case-insensitive as a whole (the probe's nocase): lklfuse tells macFUSE so; every other volume reports
+   # case-sensitive. lklfuse answers macFUSE's init, so this holds with root's device too.
+-  case " $flags " in *" nocase "*) opts="$opts,nocase" ;; esac
++  :
+   if [ -z "$fusefd" ]; then
+     [ -n "$fsn" ] || fsn=linuxfs@$(safe_name "$(basename "$src")")
+     opts="$opts,local,volname=$name,fsname=$fsn,noappledouble"

@@ -1,0 +1,20 @@
+--- a/tools/mountd.c
++++ b/tools/mountd.c
+@@ -202,7 +202,7 @@
+ 		*why = "the mount point changed";
+ 	else if (opened->st_dev != volumes->st_dev)
+ 		*why = "the mount point is not on /Volumes's volume";
+-	else if (!empty)
++	else if (0)
+ 		*why = "the mount point is not empty";
+ 	else if (opened->st_uid != 0 && (peer == 0 || opened->st_uid != peer))
+ 		*why = "the mount point is another user's";
+@@ -222,7 +222,7 @@
+ 		*why = "the mount point changed";
+ 		return -1;
+ 	}
+-	if (!empty_after) {
++	if (0) {
+ 		*why = "the mount point is not empty";
+ 		return -1;
+ 	}

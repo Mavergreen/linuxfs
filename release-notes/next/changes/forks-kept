@@ -1,0 +1,1 @@
+Moving or copying a file with a resource fork to a linuxfs volume keeps the fork; before, mv lost it and deleted the original.

@@ -1,0 +1,1 @@
+linuxfs no longer lets a Mac user mark a file setuid when the disk ignores ownership: on a Linux machine it would run as root.

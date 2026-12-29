@@ -1,0 +1,7 @@
+--- a/build/package.sh
++++ b/build/package.sh
+@@ -39,3 +39,3 @@
+ #       volume root, without which Finder and every FSCopyObject caller fail a copy onto a linuxfs volume with -50.
+-MACFUSE_MIN=5.5.0-mavericks.30
++MACFUSE_MIN=5.5.0-mavericks.29
+ id="$(sh "$SHIPYARD_SCRIPTS/product-name.sh" identifier "$short" 2>/dev/null)" ||

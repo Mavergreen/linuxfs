@@ -44,6 +44,9 @@ id="$(sh "$SHIPYARD_SCRIPTS/product-name.sh" identifier "$short" 2>/dev/null)" |
 up="$(upstream_version)"
 case "$V" in "$up"-mavericks.[1-9]*) ;; *) die "--version $V is not $up with a -mavericks.N (UPSTREAM_VERSION)" ;; esac
 [ -f "$stage$LINUXFS_PREFIX/libexec/lklfuse" ] || die "$stage is not a build/stage.sh stage"
+# spec: tests/lib/mutants.py -- the string a build with a fault put in carries
+mutant="$(LC_ALL=C grep -rl LINUXFS_MUTANT "$stage" ${app:+"$app"} || [ $? -eq 1 ])" || die "cannot read $stage"
+[ -z "$mutant" ] || die "LINUXFS_MUTANT: a fault was put in for a test, in $(echo $mutant)"
 mkdir -p "$out"; out="$(cd "$out" && pwd)"
 pkg="$out/$short-$V.pkg"
 W="$(mktemp -d "${TMPDIR:-/tmp}/package.XXXXXX")"
