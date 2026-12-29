@@ -803,5 +803,76 @@ assert len(mount_calls) == before_mounts and len(checker_calls) == before_checks
 PY
 r=$?
 if [ "$r" = 0 ]; then echo 'ok 22 - FAT replay preserves bytes and allows only the dirty-bit checker result'; else echo 'not ok 22 - FAT replay preserves bytes and allows only the dirty-bit checker result'; bad=1; fi
-echo '1..22'
+python3 -I - "$ROOT/tests/lib/crash-prefix-fuse.py" "$ROOT/tests/lib/crash-prefix-ext4.py" <<'PY'
+import hashlib, importlib.util, subprocess, sys, tempfile, types
+
+def load(label, path):
+    spec = importlib.util.spec_from_file_location(label, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+fuse = load('f2fs_negative', sys.argv[1])
+oracle = load('f2fs_content', sys.argv[2])
+saved = hashlib.sha256(b'original').hexdigest()
+second = hashlib.sha256(b'second').hexdigest()
+wrong = hashlib.sha256(b'damaged').hexdigest()
+checks = [{'prefix': p, 'files': {'doc0': saved, 'doc1': second}}
+          for p in (2, 3, 6, 8)]
+checks[0]['data_prefix'] = 1
+checks[3]['data_prefix'] = 7
+
+class Process:
+    def poll(self): return None
+    def wait(self, timeout=None): return 0
+
+mount_calls = []
+def start(args, **kwargs):
+    mount_calls.append(args)
+    return Process()
+fuse.subprocess = types.SimpleNamespace(Popen=start,
+    TimeoutExpired=subprocess.TimeoutExpired, STDOUT=subprocess.STDOUT)
+fuse.mounted = lambda mount: True
+fuse.attached = lambda mount: False
+fuse.directory = lambda mount, name: name == 'sub'
+checker_calls = []
+checker_code = [0]
+def checker(args, timeout=30):
+    checker_calls.append(args)
+    return types.SimpleNamespace(returncode=checker_code[0], stdout=b'checker diagnostic')
+fuse.command = checker
+
+for label, names in (('missing', {'sub/doc0': saved}),
+                     ('wrong bytes', {'sub/doc0': saved, 'doc1': wrong})):
+    fuse.read_name = lambda mount, name, names=names: names.get(name)
+    before = len(checker_calls)
+    with tempfile.TemporaryDirectory(prefix='f2fs-negative.') as scratch:
+        try:
+            fuse.remount('f2fs', 'unused', 'unused', scratch, oracle, 8, checks)
+        except RuntimeError as error:
+            assert 'saved doc1 is absent or changed' in str(error), (label, error)
+        else:
+            raise AssertionError('%s acknowledged F2FS file passed' % label)
+    assert len(checker_calls) == before, 'data loss reached the post-mount checker'
+
+assert mount_calls and all(call[call.index('-o') + 1] == 'type=f2fs'
+                           for call in mount_calls), mount_calls
+fuse.read_name = lambda mount, name: {'sub/doc0': saved, 'doc1': second}.get(name)
+before = len(checker_calls)
+with tempfile.TemporaryDirectory(prefix='f2fs-positive.') as scratch:
+    fuse.remount('f2fs', 'unused', 'unused', scratch, oracle, 8, checks)
+assert len(checker_calls) == before + 1 and checker_calls[-1][-2] == 'f2fs', checker_calls
+
+checker_code[0] = 1
+with tempfile.TemporaryDirectory(prefix='f2fs-checker-negative.') as scratch:
+    try:
+        fuse.remount('f2fs', 'unused', 'unused', scratch, oracle, 8, checks)
+    except RuntimeError as error:
+        assert 'f2fs checker after remount' in str(error), error
+    else:
+        raise AssertionError('native F2FS checker failure passed')
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 23 - F2FS replay rejects acknowledged data loss and checker failure'; else echo 'not ok 23 - F2FS replay rejects acknowledged data loss and checker failure'; bad=1; fi
+echo '1..23'
 exit "$bad"
