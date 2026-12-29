@@ -4,6 +4,7 @@
 import importlib.util
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 
@@ -133,5 +134,59 @@ good = (not mount.valid_probe_seed('xfs', None, 0, b'ext4\t\n', True, reads, off
 print('%s %d - mounted XFS seed requires the probe to report XFS' %
       ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 7))
 bad += not good
-print('1..%d' % (len(cases) + len(listing_cases) + 7))
+sampler = mount.TracedSampler('xfs', [(0, 4), (2, 6), (100, 102)], b'0 4\n2 4\n100 2\n')
+chosen = [sampler.at(n) for n in range(8)]
+good = (len(set(chosen)) == 8 and set(chosen) == set(range(6)) | {100, 101} and
+        chosen == [mount.TracedSampler('xfs', [(0, 4), (2, 6), (100, 102)],
+                                      b'0 4\n2 4\n100 2\n').at(n) for n in range(8)])
+print('%s %d - timed gate walks every uniquely traced byte deterministically' %
+      ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 8))
+bad += not good
+good = (mount.gate_complete(2.0, 2, 1) and not mount.gate_complete(1.9, 2, 5) and
+        not mount.gate_complete(2.0, 2, 0) and not mount.gate_complete(2.0, 2, True))
+print('%s %d - timed gate refuses early exit or missing sample count' %
+      ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 9))
+bad += not good
+rows = [dict(fs=fs, seconds=3600.1, count=1, seed_sha256='a' * 64,
+             trace_sha256='b' * 64) for fs, _ in mount.FILESYSTEMS]
+good = (mount.gate_summary_ok(rows, 3600) and
+        not mount.gate_summary_ok(rows[:-1], 3600) and
+        not mount.gate_summary_ok(rows[:-1] + [dict(rows[0])], 3600) and
+        not mount.gate_summary_ok(rows[:-1] + [dict(rows[-1], count=0)], 3600) and
+        not mount.gate_summary_ok(rows[:-1] + [dict(rows[-1], seconds=3599.9)], 3600))
+print('%s %d - gate summary requires every filesystem, full time and count' %
+      ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 10))
+bad += not good
+gate_script = module.parent.parent / 'hostile-mount-gate-linux.sh'
+short_env = dict(os.environ, HOSTILE_MOUNT_GATE_SECONDS='1')
+early = subprocess.run(['sh', str(gate_script)], env=short_env,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+zero = subprocess.run(['sh', str(gate_script)],
+                      env=dict(os.environ, HOSTILE_MOUNT_GATE_SECONDS='0'),
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+good = (early.returncode == 1 and b'shorter than 3600' in early.stderr and
+        zero.returncode == 2 and b'duration must be positive' in zero.stderr)
+print('%s %d - release gate refuses shortened or zero duration without diagnostic mode' %
+      ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 11))
+bad += not good
+with tempfile.TemporaryDirectory(prefix='hostile-setup-fixture.') as temp:
+    scratch = pathlib.Path(temp)
+    image = scratch / 'ext4-gate-0-1.img'
+    trace = scratch / 'ext4.base.trace'
+    binary = scratch / 'lklfuse-original'
+    probe = scratch / 'probe-original'
+    logfile = scratch / 'ext4-gate-0-1.mount.log'
+    for path in (trace, binary, probe, logfile):
+        path.write_bytes(path.name.encode())
+    mount.preserve('ext4-gate-0-1', image, trace, binary, probe, logfile,
+                   scratch, 1)
+    kept = scratch / 'failures' / 'ext4-gate-0-1'
+    good = (all((kept / name).is_file() for name in
+                ('ext4.base.trace', 'lklfuse', 'probe',
+                 'ext4-gate-0-1.mount.log', 'offset.txt')) and
+            not (kept / 'replay.sh').exists())
+    print('%s %d - failed image creation retains diagnostics without a broken replay' %
+          ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 12))
+    bad += not good
+print('1..%d' % (len(cases) + len(listing_cases) + 12))
 raise SystemExit(bool(bad))

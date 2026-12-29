@@ -6,6 +6,8 @@ usage: hostile-mount.py LKLFUSE PROBE SEEDDIR SCRATCH
 Significant reds are kept in SCRATCH/failures and HOSTILE_KEEP when set.
 """
 import hashlib
+import json
+import math
 import os
 import pathlib
 import re
@@ -93,6 +95,58 @@ def select_offsets(fs, selected):
 
 def valid_probe_seed(fs, reason, code, output, unchanged, reads, offsets):
     return PROBE['baseline_good'](fs, reason, code, output, unchanged, reads, offsets)
+
+
+class TracedSampler:
+    """Repeatable walk over every byte returned by a valid probe read trace."""
+    def __init__(self, fs, reads, trace):
+        merged = []
+        for first, end in sorted(reads):
+            if first < 0 or end <= first:
+                raise ValueError('invalid traced read range')
+            if merged and first <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+            else:
+                merged.append((first, end))
+        self.ranges = merged
+        self.size = sum(end - first for first, end in merged)
+        if not self.size:
+            raise ValueError('no traced bytes to mutate')
+        key = hashlib.sha256(fs.encode('ascii') + b'\0' + trace).digest()
+        self.start = int.from_bytes(key[:8], 'big') % self.size
+        self.stride = int.from_bytes(key[8:16], 'big') % self.size or 1
+        while math.gcd(self.stride, self.size) != 1:
+            self.stride = self.stride % self.size + 1
+
+    def at(self, ordinal):
+        if type(ordinal) is not int or ordinal < 0:
+            raise ValueError('invalid mutation ordinal')
+        index = (self.start + ordinal * self.stride) % self.size
+        for first, end in self.ranges:
+            length = end - first
+            if index < length:
+                return first + index
+            index -= length
+        raise AssertionError('traced-byte index escaped ranges')
+
+
+def gate_complete(elapsed, required_seconds, count):
+    return (type(count) is int and count > 0 and
+            type(required_seconds) is int and required_seconds > 0 and
+            type(elapsed) in (int, float) and math.isfinite(elapsed) and
+            elapsed >= required_seconds)
+
+
+def gate_summary_ok(rows, required_seconds):
+    expected = {fs for fs, _ in FILESYSTEMS}
+    return (isinstance(rows, list) and len(rows) == len(expected) and
+            all(isinstance(row, dict) and row.get('fs') in expected and
+                gate_complete(row.get('seconds'), required_seconds, row.get('count')) and
+                all(isinstance(row.get(key), str) and
+                    re.fullmatch(r'[0-9a-f]{64}', row[key])
+                    for key in ('seed_sha256', 'trace_sha256'))
+                for row in rows) and
+            {row['fs'] for row in rows} == expected)
 
 
 def run_mount(binary, image, fs, scratch, name, require_mount=False):
@@ -202,18 +256,19 @@ def preserve(name, image, trace, binary, probe, logfile, scratch, offset):
         if src.exists():
             shutil.copy2(src, folder / ({str(binary): 'lklfuse', str(probe): 'probe'}.get(str(src), src.name)))
     (folder / 'offset.txt').write_text(str(offset) + '\n')
-    replay = folder / 'replay.sh'
-    source_fs = name.split('-', 1)[0]
-    fs = dict(FILESYSTEMS)[source_fs]
-    replay.write_text('#!/bin/sh\nset -eu\nD=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
-                      'PROBE_TRACE="$D/replayed.trace" timeout 5 "$D/probe" "$D/%s" || :\n'
-                      'M=$(mktemp -d /tmp/hostile-replay.XXXXXX)\n'
-                      'chmod 755 "$M"\n'
-                      "trap 'fusermount3 -uz \"$M\" 2>/dev/null || :; rmdir \"$M\" 2>/dev/null || :' EXIT\n"
-                      'timeout 15 "$D/lklfuse" -f -o type=%s,ro "$D/%s" "$M" &\n'
-                      'p=$!; sleep 2; timeout 5 ls -la "$M" || :\n'
-                      'fusermount3 -uz "$M" 2>/dev/null || :\nwait "$p"\n' % (image.name, fs, image.name))
-    replay.chmod(0o700)
+    if (folder / image.name).is_file():
+        replay = folder / 'replay.sh'
+        source_fs = name.split('-', 1)[0]
+        fs = dict(FILESYSTEMS)[source_fs]
+        replay.write_text('#!/bin/sh\nset -eu\nD=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
+                          'PROBE_TRACE="$D/replayed.trace" timeout 5 "$D/probe" "$D/%s" || :\n'
+                          'M=$(mktemp -d /tmp/hostile-replay.XXXXXX)\n'
+                          'chmod 755 "$M"\n'
+                          "trap 'fusermount3 -uz \"$M\" 2>/dev/null || :; rmdir \"$M\" 2>/dev/null || :' EXIT\n"
+                          'timeout 15 "$D/lklfuse" -f -o type=%s,ro "$D/%s" "$M" &\n'
+                          'p=$!; sleep 2; timeout 5 ls -la "$M" || :\n'
+                          'fusermount3 -uz "$M" 2>/dev/null || :\nwait "$p"\n' % (image.name, fs, image.name))
+        replay.chmod(0o700)
     external = os.environ.get('HOSTILE_KEEP')
     if external:
         target = pathlib.Path(external) / name
@@ -221,18 +276,30 @@ def preserve(name, image, trace, binary, probe, logfile, scratch, offset):
         for src in folder.iterdir():
             shutil.copy2(src, target / src.name)
         folder = target
-    print('# REPLAY: sh %s' % (folder / 'replay.sh'), flush=True)
+    if (folder / 'replay.sh').is_file():
+        print('# REPLAY: sh %s' % (folder / 'replay.sh'), flush=True)
+    else:
+        print('# RETAINED: %s (mutation image missing; setup failure)' % folder,
+              flush=True)
 
 
 def main(argv):
-    if len(argv) != 5:
+    gate = len(argv) == 7 and argv[5] == '--gate-seconds'
+    if len(argv) != 5 and not gate:
         print(__doc__, file=sys.stderr)
         return 2
-    binary, probe, seeds, scratch = map(pathlib.Path, argv[1:])
+    seconds = None
+    if gate:
+        if not argv[6].isdecimal() or int(argv[6]) < 1:
+            print('hostile-mount: gate duration must be positive whole seconds', file=sys.stderr)
+            return 2
+        seconds = int(argv[6])
+    binary, probe, seeds, scratch = map(pathlib.Path, argv[1:5])
     if not binary.is_file() or not probe.is_file():
         print('not ok - lklfuse or sanitized probe binary missing')
         return 1
     count = failed = 0
+    gate_rows = []
 
     def check(good, label):
         nonlocal count, failed
@@ -260,6 +327,8 @@ def main(argv):
             preserve(fs + '-probe-baseline', source, trace, binary, probe, logfile, scratch, 'baseline')
         check(baseline, '%s: probe supplied traced mutation bytes' % fs)
         if not baseline:
+            if gate:
+                break
             continue
         original_mode = source.stat().st_mode & 0o777
         source.chmod(0o444)
@@ -272,6 +341,53 @@ def main(argv):
         check(reason is None and digest(source) == original,
               '%s: valid seed mounts read-only and lists within the limit%s' % (fs, ': ' + reason if reason else ''))
         if reason:
+            if gate:
+                break
+            continue
+        if gate:
+            sampler = TracedSampler(fs, reads, trace.read_bytes())
+            began = time.monotonic()
+            trials = 0
+            while trials == 0 or time.monotonic() - began < seconds:
+                offset = sampler.at(trials)
+                name = '%s-gate-%d-%d' % (fs, trials, offset)
+                image = scratch / (name + '.img')
+                logfile = scratch / (name + '.mount.log')
+                try:
+                    subprocess.run(['cp', '--sparse=always', str(source), str(image)], check=True)
+                    image.chmod(0o644)
+                    with open(image, 'r+b', buffering=0) as stream:
+                        stream.seek(offset)
+                        old = stream.read(1)
+                        if len(old) != 1:
+                            raise ValueError('traced mutation offset escaped image')
+                        stream.seek(offset)
+                        stream.write(bytes([old[0] ^ (1 << (trials % 8))]))
+                    image.chmod(0o444)
+                    before = digest(image)
+                    reason, logfile = safe_mount(binary, image, opt, scratch, name)
+                    if reason or digest(image) != before or digest(source) != original:
+                        raise RuntimeError(reason or 'image changed during read-only mount')
+                except Exception as error:
+                    with open(logfile, 'ab') as log:
+                        log.write(('\ngate trial failed: %s\n' % error).encode())
+                    preserve(name, image, trace, binary, probe, logfile, scratch, offset)
+                    check(False, '%s: timed mutation %d at traced byte %d: %s' %
+                          (fs, trials, offset, error))
+                    break
+                image.unlink()
+                trials += 1
+            elapsed = time.monotonic() - began
+            complete = gate_complete(elapsed, seconds, trials) and trials > 0 and not image.exists()
+            if complete and not reason:
+                gate_rows.append(dict(fs=fs, seconds=elapsed, count=trials,
+                                      seed_sha256=original, trace_sha256=digest(trace)))
+                check(True, '%s: timed mounted mutations ran %.3f s, %d trials' %
+                      (fs, elapsed, trials))
+            else:
+                check(False, '%s: timed mounted mutations stopped after %.3f s, %d trials' %
+                      (fs, elapsed, trials))
+                break
             continue
         for index, offset in enumerate(offsets):
             name = '%s-%d' % (fs, offset)
@@ -292,6 +408,11 @@ def main(argv):
             check(good, '%s: read-byte mutation %d has no crash, hang or write%s' %
                   (fs, offset, ': ' + reason if reason else ''))
             image.unlink()
+    if gate:
+        summary = scratch / 'gate-summary.json'
+        summary.write_text(json.dumps(gate_rows, sort_keys=True, indent=2) + '\n')
+        check(gate_summary_ok(gate_rows, seconds),
+              'timed gate has full duration and counts for all eight filesystems')
     print('1..%d' % count)
     return bool(failed)
 
