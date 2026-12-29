@@ -1,5 +1,6 @@
-#!/usr/bin/env python3
-"""Write or verify the exact detached image and manifest set: MODE DIR FS."""
+#!/usr/bin/python
+"""Write or verify the exact detached image and manifest set: MODE DIR FS [WHERE]."""
+from __future__ import print_function
 import hashlib
 import json
 import os
@@ -21,33 +22,36 @@ def digest(path):
     return h.hexdigest()
 
 
-def inventory(directory, fs):
-    pair = os.path.join(directory, 'manifests', 'linux-' + fs)
+def inventory(directory, fs, where):
+    pair = os.path.join(directory, 'manifests', where)
     names = sorted(os.listdir(pair))
     if not names or any(not name.endswith('.json') or '/' in name for name in names):
         raise ValueError('manifest set is empty or has unexpected members')
-    return {'version': 1, 'fs': fs,
-            'image': digest(os.path.join(directory, fs + '.img.gz')),
+    return {'version': 2, 'fs': fs, 'where': where,
+            'image': digest(os.path.join(directory, where + '.img.gz')),
             'manifests': {name: digest(os.path.join(pair, name)) for name in names}}
 
 
 def main(args):
-    if len(args) != 4 or args[1] not in ('write', 'check') or not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', args[3]):
-        print('usage: model-bundle.py write|check EVIDENCE FS', file=sys.stderr)
+    if len(args) not in (4, 5) or args[1] not in ('write', 'check') or not re.match(r'^[a-z0-9]+(?:-[a-z0-9]+)*$', args[3]):
+        print('usage: model-bundle.py write|check EVIDENCE FS [WHERE]', file=sys.stderr)
         return 2
-    mode, directory, fs = args[1:]
-    sidecar = os.path.join(directory, fs + '.bundle.json')
+    mode, directory, fs = args[1:4]
+    where = args[4] if len(args) == 5 else 'linux-' + fs
+    if not re.match(r'^[a-z0-9]+(?:-[a-z0-9]+)*$', where):
+        print('model-bundle.py: invalid mount identity', file=sys.stderr)
+        return 2
+    sidecar = os.path.join(directory, where + '.bundle.json')
     try:
-        actual = inventory(directory, fs)
+        actual = inventory(directory, fs, where)
         if mode == 'write':
             tmp = sidecar + '.new'
-            with open(tmp, 'w', encoding='utf-8') as f:
-                json.dump(actual, f, sort_keys=True)
-                f.write('\n')
-            os.replace(tmp, sidecar)
+            with open(tmp, 'wb') as f:
+                f.write((json.dumps(actual, sort_keys=True) + '\n').encode('utf-8'))
+            os.rename(tmp, sidecar)
         else:
-            with open(sidecar, encoding='utf-8') as f:
-                expected = json.load(f)
+            with open(sidecar, 'rb') as f:
+                expected = json.loads(f.read().decode('utf-8'))
             if actual != expected:
                 raise ValueError('image or exact manifest set differs from checked bundle')
     except (OSError, ValueError, TypeError) as e:

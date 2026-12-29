@@ -143,7 +143,7 @@ all() { # FS WHERE FOLDER [ARGUMENT...]
 one() { # NAME: its own volume, from nothing
   fs=$1
   if [ -n "${MODEL_EVIDENCE:-}" ] &&
-     { [ -e "$MODEL_EVIDENCE/$fs.img.gz" ] || [ -e "$MODEL_EVIDENCE/$fs.bundle.json" ] || [ -e "$MODEL_EVIDENCE/manifests/linux-$fs" ]; }; then
+     { [ -e "$MODEL_EVIDENCE/linux-$fs.img.gz" ] || [ -e "$MODEL_EVIDENCE/linux-$fs.bundle.json" ] || [ -e "$MODEL_EVIDENCE/manifests/linux-$fs" ]; }; then
     echo "not ok - $fs: model evidence output already exists; use a new directory"
     return
   fi
@@ -161,11 +161,11 @@ one() { # NAME: its own volume, from nothing
   if [ -n "${MODEL_EVIDENCE:-}" ] && [ "$clean" -eq 1 ]; then
     if [ -d "$MODEL_EVIDENCE/manifests/linux-$fs" ] &&
        [ "$(find "$MODEL_EVIDENCE/manifests/linux-$fs" -name '*.json' | wc -l)" -gt 0 ] &&
-       gzip -c "$W/$fs.img" > "$MODEL_EVIDENCE/$fs.img.gz" &&
+       gzip -c "$W/$fs.img" > "$MODEL_EVIDENCE/linux-$fs.img.gz" &&
        python3 -I "$ROOT/tests/lib/model-bundle.py" write "$MODEL_EVIDENCE" "$fs"; then
       echo "ok - $fs: detached image and checked manifests kept for Linux readback"
     else
-      rm -f "$MODEL_EVIDENCE/$fs.img.gz" "$MODEL_EVIDENCE/$fs.bundle.json"
+      rm -f "$MODEL_EVIDENCE/linux-$fs.img.gz" "$MODEL_EVIDENCE/linux-$fs.bundle.json"
       echo "not ok - $fs: detached image and checked manifests kept for Linux readback"
     fi
   fi

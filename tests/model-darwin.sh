@@ -87,14 +87,35 @@ export LINUXFS_DOMAIN LINUXFS_MACHINE_DOMAIN LINUXFS_STATE LINUXFS_LOGS LINUXFS_
 sudo=; [ "$path" != login ] || sudo='sudo -n'
 MODEL_W=$W MODEL_L=$L MODEL_SUDO=$sudo; export MODEL_W MODEL_L MODEL_SUDO
 mkdir "$W/$MNT" "$W/control"; OUT=${MODEL_OUT:-$PWD}; mkdir -p "$OUT"
+if [ "${MODEL_GUEST_PUSH:-0}" = 1 ]; then
+  [ "$path" = cli ] && [ "${LINUXFS_DISPOSABLE_GUEST:-0}" = 1 ] && [ -n "${MODEL_KEEP:-}" ] ||
+    { echo 'model-darwin.sh: guest image evidence needs a disposable CLI guest and MODEL_KEEP' >&2; exit 1; }
+  mkdir -p "$MODEL_KEEP" || exit 1
+  [ -z "$(ls -A "$MODEL_KEEP")" ] || { echo 'model-darwin.sh: MODEL_KEEP already has evidence' >&2; exit 1; }
+fi
 SHA=${MODEL_COMMIT:-${GITHUB_SHA:-$(git -C "$HERE" rev-parse HEAD 2>/dev/null)}}
 trap 'down; detach; exit 130' INT TERM HUP
 # spec: tests/lib/fsmodel.py -- 1 is a check that failed, and has said so; 4 too, but the volume may be past use, and what follows gets a new one;
 #       anything else that is not 0 is fsmodel.py itself failing
 model() { # COMMAND FS [ARGUMENT...]
   c=$1 f=$2; shift 2
+  manifests=
+  if [ "${MODEL_GUEST_PUSH:-0}" = 1 ] && [ "$w" = mac-cli-ext4 ]; then
+    case $c in
+      run|replay)
+        manifests=$MODEL_KEEP/manifests/$w
+        mkdir -p "$manifests" || { echo "not ok - $w: manifest output directory"; return 1; }
+        before=$(find "$manifests" -name '*.json' | wc -l)
+        set -- --manifest "$manifests" "$@" ;;
+    esac
+  fi
   /usr/bin/python2.7 -B "$HERE/lib/fsmodel.py" "$c" --fs "$f" --where "$w" --out "$OUT" --limit "${MODEL_LIMIT:-300}" "$@"
-  case $? in
+  rc=$?
+  if [ "$rc" -eq 0 ] && [ -n "$manifests" ]; then
+    after=$(find "$manifests" -name '*.json' | wc -l)
+    [ "$after" -gt "$before" ] || echo "not ok - $w: $c produced no checked manifest"
+  fi
+  case $rc in
     0|1) ;;
     4) [ "$w" = mac-control ] || /bin/sh "$HERE/model-darwin.sh" --path "$path" renew "$IN/$f.img" || echo "not ok - $f, $w: a new volume" ;;
     *) echo "not ok - $f, $w: fsmodel.py $c ran" ;;
@@ -131,7 +152,18 @@ volumes() {
       echo "not ok - $w: it mounts"
     fi
     detach || { echo "not ok - $w: the image detaches"; break; }
-    [ -z "${MODEL_KEEP:-}" ] || cp "$W/img" "$MODEL_KEEP/$w.img"
+    if [ "${MODEL_GUEST_PUSH:-0}" = 1 ] && [ "$w" = mac-cli-ext4 ]; then
+      if [ -d "$MODEL_KEEP/manifests/$w" ] &&
+         [ "$(find "$MODEL_KEEP/manifests/$w" -name '*.json' | wc -l)" -gt 0 ] &&
+         gzip -c "$W/img" > "$MODEL_KEEP/$w.img.gz" &&
+         /usr/bin/python2.7 -B "$HERE/lib/model-bundle.py" write "$MODEL_KEEP" "$fs" "$w"; then
+        echo "ok - $w: detached image and exact checked manifests kept for Linux readback"
+      else
+        echo "not ok - $w: detached image and exact checked manifests kept for Linux readback"
+      fi
+    else
+      [ -z "${MODEL_KEEP:-}" ] || cp "$W/img" "$MODEL_KEEP/$w.img"
+    fi
     rm -f "$W/img"
   done
 }

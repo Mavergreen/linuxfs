@@ -75,6 +75,7 @@ tests/wipe-test.sh                    build           1 81
 tests/xfs-format-test.sh              suites          1 15
 step:pkg-is-built                     build           1 21
 step:model-readback                   build           1 ?
+step:model-guest-readback             suites-linux    1 ?
 step:fat32-names                      fsck            1 2
 step:fsck                             fsck            1 135
 step:xfs-kernel-mount                 fsck            1 4

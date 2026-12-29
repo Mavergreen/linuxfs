@@ -36,16 +36,17 @@ cleanup() {
 trap cleanup EXIT
 for fs in "$@"; do
   type=${fs%%-*}; [ "$type" != ntfs ] || type=ntfs3
-  pair=$D/manifests/linux-$fs
-  if [ ! -f "$D/$fs.img.gz" ] || [ ! -d "$pair" ]; then
+  where=${MODEL_READBACK_WHERE:-linux-$fs}
+  pair=$D/manifests/$where
+  if [ ! -f "$D/$where.img.gz" ] || [ ! -d "$pair" ]; then
     notok "$fs: image or manifest directory missing"; continue
   fi
-  if ! timeout -k 5s 120s python3 -I "$ROOT/tests/lib/model-bundle.py" check "$D" "$fs" > "$W/bundle.log" 2>&1; then
+  if ! timeout -k 5s 120s python3 -I "$ROOT/tests/lib/model-bundle.py" check "$D" "$fs" "$where" > "$W/bundle.log" 2>&1; then
     cat "$W/bundle.log"; notok "$fs: checked image and exact manifest set differ"; continue
   fi
   first=$(find "$pair" -maxdepth 1 -name '*.json' -print -quit)
   if [ -z "$first" ]; then notok "$fs: no checked manifest"; continue; fi
-  if ! gzip -dc "$D/$fs.img.gz" > "$W/img"; then notok "$fs: image decompresses"; continue; fi
+  if ! gzip -dc "$D/$where.img.gz" > "$W/img"; then notok "$fs: image decompresses"; continue; fi
   before=$(sha256sum "$W/img" | cut -d ' ' -f 1)
   if [ "$type" = apfs ]; then
     if [ ! -x "${MODEL_READBACK_LKLFUSE:-}" ]; then notok "$fs: APFS needs a Linux lklfuse fallback reader (weaker than native)"; continue; fi
@@ -70,7 +71,7 @@ for fs in "$@"; do
     mounted=1
   fi
   for manifest in "$pair"/*.json; do
-    if ! timeout -k 5s 120s python3 -I - "$manifest" "${fs%%-*}" "linux-$fs" <<'PY'
+    if ! timeout -k 5s 120s python3 -I - "$manifest" "${fs%%-*}" "$where" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as f:
     m = json.load(f)

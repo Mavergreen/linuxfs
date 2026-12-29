@@ -78,6 +78,7 @@ tests/wipe-test.sh                    linux      push build
 tests/xfs-format-test.sh              guest      push suites
 step:pkg-is-built                     linux      push build
 step:model-readback                   linux      push build
+step:model-guest-readback             linux      push suites-linux
 step:fat32-names                      linux      push fsck
 step:fsck                             linux      push fsck
 step:xfs-kernel-mount                 linux      push fsck

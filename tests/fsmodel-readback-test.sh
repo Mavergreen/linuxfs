@@ -183,6 +183,34 @@ finally:
     shutil.rmtree(scratch)
     if exports:
         shutil.rmtree(exports)
+
+# The Linux producer and both readers must agree on the mount identity's
+# image name; otherwise a detached image can be silently left out of a pair.
+bundle = os.path.join(os.path.dirname(sys.argv[1]), 'model-bundle.py')
+scratch = tempfile.mkdtemp(prefix='fsmodel-bundle.')
+try:
+    pair = os.path.join(scratch, 'manifests', 'linux-ext4')
+    os.makedirs(pair)
+    manifest = os.path.join(pair, 'trial.json')
+    with open(manifest, 'w') as f:
+        f.write('{"version":1,"root":"trial","entries":{}}')
+    legacy = os.path.join(scratch, 'ext4.img.gz')
+    with open(legacy, 'wb') as f:
+        f.write(b'image')
+    def bundle_call(*args):
+        return subprocess.call([sys.executable, '-I', bundle] + list(args),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    check(bundle_call('write', scratch, 'ext4') == 1,
+          'a bare filesystem image name cannot stand in for the Linux mount identity')
+    os.rename(legacy, os.path.join(scratch, 'linux-ext4.img.gz'))
+    check(bundle_call('write', scratch, 'ext4') == 0 and
+          bundle_call('check', scratch, 'ext4') == 0,
+          'the Linux producer and bundle reader use the same mount identity')
+    os.unlink(manifest)
+    check(bundle_call('check', scratch, 'ext4') == 1,
+          'a missing manifest invalidates the exact image bundle')
+finally:
+    shutil.rmtree(scratch)
 print('1..%d' % n[0])
 sys.exit(n[1])
 PY
