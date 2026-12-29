@@ -195,7 +195,7 @@ jobs:
         run: |
           set -eu
           sh tests/lib/evidence.sh start build "$RUNNER_TEMP/suite-evidence"
-          sh build/linux-host.sh env MAVERICKS_TEST_JOBS=1 LINUXFS_MODEL_PUSH=1 MODEL_EVIDENCE="$RUNNER_TEMP/model-evidence" \
+          sh build/linux-host.sh env PYTHONDONTWRITEBYTECODE=1 MAVERICKS_TEST_JOBS=1 LINUXFS_MODEL_PUSH=1 MODEL_EVIDENCE="$RUNNER_TEMP/model-evidence" \
             sh tests/lib/evidence.sh suite "$RUNNER_TEMP/suite-evidence" \
             sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
       # spec: tests/lib/model-readback-linux.sh -- the build container runs as the runner user and has no loop devices;
