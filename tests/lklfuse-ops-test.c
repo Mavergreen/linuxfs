@@ -17,8 +17,11 @@
 /* spec: patches/lkl/0040-lklfuse-readdir-many-openers.patch -- a folder read that fails, or gives a name twice, is made to here */
 static long test_getdents64(int fd, struct lkl_linux_dirent64 *de, unsigned int len);
 #define lkl_sys_getdents64 test_getdents64
+static long test_pwrite64(unsigned int fd, const char *buf, lkl_size_t count, lkl_loff_t pos);
+#define lkl_sys_pwrite64 test_pwrite64
 #include "lklfuse.c"
 #undef lkl_sys_getdents64
+#undef lkl_sys_pwrite64
 #undef fuse_get_context
 #ifdef __APPLE__
 #undef fuse_darwin_set_feature_flag
@@ -33,6 +36,17 @@ static long test_getdents64(int fd, struct lkl_linux_dirent64 *de, unsigned int 
 #include <limits.h>
 
 static int tapno, failures;
+static int test_partial_pwrite, test_pwrite_calls;
+static long test_partial_error = -LKL_EIO;
+static long test_pwrite64(unsigned int fd, const char *buf, lkl_size_t count, lkl_loff_t pos)
+{
+	if (!test_partial_pwrite)
+		return lkl_sys_pwrite64(fd, buf, count, pos);
+	if (++test_pwrite_calls == 2)
+		return test_partial_error;
+	return lkl_sys_pwrite64(fd, buf, count / 2, pos);
+}
+
 static const char *tap_tag = "";	/* before each description: the resolver mode a test runs in */
 
 static void is(int got, int want, const char *what)
@@ -44,6 +58,239 @@ static void is(int got, int want, const char *what)
 		printf("not ok %d - %s%s (got %d, want %d)\n", tapno, tap_tag, what, got, want);
 		failures++;
 	}
+}
+
+static void partial_writeback_case(const char *path, long lkl_error, int host_error,
+				   int sync_first, const char *label)
+{
+	struct fuse_file_info fi = { .flags = O_RDWR };
+	struct fuse_file_info unrelated = { .flags = O_RDWR };
+	char data[8192], got[4096];
+	int was_running = lklfuse_wb.runs, was_changed = lklfuse_wb.changed;
+	const char *was_tag = tap_tag;
+
+	tap_tag = label;
+	is(was_running, 0, "partial writeback: worker is stopped for callback control");
+	if (was_running) {
+		tap_tag = was_tag;
+		return;
+	}
+	memset(data, 'P', sizeof(data));
+	is(lklfuse_create(path, 0644, &fi), 0, "partial writeback: create");
+	lklfuse_wb.runs = 1;
+	lklfuse_wb.changed = 0;
+	test_pwrite_calls = 0;
+	test_partial_error = lkl_error;
+	test_partial_pwrite = 1;
+	is(lklfuse_write(path, data, sizeof(data), 0, &fi), 4096,
+	   "partial writeback: caller counts the first changed chunk");
+	test_partial_pwrite = 0;
+	is(test_pwrite_calls, 2, "partial writeback: first chunk changed bytes before later error");
+	is(lklfuse_wb.changed, 1, "partial writeback: changed bytes schedule writeback");
+	lklfuse_wb.runs = was_running;
+	lklfuse_wb.changed = was_changed;
+	is(lklfuse_create("/partial-unrelated", 0644, &unrelated), 0,
+	   "partial writeback: unrelated file opens while error is pending");
+	is(lklfuse_write("/partial-unrelated", "u", 1, 0, &unrelated), 1,
+	   "partial writeback: unrelated file writes normally");
+	is(lklfuse_fsync("/partial-unrelated", 0, &unrelated), 0,
+	   "partial writeback: unrelated fsync is not poisoned");
+	is(lklfuse_release("/partial-unrelated", &unrelated), 0,
+	   "partial writeback: unrelated file closes");
+	is(lklfuse_unlink("/partial-unrelated"), 0,
+	   "partial writeback: unrelated file cleanup");
+	if (sync_first)
+		is(lklfuse_fsync(path, 0, &fi), -host_error,
+		   "partial writeback: next fsync reports deferred error");
+	else
+		is(lklfuse_flush(path, &fi), -host_error,
+		   "partial writeback: close flush reports deferred error");
+	is(lklfuse_read(path, got, sizeof(got), 0, &fi), sizeof(got),
+	   "partial writeback: changed bytes remain readable");
+	is(memcmp(data, got, sizeof(got)), 0, "partial writeback: readback matches first chunk");
+	is(lklfuse_release(path, &fi), 0, "partial writeback: release");
+	if (getenv("LKLFUSE_PARTIAL_KEEP"))
+		is(1, 1, "partial writeback: keep file for native readback after unmount");
+	else
+		is(lklfuse_unlink(path), 0, "partial writeback: cleanup");
+	tap_tag = was_tag;
+}
+
+static void *test_fail_realloc(void *ptr, size_t size)
+{
+	(void)ptr;
+	(void)size;
+	return NULL;
+}
+
+static void partial_writeback_ack_order_test(void)
+{
+	struct fuse_file_info fi = { .flags = O_RDWR };
+	char data[8192];
+	int was_running = lklfuse_wb.runs, was_changed = lklfuse_wb.changed;
+
+	memset(data, 'A', sizeof(data));
+
+	/* fsync reports once; immediate second fsync and subsequent flush return 0 */
+	is(lklfuse_create("/partial-ack-fsync", 0644, &fi), 0, "ack order (fsync): create");
+	lklfuse_wb.runs = 1;
+	lklfuse_wb.changed = 0;
+	test_pwrite_calls = 0;
+	test_partial_error = -LKL_EIO;
+	test_partial_pwrite = 1;
+	is(lklfuse_write("/partial-ack-fsync", data, sizeof(data), 0, &fi), 4096,
+	   "ack order (fsync): partial write returns positive count");
+	test_partial_pwrite = 0;
+	lklfuse_wb.runs = was_running;
+	lklfuse_wb.changed = was_changed;
+	is(lklfuse_fsync("/partial-ack-fsync", 0, &fi), -EIO,
+	   "ack order (fsync): first fsync reports deferred EIO");
+	is(lklfuse_fsync("/partial-ack-fsync", 0, &fi), 0,
+	   "ack order (fsync): second fsync immediately after returns 0");
+	is(lklfuse_flush("/partial-ack-fsync", &fi), 0,
+	   "ack order (fsync): flush after fsync returns 0");
+	is(lklfuse_release("/partial-ack-fsync", &fi), 0, "ack order (fsync): release");
+	is(lklfuse_unlink("/partial-ack-fsync"), 0, "ack order (fsync): cleanup");
+
+	/* flush reports once; immediate second flush and subsequent fsync return 0 */
+	fi = (struct fuse_file_info){ .flags = O_RDWR };
+	is(lklfuse_create("/partial-ack-flush", 0644, &fi), 0, "ack order (flush): create");
+	lklfuse_wb.runs = 1;
+	lklfuse_wb.changed = 0;
+	test_pwrite_calls = 0;
+	test_partial_error = -LKL_ENOSPC;
+	test_partial_pwrite = 1;
+	is(lklfuse_write("/partial-ack-flush", data, sizeof(data), 0, &fi), 4096,
+	   "ack order (flush): partial write returns positive count");
+	test_partial_pwrite = 0;
+	lklfuse_wb.runs = was_running;
+	lklfuse_wb.changed = was_changed;
+	is(lklfuse_flush("/partial-ack-flush", &fi), -ENOSPC,
+	   "ack order (flush): first flush reports deferred ENOSPC");
+	is(lklfuse_flush("/partial-ack-flush", &fi), 0,
+	   "ack order (flush): second flush immediately after returns 0");
+	is(lklfuse_fsync("/partial-ack-flush", 0, &fi), 0,
+	   "ack order (flush): fsync after flush returns 0");
+	is(lklfuse_release("/partial-ack-flush", &fi), 0, "ack order (flush): release");
+	is(lklfuse_unlink("/partial-ack-flush"), 0, "ack order (flush): cleanup");
+}
+
+static void partial_writeback_reuse_test(void)
+{
+	struct fuse_file_info fi = { .flags = O_RDWR }, fi2 = { .flags = O_RDWR };
+	char data[8192];
+	uint64_t old_fh;
+	int was_running = lklfuse_wb.runs, was_changed = lklfuse_wb.changed;
+
+	memset(data, 'R', sizeof(data));
+
+	/* Case 1: release with pending (unreported) deferred error; reused fh must not inherit it */
+	is(lklfuse_create("/partial-reuse-old", 0644, &fi), 0, "reuse (pending): create old");
+	old_fh = fi.fh;
+	lklfuse_wb.runs = 1;
+	lklfuse_wb.changed = 0;
+	test_pwrite_calls = 0;
+	test_partial_error = -LKL_EIO;
+	test_partial_pwrite = 1;
+	is(lklfuse_write("/partial-reuse-old", data, sizeof(data), 0, &fi), 4096,
+	   "reuse (pending): partial write records deferred EIO");
+	test_partial_pwrite = 0;
+	lklfuse_wb.runs = was_running;
+	lklfuse_wb.changed = was_changed;
+	is(lklfuse_release("/partial-reuse-old", &fi), 0,
+	   "reuse (pending): release without fsync or flush clears tracking entry");
+	is(lklfuse_create("/partial-reuse-new", 0644, &fi2), 0, "reuse (pending): create new");
+	is(fi2.fh == old_fh, 1, "reuse (pending): new handle reuses released fh");
+	is(lklfuse_write("/partial-reuse-new", "ok", 2, 0, &fi2), 2, "reuse (pending): write to new handle");
+	is(lklfuse_fsync("/partial-reuse-new", 0, &fi2), 0,
+	   "reuse (pending): fsync on reused handle does not inherit old error");
+	is(lklfuse_flush("/partial-reuse-new", &fi2), 0,
+	   "reuse (pending): flush on reused handle does not inherit old error");
+	is(lklfuse_release("/partial-reuse-new", &fi2), 0, "reuse (pending): release new");
+	is(lklfuse_unlink("/partial-reuse-old"), 0, "reuse (pending): cleanup old");
+	is(lklfuse_unlink("/partial-reuse-new"), 0, "reuse (pending): cleanup new");
+
+	/* Case 2: release after reporting deferred error; reused fh stays clean */
+	fi = (struct fuse_file_info){ .flags = O_RDWR };
+	fi2 = (struct fuse_file_info){ .flags = O_RDWR };
+	is(lklfuse_create("/partial-reuse-old2", 0644, &fi), 0, "reuse (reported): create old");
+	old_fh = fi.fh;
+	lklfuse_wb.runs = 1;
+	lklfuse_wb.changed = 0;
+	test_pwrite_calls = 0;
+	test_partial_error = -LKL_ENOSPC;
+	test_partial_pwrite = 1;
+	is(lklfuse_write("/partial-reuse-old2", data, sizeof(data), 0, &fi), 4096,
+	   "reuse (reported): partial write records deferred ENOSPC");
+	test_partial_pwrite = 0;
+	lklfuse_wb.runs = was_running;
+	lklfuse_wb.changed = was_changed;
+	is(lklfuse_fsync("/partial-reuse-old2", 0, &fi), -ENOSPC,
+	   "reuse (reported): fsync reports deferred ENOSPC");
+	is(lklfuse_release("/partial-reuse-old2", &fi), 0, "reuse (reported): release old");
+	is(lklfuse_create("/partial-reuse-new2", 0644, &fi2), 0, "reuse (reported): create new");
+	is(fi2.fh == old_fh, 1, "reuse (reported): new handle reuses released fh");
+	is(lklfuse_fsync("/partial-reuse-new2", 0, &fi2), 0,
+	   "reuse (reported): fsync on reused handle returns 0");
+	is(lklfuse_flush("/partial-reuse-new2", &fi2), 0,
+	   "reuse (reported): flush on reused handle returns 0");
+	is(lklfuse_release("/partial-reuse-new2", &fi2), 0, "reuse (reported): release new");
+	is(lklfuse_unlink("/partial-reuse-old2"), 0, "reuse (reported): cleanup old");
+	is(lklfuse_unlink("/partial-reuse-new2"), 0, "reuse (reported): cleanup new");
+}
+
+static void partial_writeback_reserve_test(void)
+{
+	struct fuse_file_info fi = { .flags = O_RDWR };
+	struct fuse_file_info cfi = { .flags = O_RDWR };
+	struct fuse_file_info tfi = { .flags = O_WRONLY | O_TRUNC };
+	struct fuse_file_info rfi = { .flags = O_RDONLY };
+	struct stat st;
+	char buf[16];
+	size_t saved_cap;
+	void *(*saved_realloc)(void *, size_t);
+
+	is(lklfuse_create("/partial-reserve-keep", 0644, &fi), 0, "reserve: create existing file");
+	is(lklfuse_write("/partial-reserve-keep", "keepdata", 8, 0, &fi), 8, "reserve: write existing data");
+	is(lklfuse_fsync("/partial-reserve-keep", 0, &fi), 0, "reserve: fsync existing file");
+	is(lklfuse_release("/partial-reserve-keep", &fi), 0, "reserve: release existing file");
+
+	saved_cap = lklfuse_werr_cap;
+	saved_realloc = lklfuse_werr_realloc;
+	lklfuse_werr_cap = lklfuse_werr_n + lklfuse_werr_reserved;
+	lklfuse_werr_realloc = test_fail_realloc;
+
+	is(lklfuse_create("/partial-reserve-new", 0644, &cfi), -ENOMEM,
+	   "reserve: create fails with ENOMEM when tracking slot cannot be reserved");
+	is(lklfuse_getattr("/partial-reserve-new", &st, NULL), -ENOENT,
+	   "reserve: failed create did not create file");
+
+	is(lklfuse_open("/partial-reserve-keep", &tfi), -ENOMEM,
+	   "reserve: open O_TRUNC fails with ENOMEM when tracking slot cannot be reserved");
+
+	lklfuse_werr_cap = saved_cap;
+	lklfuse_werr_realloc = saved_realloc;
+
+	is(lklfuse_werr_reserved == 0, 1, "reserve: no dangling reservations");
+	is(lklfuse_getattr("/partial-reserve-keep", &st, NULL), 0, "reserve: existing file still exists");
+	is((int)st.st_size, 8, "reserve: failed open O_TRUNC did not truncate file");
+	is(lklfuse_open("/partial-reserve-keep", &rfi), 0, "reserve: open existing file read-only");
+	memset(buf, 0, sizeof(buf));
+	is(lklfuse_read("/partial-reserve-keep", buf, 8, 0, &rfi), 8, "reserve: read existing data");
+	is(memcmp(buf, "keepdata", 8), 0, "reserve: existing data unchanged");
+	is(lklfuse_release("/partial-reserve-keep", &rfi), 0, "reserve: release read-only handle");
+	is(lklfuse_unlink("/partial-reserve-keep"), 0, "reserve: cleanup existing file");
+}
+
+static void partial_writeback_test(void)
+{
+	partial_writeback_case("/partial-eio-sync", -LKL_EIO, EIO, 1, "EIO fsync: ");
+	partial_writeback_case("/partial-eio-close", -LKL_EIO, EIO, 0, "EIO close: ");
+	partial_writeback_case("/partial-enospc-sync", -LKL_ENOSPC, ENOSPC, 1, "ENOSPC fsync: ");
+	partial_writeback_case("/partial-enospc-close", -LKL_ENOSPC, ENOSPC, 0, "ENOSPC close: ");
+	partial_writeback_ack_order_test();
+	partial_writeback_reuse_test();
+	partial_writeback_reserve_test();
 }
 
 static int owner_of(const char *path, uid_t *uid, gid_t *gid)
@@ -2661,6 +2908,7 @@ int main(int argc, char **argv)
 		is(lklfuse_rmdir("/readdir-again"), 0, "readdir again: the directory removed, so later tests see the root as before");
 	}
 	many_readers_tests();
+	partial_writeback_test();
 #ifdef __APPLE__
 	caller_owner_tests();
 	unicode_tests();

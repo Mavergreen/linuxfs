@@ -7,7 +7,7 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
 
 --- a/tools/lkl/lklfuse.c
 +++ b/tools/lkl/lklfuse.c
-@@ -831,6 +831,7 @@
+@@ -866,6 +866,7 @@
  #define LKLFUSE_XVAL_MAX 65536	/* Linux's XATTR_SIZE_MAX: no carrier is larger */
  #define LKLFUSE_RESOURCEFORK "com.apple.ResourceFork"
  #define LKLFUSE_XLEGACY "com.apple."	/* the bare names linuxfs kept on NTFS before user.N */
@@ -15,7 +15,7 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
  #define LKLFUSE_XMETA "org.netatalk.Metadata"
  #define LKLFUSE_XRSRC "org.netatalk.ResourceFork"
  #define LKLFUSE_XSTREAM "DosStream."
-@@ -885,7 +886,7 @@
+@@ -920,7 +921,7 @@
  /* X, a name past the prefix, is another scheme's carrier */
  static int lklfuse_xcarrier(const char *x)
  {
@@ -24,7 +24,7 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
  	       strncmp(x, LKLFUSE_XSTREAM_ANY, sizeof(LKLFUSE_XSTREAM_ANY) - 1) == 0;
  }
  
-@@ -1908,7 +1909,196 @@
+@@ -1943,7 +1944,196 @@
  	free(out);
  	return ret;
  }
@@ -179,7 +179,7 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
 +	if (lklfuse_flstore() == FL_FAT || (n < 0 && n != -ENOATTR) || !(fi[8] & LKLFUSE_FI_INVISIBLE) == !on)
 +		return;
 +	fi[8] ^= LKLFUSE_FI_INVISIBLE;
-+	lklfuse_xset(path, LKLFUSE_FINDERINFO, fi, sizeof(fi), 0);
++	lklfuse_changed(lklfuse_xset(path, LKLFUSE_FINDERINFO, fi, sizeof(fi), 0));
 +}
 +
 +static void lklfuse_hidden_from_finderinfo(const char *path, const char *fi)
@@ -189,7 +189,7 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
 +	if (fi[8] & LKLFUSE_FI_INVISIBLE)
 +		flags |= UF_HIDDEN;
 +	if (flags != old && lklfuse_flstore() != FL_FAT)
-+		lklfuse_flags_set(path, 0, flags);
++		lklfuse_changed(lklfuse_flags_set(path, 0, flags));
 +}
 +
 +/*
@@ -221,52 +221,52 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
  #define lklfuse_err(ret) (ret)
  #define lklfuse_xattr_flags(flags) (flags)
  /* xattr names as given */
-@@ -2311,6 +2501,8 @@
+@@ -2346,6 +2536,8 @@
  	char pbuf[LKLFUSE_PATH_MAX];
  	int ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 1, &path);
  
 +	if (!ret)
 +		ret = lklfuse_locked_in(path);
- 	return ret ? ret : lklfuse_own(path, lkl_sys_mknod(path, mode, dev));
+ 	return ret ? ret : lklfuse_changed(lklfuse_own(path, lkl_sys_mknod(path, mode, dev)));
  }
  
-@@ -2319,6 +2511,8 @@
+@@ -2354,6 +2546,8 @@
  	char pbuf[LKLFUSE_PATH_MAX];
  	int ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 1, &path);
  
 +	if (!ret)
 +		ret = lklfuse_locked_in(path);
- 	return ret ? ret : lklfuse_own(path, lkl_sys_mkdir(path, mode));
+ 	return ret ? ret : lklfuse_changed(lklfuse_own(path, lkl_sys_mkdir(path, mode)));
  }
  
-@@ -2331,6 +2525,8 @@
+@@ -2366,6 +2560,8 @@
  	if (lklfuse_volicon_is(path))
  		return -ENOENT;
  	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
 +	if (!ret && !(ret = lklfuse_locked(path, 0)))
 +		ret = lklfuse_locked_in(path);
- 	return ret ? ret : lklfuse_err(lkl_sys_unlink(path));
+ 	return ret ? ret : lklfuse_changed(lklfuse_err(lkl_sys_unlink(path)));
  }
  
-@@ -2342,6 +2538,8 @@
+@@ -2377,6 +2573,8 @@
  	if (lklfuse_volicon_is(path))
  		return -ENOTDIR;
  	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
 +	if (!ret && !(ret = lklfuse_locked(path, 0)))
 +		ret = lklfuse_locked_in(path);
- 	return ret ? ret : lklfuse_err(lkl_sys_rmdir(path));
+ 	return ret ? ret : lklfuse_changed(lklfuse_err(lkl_sys_rmdir(path)));
  }
  
-@@ -2352,6 +2550,8 @@
+@@ -2387,6 +2585,8 @@
  
  	if (!ret)
  		ret = lklfuse_resolve(newname, nbuf, sizeof(nbuf), 1, &newname);
 +	if (!ret)
 +		ret = lklfuse_locked_in(newname);
- 	return ret ? ret : lklfuse_own(newname, lkl_sys_symlink(oldname, newname));
+ 	return ret ? ret : lklfuse_changed(lklfuse_own(newname, lkl_sys_symlink(oldname, newname)));
  }
  
-@@ -2368,6 +2568,9 @@
+@@ -2403,6 +2603,9 @@
  
  	if (!ret)
  		ret = lklfuse_resolve(newname, nbuf, sizeof(nbuf), 1, &newname);
@@ -276,16 +276,16 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
  	if (ret)
  		return ret;
  	/* libfuse: *flags* may be `RENAME_EXCHANGE` or `RENAME_NOREPLACE` */
-@@ -2386,6 +2589,8 @@
+@@ -2421,6 +2624,8 @@
  
  	if (!ret)
  		ret = lklfuse_resolve(newname, nbuf, sizeof(nbuf), 1, &newname);
 +	if (!ret && !(ret = lklfuse_locked(oldname, 0)))
 +		ret = lklfuse_locked_in(newname);
- 	return ret ? ret : lklfuse_err(lkl_sys_link(oldname, newname));
+ 	return ret ? ret : lklfuse_changed(lklfuse_err(lkl_sys_link(oldname, newname)));
  }
  
-@@ -2398,11 +2603,13 @@
+@@ -2433,11 +2638,13 @@
  	if (fi ? lklfuse_volicon_fi(fi) : lklfuse_volicon_is(path))
  		return -EACCES;
  	if (fi)
@@ -299,9 +299,9 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
 +		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
 +		      lkl_sys_fchmodat(LKL_AT_FDCWD, path, mode);
  
- 	return lklfuse_err(ret);
+ 	return lklfuse_changed(lklfuse_err(ret));
  }
-@@ -2416,11 +2623,13 @@
+@@ -2451,11 +2658,13 @@
  	if (fi ? lklfuse_volicon_fi(fi) : lklfuse_volicon_is(path))
  		return -EACCES;
  	if (fi)
@@ -315,9 +315,9 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
 +		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
 +		      lkl_sys_fchownat(LKL_AT_FDCWD, path, uid, gid,
  				LKL_AT_SYMLINK_NOFOLLOW);
- 	return lklfuse_err(ret);
+ 	return lklfuse_changed(lklfuse_err(ret));
  }
-@@ -2441,7 +2650,8 @@
+@@ -2476,7 +2685,8 @@
  	else if ((ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path)))
  		return ret;
  	else
@@ -325,9 +325,9 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
 +		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
 +		      lkl_sys_truncate(path, off);
  
- 	return lklfuse_err(ret);
+ 	return lklfuse_changed(lklfuse_err(ret));
  }
-@@ -2518,6 +2728,13 @@
+@@ -2559,6 +2769,13 @@
  		flags |= LKL_O_TMPFILE;
  #endif
  
@@ -341,16 +341,16 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
  	ret = lkl_sys_open(path, flags, mode);
  	if ((fi->flags & O_ACCMODE) != O_RDONLY)
  		lklfuse_wopen(path, ret < 0 ? (uint64_t)-1 : (uint64_t)ret, ret);
-@@ -2733,7 +2950,16 @@
+@@ -2795,7 +3012,16 @@
  	    lklfuse_volicon_on())
  		return lklfuse_volicon_setfinderinfo(val, lklfuse_xattr_flags(flags));
  	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
--	return ret ? ret : lklfuse_xset_at(path, name, val, size, lklfuse_xattr_flags(flags), pos);
+-	return ret ? ret : lklfuse_changed(lklfuse_xset_at(path, name, val, size, lklfuse_xattr_flags(flags), pos));
 +	if (!ret)
 +		ret = lklfuse_locked(path, 0);
 +	if (ret)
 +		return ret;
-+	ret = lklfuse_xset_at(path, name, val, size, lklfuse_xattr_flags(flags), pos);
++	ret = lklfuse_changed(lklfuse_xset_at(path, name, val, size, lklfuse_xattr_flags(flags), pos));
 +#ifdef __APPLE__
 +	if (!ret && strcmp(name, LKLFUSE_FINDERINFO) == 0)
 +		lklfuse_hidden_from_finderinfo(path, val);
@@ -359,16 +359,16 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
  }
  
  #ifndef __APPLE__
-@@ -2787,6 +3013,8 @@
+@@ -2849,6 +3075,8 @@
  	if (lklfuse_volicon_is(path))
  		return -EACCES;
  	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
 +	if (!ret)
 +		ret = lklfuse_locked(path, 0);
- 	return ret ? ret : lklfuse_xremove(path, name);
+ 	return ret ? ret : lklfuse_changed(lklfuse_xremove(path, name));
  }
  
-@@ -2889,6 +3117,8 @@
+@@ -3098,6 +3326,8 @@
  	if (lklfuse_volicon_is(path))
  		return (mode & X_OK) ? -EACCES : (mode & W_OK) ? lklfuse_access("/", W_OK) : 0;
  	ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path);
@@ -377,7 +377,7 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
  	return ret ? ret : lklfuse_err(lkl_sys_access(path, mode));
  }
  
-@@ -2925,11 +3155,13 @@
+@@ -3134,11 +3364,13 @@
  	if (fi ? lklfuse_volicon_fi(fi) : lklfuse_volicon_is(path))
  		return -EACCES;
  	if (fi)
@@ -391,9 +391,9 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
 +		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
 +		      lkl_sys_utimensat(-1, path, ts, LKL_AT_SYMLINK_NOFOLLOW);
  
- 	return lklfuse_err(ret);
+ 	return lklfuse_changed(lklfuse_err(ret));
  }
-@@ -3040,6 +3272,37 @@
+@@ -3249,6 +3481,39 @@
  #ifdef __APPLE__
  static void lklfuse_destroy(void *data);
  
@@ -424,6 +424,8 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
 +	ret = lklfuse_err(lklfuse_flags_set(path, fi ? fi->fh : 0, flags));
 +	if (hidden && !ret && old & UF_IMMUTABLE)
 +		lklfuse_hidden_to_finderinfo(path, !!(flags & UF_HIDDEN));
++	if (!ret)
++		lklfuse_changed(0);
 +	/* exFAT takes a folder's read-only attribute and does not keep it */
 +	return ret || lklfuse_flags_of(path, fi ? fi->fh : 0) == flags ? ret : -ENOTSUP;
 +}
@@ -431,7 +433,7 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
  /* the callbacks whose signature macFUSE's Darwin extensions change, over the portable ones */
  static void lklfuse_darwin_attr(const struct stat *st, struct fuse_darwin_attr *a)
  {
-@@ -3061,14 +3324,20 @@
+@@ -3270,14 +3535,20 @@
  
  static int lklfuse_darwin_getattr(const char *path, struct fuse_darwin_attr *attr, struct fuse_file_info *fi)
  {
@@ -455,7 +457,7 @@ filesystem that answers access(). Hidden and the Finder Info's invisible bit fol
  }
  
  static int lklfuse_darwin_statfs(const char *path, struct statfs *out)
-@@ -3172,6 +3441,7 @@
+@@ -3381,6 +3652,7 @@
  #ifdef __APPLE__
  	.destroy = lklfuse_destroy,
  	.setvolname = lklfuse_setvolname,

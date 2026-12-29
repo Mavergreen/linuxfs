@@ -7,7 +7,7 @@ kind (ENOTSUP), by XATTR_CREATE or by permission is not such a loss.
 
 --- a/tools/lkl/lklfuse.c
 +++ b/tools/lkl/lklfuse.c
-@@ -1479,6 +1479,121 @@
+@@ -1514,6 +1514,121 @@
  	return has;
  }
  
@@ -129,7 +129,7 @@ kind (ENOTSUP), by XATTR_CREATE or by permission is not such a loss.
  /* the answer that has 10.9 put an attribute of PATH in ._NAME, unless there can be none: then RET, or why */
  static long lklfuse_xspill(const char *path, long ret)
  {
-@@ -1572,9 +1687,9 @@
+@@ -1607,9 +1722,9 @@
  	if (strcmp(mac, LKLFUSE_FINDERINFO) == 0 && size != LKLFUSE_FINDERINFO_LEN)
  		return -ERANGE;
  	if (lklfuse_xnone(path))
@@ -141,7 +141,7 @@ kind (ENOTSUP), by XATTR_CREATE or by permission is not such a loss.
  	if (pos)
  		return -EINVAL;
  	ret = lklfuse_xfind(path, mac, &at);
-@@ -1590,7 +1705,7 @@
+@@ -1625,7 +1740,7 @@
  		ret = at.loc == XL_NONE ? lklfuse_xspill(path, -LKL_ENOSPC) : -LKL_ENOSPC;
  	}
  	free(at.val);
@@ -150,7 +150,7 @@ kind (ENOTSUP), by XATTR_CREATE or by permission is not such a loss.
  }
  
  static int lklfuse_xset(const char *path, const char *mac, const char *val, size_t size, int flags)
-@@ -1804,6 +1919,9 @@
+@@ -1839,6 +1954,9 @@
  #define lklfuse_xlist(path, list, size) lklfuse_err(lkl_sys_llistxattr(path, list, size))
  #define lklfuse_xremove(path, name) lklfuse_err(lkl_sys_lremovexattr(path, name))
  #define lklfuse_rename_flags(flags) (flags)
@@ -160,7 +160,7 @@ kind (ENOTSUP), by XATTR_CREATE or by permission is not such a loss.
  
  static inline int lklfuse_resolve(const char *path, char *buf, size_t len, int create, const char **out)
  {
-@@ -2319,7 +2437,7 @@
+@@ -2354,7 +2472,7 @@
  	if (!fi && lklfuse_volicon_is(path) && (ret = lklfuse_mknod(path, S_IFREG | 0644, 0)))
  		return ret;
  	if (fi)
@@ -169,7 +169,7 @@ kind (ENOTSUP), by XATTR_CREATE or by permission is not such a loss.
  	else if ((ret = lklfuse_resolve(path, pbuf, sizeof(pbuf), 0, &path)))
  		return ret;
  	else
-@@ -2401,6 +2519,8 @@
+@@ -2442,6 +2560,8 @@
  #endif
  
  	ret = lkl_sys_open(path, flags, mode);
@@ -178,7 +178,7 @@ kind (ENOTSUP), by XATTR_CREATE or by permission is not such a loss.
  	if (ret < 0)
  		return lklfuse_err(ret);
  
-@@ -2480,6 +2600,7 @@
+@@ -2527,6 +2647,7 @@
  		return 0;
  	r = n;
  undo:
@@ -186,34 +186,33 @@ kind (ENOTSUP), by XATTR_CREATE or by permission is not such a loss.
  	lkl_sys_close(fi->fh);
  	lklfuse_unlink(path);
  	return n < 0 ? n : r < 0 ? lklfuse_err(r) : -EIO;
-@@ -2541,7 +2662,7 @@
+@@ -2588,7 +2709,7 @@
  		buf += ret;
  	} while (size > 0);
  
--	return lklfuse_err(ret < 0 ? ret : orig_size - (ssize_t)size);
-+	return lklfuse_err(ret < 0 ? lklfuse_wrote(fi->fh, ret) : orig_size - (ssize_t)size);
+-	return lklfuse_changed(lklfuse_err(ret < 0 ? ret : orig_size - (ssize_t)size));
++	return lklfuse_changed(lklfuse_err(ret < 0 ? lklfuse_wrote(fi->fh, ret) : orig_size - (ssize_t)size));
  }
  
  
-@@ -2576,17 +2697,20 @@
- 
+@@ -2625,9 +2746,13 @@
  static int lklfuse_flush(const char *path, struct fuse_file_info *fi)
  {
--	return 0;
-+	if (lklfuse_volicon_fi(fi))
-+		return 0;
-+	return lklfuse_err(lklfuse_wclose(fi->fh, 0));
- }
+ 	long flags;
++	int ret;
  
- static int lklfuse_release(const char *path, struct fuse_file_info *fi)
- {
- 	if (lklfuse_volicon_fi(fi))
+-	if (!lklfuse_lost || lklfuse_volicon_fi(fi))
++	if (lklfuse_volicon_fi(fi))
  		return 0;
- #ifdef __linux__
--	if (linuxfs_record_release)
--		linuxfs_record_release('f', fi->fh);
-+	if (linuxfs_record_release)
-+		linuxfs_record_release('f', fi->fh);
++	ret = lklfuse_err(lklfuse_wclose(fi->fh, 0));
++	if (ret || !lklfuse_lost)
++		return ret;
+ 	flags = lkl_sys_fcntl(fi->fh, LKL_F_GETFL, 0);
+ 	return flags < 0 || (flags & LKL_O_ACCMODE) != LKL_O_RDONLY ? -EIO : 0;
+ }
+@@ -2640,6 +2765,7 @@
+ 	if (linuxfs_record_release)
+ 		linuxfs_record_release('f', fi->fh);
  #endif
 +	lklfuse_wclose(fi->fh, 1);
  	return lklfuse_err(lkl_sys_close(fi->fh));

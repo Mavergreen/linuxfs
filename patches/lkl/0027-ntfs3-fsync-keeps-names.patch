@@ -1,0 +1,350 @@
+ntfs3: fsync leaves a file that opens by its name
+
+ntfs3's fsync, for files and directories, was generic_file_fsync(): the file's data, its own MFT record and the buffers
+associated with it, of which ntfs3 has none (it never calls mark_buffer_dirty_inode()). What else a name needs stayed
+in memory until writeback, 30 s or more later: the parent's index blocks, $MFT's own record and bitmap when $MFT grew,
+$Bitmap, and, after a rename, link or mkdir followed by an fsync of the directory, the file's own record, whose
+$FILE_NAME must agree with the index for ntfs3 to open it. A file saved the usual way (write a new one, fsync it, rename
+it over the old, fsync the directory) was then neither the old nor the new in a copy of the disk
+(tests/fsync-durable.c: ENOENT, EINVAL, or other contents).
+
+Now every change of names puts the records of the file and of the directory in the buffer cache, and an fsync writes the
+file's data and record, then all the volume's dirty metadata buffers (sync_blockdev()). An inode another thread holds
+is waited for there; ni_write_inode() skips it and says 0.
+
+Linux 7.0's fix (dcd9d6a47199, "fs/ntfs3: fsync files by syncing parent inodes") has the same sync_blockdev(), but does
+not write the renamed file's record when the directory is fsynced: with it alone the same cases of the test fail. It also
+clears the volume's dirty flag at each fsync, though other files may still have changes in memory; this does not.
+
+Not changed: ntfs3 journals nothing in $LogFile, so a disk pulled before an fsync returns may have some of these
+blocks and not others. ntfs3 marks the volume dirty at the first create, link or write after a mount or a syncfs, not
+at a rename or an unlink.
+
+--- a/fs/ntfs3/dir.c
++++ b/fs/ntfs3/dir.c
+@@ -625,7 +625,7 @@
+ 	.llseek		= generic_file_llseek,
+ 	.read		= generic_read_dir,
+ 	.iterate_shared	= ntfs_readdir,
+-	.fsync		= generic_file_fsync,
++	.fsync		= ntfs_file_fsync,
+ 	.open		= ntfs_file_open,
+ 	.unlocked_ioctl = ntfs_ioctl,
+ #ifdef CONFIG_COMPAT
+--- a/fs/ntfs3/file.c
++++ b/fs/ntfs3/file.c
+@@ -1375,6 +1375,43 @@
+ 	return iter_file_splice_write(pipe, file, ppos, len, flags);
+ }
+ 
++/*
++ * ntfs_file_fsync - file_operations::fsync, of files and directories
++ *
++ * What makes a file reachable is spread over records and bitmaps that belong
++ * to other inodes: the parent's index, $MFT's own record and bitmap, $Bitmap.
++ * They are plain buffers of the block device, which generic_file_fsync() does
++ * not know of. namei.c leaves nothing of a change of names out of them.
++ */
++int ntfs_file_fsync(struct file *file, loff_t start, loff_t end, int datasync)
++{
++	struct inode *inode = file_inode(file);
++	struct super_block *sb = inode->i_sb;
++	struct ntfs_sb_info *sbi = sb->s_fs_info;
++	int err, err2;
++
++	if (unlikely(ntfs3_forced_shutdown(sb)))
++		return -EIO;
++
++	err = file_write_and_wait_range(file, start, end);
++	if (err)
++		return err;
++
++	err = ni_flush_inode(inode, 1);
++
++	err2 = ntfs_sync_meta(sbi, 0);
++	if (!err)
++		err = err2;
++
++	ntfs_update_mftmirr(sbi, 0);
++
++	err2 = sync_blockdev(sb->s_bdev);
++	if (!err)
++		err = err2;
++
++	return err ? err : blkdev_issue_flush(sb->s_bdev);
++}
++
+ // clang-format off
+ const struct inode_operations ntfs_file_inode_operations = {
+ 	.getattr	= ntfs_getattr,
+@@ -1397,7 +1434,7 @@
+ 	.splice_write	= ntfs_file_splice_write,
+ 	.mmap_prepare	= ntfs_file_mmap_prepare,
+ 	.open		= ntfs_file_open,
+-	.fsync		= generic_file_fsync,
++	.fsync		= ntfs_file_fsync,
+ 	.fallocate	= ntfs_fallocate,
+ 	.release	= ntfs_file_release,
+ };
+--- a/fs/ntfs3/frecord.c
++++ b/fs/ntfs3/frecord.c
+@@ -3192,9 +3192,12 @@
+ }
+ 
+ /*
+- * ni_write_inode - Write MFT base record and all subrecords to disk.
++ * __ni_write_inode - Write MFT base record and all subrecords to disk.
++ *
++ * With 'wait' an inode someone else holds is waited for, not skipped.
+  */
+-int ni_write_inode(struct inode *inode, int sync, const char *hint)
++static int __ni_write_inode(struct inode *inode, int sync, bool wait,
++			    const char *hint)
+ {
+ 	int err = 0, err2;
+ 	struct ntfs_inode *ni = ntfs_i(inode);
+@@ -3215,7 +3218,9 @@
+ 	if (unlikely(ntfs3_forced_shutdown(sb)))
+ 		return -EIO;
+ 
+-	if (!ni_trylock(ni)) {
++	if (wait) {
++		ni_lock(ni);
++	} else if (!ni_trylock(ni)) {
+ 		/* 'ni' is under modification, skip for now. */
+ 		mark_inode_dirty_sync(inode);
+ 		return 0;
+@@ -3340,3 +3345,19 @@
+ 
+ 	return 0;
+ }
++
++int ni_write_inode(struct inode *inode, int sync, const char *hint)
++{
++	return __ni_write_inode(inode, sync, false, hint);
++}
++
++/*
++ * ni_flush_inode - ni_write_inode() that never skips the inode.
++ *
++ * The caller holds no ni_lock. Without 'sync' the records only go to the
++ * buffer cache, where sync_blockdev() finds them.
++ */
++int ni_flush_inode(struct inode *inode, int sync)
++{
++	return __ni_write_inode(inode, sync, true, __func__);
++}
+--- a/fs/ntfs3/namei.c
++++ b/fs/ntfs3/namei.c
+@@ -102,13 +102,38 @@
+ }
+ 
+ /*
++ * ntfs_flush_names - A name is in its directory and in the file's own MFT
++ * record, and either without the other opens to nothing. Put both in the
++ * buffer cache, so that an fsync of one of the two writes both.
++ */
++static void ntfs_flush_names(struct inode *inode, struct inode *dir)
++{
++	/* The record of a file with no name left goes when it is evicted. */
++	if (inode->i_nlink)
++		ni_flush_inode(inode, 0);
++	ni_flush_inode(dir, 0);
++}
++
++static int ntfs_create_name(struct mnt_idmap *idmap, struct inode *dir,
++			    struct dentry *dentry, umode_t mode, dev_t rdev,
++			    const char *symname, u32 size)
++{
++	int err = ntfs_create_inode(idmap, dir, dentry, NULL, mode, rdev,
++				    symname, size, NULL);
++
++	if (!err)
++		ntfs_flush_names(d_inode(dentry), dir);
++
++	return err;
++}
++
++/*
+  * ntfs_create - inode_operations::create
+  */
+ static int ntfs_create(struct mnt_idmap *idmap, struct inode *dir,
+ 		       struct dentry *dentry, umode_t mode, bool excl)
+ {
+-	return ntfs_create_inode(idmap, dir, dentry, NULL, S_IFREG | mode, 0,
+-				 NULL, 0, NULL);
++	return ntfs_create_name(idmap, dir, dentry, S_IFREG | mode, 0, NULL, 0);
+ }
+ 
+ /*
+@@ -117,8 +142,7 @@
+ static int ntfs_mknod(struct mnt_idmap *idmap, struct inode *dir,
+ 		      struct dentry *dentry, umode_t mode, dev_t rdev)
+ {
+-	return ntfs_create_inode(idmap, dir, dentry, NULL, mode, rdev, NULL, 0,
+-				 NULL);
++	return ntfs_create_name(idmap, dir, dentry, mode, rdev, NULL, 0);
+ }
+ 
+ /*
+@@ -160,6 +184,9 @@
+ 		ni_unlock(ni);
+ 	ni_unlock(ntfs_i(dir));
+ 
++	if (!err)
++		ntfs_flush_names(inode, dir);
++
+ 	return err;
+ }
+ 
+@@ -184,6 +211,9 @@
+ 
+ 	ni_unlock(ni);
+ 
++	if (!err)
++		ntfs_flush_names(d_inode(dentry), dir);
++
+ 	return err;
+ }
+ 
+@@ -202,8 +232,8 @@
+ 	if (unlikely(ntfs3_forced_shutdown(dir->i_sb)))
+ 		return -EIO;
+ 
+-	return ntfs_create_inode(idmap, dir, dentry, NULL, S_IFLNK | 0777, 0,
+-				 symname, size, NULL);
++	return ntfs_create_name(idmap, dir, dentry, S_IFLNK | 0777, 0, symname,
++				size);
+ }
+ 
+ /*
+@@ -212,8 +242,8 @@
+ static struct dentry *ntfs_mkdir(struct mnt_idmap *idmap, struct inode *dir,
+ 				 struct dentry *dentry, umode_t mode)
+ {
+-	return ERR_PTR(ntfs_create_inode(idmap, dir, dentry, NULL, S_IFDIR | mode, 0,
+-					 NULL, 0, NULL));
++	return ERR_PTR(ntfs_create_name(idmap, dir, dentry, S_IFDIR | mode, 0,
++					NULL, 0));
+ }
+ 
+ /*
+@@ -237,6 +267,9 @@
+ 
+ 	ni_unlock(ni);
+ 
++	if (!err)
++		ntfs_flush_names(d_inode(dentry), dir);
++
+ 	return err;
+ }
+ 
+@@ -348,6 +381,15 @@
+ 		ni_unlock(new_dir_ni);
+ 	ni_unlock(ni);
+ 	ni_unlock(dir_ni);
++
++	if (!err) {
++		/* The old target, if it has other names. */
++		if (new_inode)
++			ntfs_flush_names(new_inode, new_dir);
++		ntfs_flush_names(inode, new_dir);
++		if (dir != new_dir)
++			ni_flush_inode(dir, 0);
++	}
+ out:
+ 	__putname(de);
+ 	return err;
+--- a/fs/ntfs3/ntfs_fs.h
++++ b/fs/ntfs3/ntfs_fs.h
+@@ -508,6 +508,7 @@
+ int ntfs_setattr(struct mnt_idmap *idmap, struct dentry *dentry,
+ 		 struct iattr *attr);
+ int ntfs_file_open(struct inode *inode, struct file *file);
++int ntfs_file_fsync(struct file *file, loff_t start, loff_t end, int datasync);
+ int ntfs_fiemap(struct inode *inode, struct fiemap_extent_info *fieinfo,
+ 		__u64 start, __u64 len);
+ long ntfs_ioctl(struct file *filp, u32 cmd, unsigned long arg);
+@@ -565,6 +566,7 @@
+ 				   struct REPARSE_DATA_BUFFER *buffer);
+ int ni_write_inode(struct inode *inode, int sync, const char *hint);
+ #define _ni_write_inode(i, w) ni_write_inode(i, w, __func__)
++int ni_flush_inode(struct inode *inode, int sync);
+ int ni_fiemap(struct ntfs_inode *ni, struct fiemap_extent_info *fieinfo,
+ 	      __u64 vbo, __u64 len);
+ int ni_readpage_cmpr(struct ntfs_inode *ni, struct folio *folio);
+@@ -823,6 +825,7 @@
+ int run_clone(const struct runs_tree *run, struct runs_tree *new_run);
+ 
+ /* Globals from super.c */
++int ntfs_sync_meta(struct ntfs_sb_info *sbi, int wait);
+ void *ntfs_set_shared(void *ptr, u32 bytes);
+ void *ntfs_put_shared(void *ptr);
+ void ntfs_unmap_meta(struct super_block *sb, CLST lcn, CLST len);
+--- a/fs/ntfs3/super.c
++++ b/fs/ntfs3/super.c
+@@ -770,22 +770,19 @@
+ }
+ 
+ /*
+- * ntfs_sync_fs - super_operations::sync_fs
++ * ntfs_sync_meta - Write $Secure, $ObjId and $Reparse, which writeback of
++ * the volume's inodes does not reach.
+  */
+-static int ntfs_sync_fs(struct super_block *sb, int wait)
++int ntfs_sync_meta(struct ntfs_sb_info *sbi, int wait)
+ {
+ 	int err = 0, err2;
+-	struct ntfs_sb_info *sbi = sb->s_fs_info;
+ 	struct ntfs_inode *ni;
+ 	struct inode *inode;
+ 
+-	if (unlikely(ntfs3_forced_shutdown(sb)))
+-		return -EIO;
+-
+ 	ni = sbi->security.ni;
+ 	if (ni) {
+ 		inode = &ni->vfs_inode;
+-		err2 = _ni_write_inode(inode, wait);
++		err2 = ni_flush_inode(inode, wait);
+ 		if (err2 && !err)
+ 			err = err2;
+ 	}
+@@ -793,7 +790,7 @@
+ 	ni = sbi->objid.ni;
+ 	if (ni) {
+ 		inode = &ni->vfs_inode;
+-		err2 = _ni_write_inode(inode, wait);
++		err2 = ni_flush_inode(inode, wait);
+ 		if (err2 && !err)
+ 			err = err2;
+ 	}
+@@ -801,11 +798,27 @@
+ 	ni = sbi->reparse.ni;
+ 	if (ni) {
+ 		inode = &ni->vfs_inode;
+-		err2 = _ni_write_inode(inode, wait);
++		err2 = ni_flush_inode(inode, wait);
+ 		if (err2 && !err)
+ 			err = err2;
+ 	}
+ 
++	return err;
++}
++
++/*
++ * ntfs_sync_fs - super_operations::sync_fs
++ */
++static int ntfs_sync_fs(struct super_block *sb, int wait)
++{
++	int err;
++	struct ntfs_sb_info *sbi = sb->s_fs_info;
++
++	if (unlikely(ntfs3_forced_shutdown(sb)))
++		return -EIO;
++
++	err = ntfs_sync_meta(sbi, wait);
++
+ 	if (!err)
+ 		ntfs_set_state(sbi, NTFS_DIRTY_CLEAR);
+ 

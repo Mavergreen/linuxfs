@@ -1,0 +1,332 @@
+lkl, lklfuse: offer the disk's cache flush, so what fsync said was saved is out of the drive's cache
+
+LKL's virtio disk had no VIRTIO_BLK_F_FLUSH, so the kernel took it for a disk without a cache and sent no flush: not at
+fsync, not around a journal's commits, not at the unmount. lib/posix-host.c's F_FULLFSYNC (patch 0002) was never
+reached, and a drive pulled or powered down could lose, or write in another order, what it had only cached.
+
+lkl_disk_add() now tries one flush, before anything is written, and offers the feature when that worked. A disk that
+cannot is not offered: the kernel does not tell "cannot" from an I/O error, so each fsync would fail and a journal be
+aborted. lklfuse says so once. Mac OS X 10.9's IOKit gives one error, EIO, for a drive that refuses SYNCHRONIZE CACHE
+and for one that failed it, and success without asking for one with no write cache; so whether it works at
+all is asked at the start, and a failure after that is an I/O error, reported as one. A disk added read-only is not
+asked. blk_enqueue() dropped a request of two buffers, which a flush is.
+
+On 10.9.5 (one Mac), F_FULLFSYNC works on a file and is ENOTTY on /dev/diskN and /dev/rdiskN, where the old fallback, fsync(),
+returned at once on the raw node and flushed nothing. DKIOCSYNCHRONIZECACHE is the reverse, and EACCES on a descriptor
+opened read-only. On a block node it needs an fsync() first, for the kernel's own buffers.
+
+lklfuse flushes the disk itself after the unmount's last writes (in lklfuse_destroy, so before the Mac's unmount
+returns), as FAT, exFAT and NTFS do not, and exits 1 when that fails. It passes on no flush when nothing was written since
+the last one, since a drive takes as long over it. sync_filesystem() ends in a flush, for the same three.
+
+A flush that fails once is not asked for again. A drive may drop what it held when it fails, and answer the next flush well: with a simulated one
+(tests/lib/flush-shim.c, FLUSH_DROPS), asking again made fsync return 0 for a file that was then not on the disk, on all eight
+filesystems (tests/disk-flush-linux.sh). Linux's own drivers ask again by the drive's sense data, which 10.9 does not give. What was lost is not
+known either, so after the first failure every fsync, every close of a file open for writing and the unmount fail, until the next
+mount, whatever the drive says then. ext4, Btrfs, XFS, F2FS and APFS stop by themselves; FAT, exFAT and NTFS go on, and what is
+written is still passed to the drive, but not the mark, written last, that the volume was unmounted well. (ntfs3 writes its mark in
+syncfs, before the flush, so an NTFS volume can bear it all the same.)
+The reason goes to lklfuse's log and, on a Mac, to the system's.
+
+LKL waits for each request, so everything else on the volume waits while the drive flushes.
+
+--- a/fs/sync.c
++++ b/fs/sync.c
+@@ -67,7 +67,11 @@
+ 		if (ret)
+ 			return ret;
+ 	}
+-	return sync_blockdev(sb->s_bdev);
++	ret = sync_blockdev(sb->s_bdev);
++	/* FAT, exFAT and NTFS end their sync in writes, not in a flush */
++	if (!ret && sb->s_bdev)
++		ret = blkdev_issue_flush(sb->s_bdev);
++	return ret;
+ }
+ EXPORT_SYMBOL(sync_filesystem);
+ 
+--- a/tools/lkl/lib/posix-host.c
++++ b/tools/lkl/lib/posix-host.c
+@@ -866,6 +866,28 @@
+ 	return sum;
+ }
+ 
++#ifdef __APPLE__
++/*
++ * Everything written so far, out of the drive's own cache too, which fsync() leaves as it is. On a file that is
++ * F_FULLFSYNC; where its filesystem has none, fsync() is all there is. A disk has no F_FULLFSYNC (ENOTTY): there fsync()
++ * writes out the kernel's buffers of a block node, and DKIOCSYNCHRONIZECACHE empties the drive's cache.
++ */
++static int darwin_flush(int fd)
++{
++	struct stat st;
++
++	if (fstat(fd, &st) < 0)
++		return -1;
++	if (S_ISBLK(st.st_mode) || S_ISCHR(st.st_mode))
++		return fsync(fd) < 0 ? -1 : ioctl(fd, DKIOCSYNCHRONIZECACHE);
++	if (fcntl(fd, F_FULLFSYNC) == 0)
++		return 0;
++	if (errno != ENOTTY && errno != ENOTSUP && errno != EOPNOTSUPP && errno != EINVAL)
++		return -1;
++	return fsync(fd);
++}
++#endif
++
+ static int blk_request(struct lkl_disk disk, struct lkl_blk_req *req)
+ {
+ 	int err = 0;
+@@ -905,10 +927,7 @@
+ #ifdef __linux__
+ 		err = fdatasync(disk.fd);
+ #elif defined(__APPLE__)
+-		/* fsync() leaves data in the drive's cache on Darwin */
+-		err = fcntl(disk.fd, F_FULLFSYNC);
+-		if (err < 0)
+-			err = fsync(disk.fd);
++		err = darwin_flush(disk.fd);
+ #else
+ 		err = fsync(disk.fd);
+ #endif
+--- a/tools/lkl/lib/virtio_blk.c
++++ b/tools/lkl/lib/virtio_blk.c
+@@ -5,6 +5,9 @@
+ #ifndef LKL_VIRTIO_BLK_F_RO
+ #define LKL_VIRTIO_BLK_F_RO 5
+ #endif
++#ifndef LKL_VIRTIO_BLK_F_FLUSH
++#define LKL_VIRTIO_BLK_F_FLUSH 9
++#endif
+ 
+ struct virtio_blk_dev {
+ 	struct virtio_dev dev;
+@@ -32,7 +35,8 @@
+ 	struct virtio_blk_req_trailer *t;
+ 	struct lkl_blk_req lkl_req;
+ 
+-	if (req->buf_count < 3) {
++	/* a flush is a header and a status, with no data between them */
++	if (req->buf_count < 2) {
+ 		lkl_printf("virtio_blk: no status buf\n");
+ 		goto out;
+ 	}
+@@ -66,6 +70,18 @@
+ 	return 0;
+ }
+ 
++/*
++ * Whether to tell the kernel that the disk has a cache to flush, so that it flushes it at fsync, around its journal
++ * commits and when a filesystem asks: tried once, before anything is written. A disk that cannot is not offered as
++ * one that can: each fsync would fail, and a journal would be aborted, for want of something the disk never had.
++ */
++static int blk_flushes(struct virtio_blk_dev *dev)
++{
++	struct lkl_blk_req req = { .type = LKL_DEV_BLK_TYPE_FLUSH };
++
++	return !dev->disk.ro && dev->ops->request(dev->disk, &req) == LKL_DEV_BLK_STATUS_OK;
++}
++
+ static struct virtio_dev_ops blk_ops = {
+ 	.check_features = blk_check_features,
+ 	.enqueue = blk_enqueue,
+@@ -103,6 +119,8 @@
+ 		goto out_free;
+ 	}
+ 	dev->config.capacity = htole64(capacity / 512);
++	if (blk_flushes(dev))
++		dev->dev.device_features |= 1ULL << LKL_VIRTIO_BLK_F_FLUSH;
+ 
+ 	ret = virtio_dev_setup(&dev->dev, 1, 32);
+ 	if (ret)
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -14,6 +14,9 @@
+ #include <unistd.h>
+ #include <pthread.h>
+ #include <signal.h>
++#ifdef __APPLE__
++#include <syslog.h>
++#endif
+ #define FUSE_USE_VERSION 35
+ #ifdef __APPLE__
+ /* macFUSE: keep libfuse's portable callback signatures (no position argument, struct stat) */
+@@ -87,6 +90,36 @@
+ 
+ #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof(arr[0]))
+ 
++/*
++ * A flush failed: the drive may have dropped what it held, whoever wrote it, and may answer the next flush well. So from then
++ * on no fsync, close or unmount of this volume succeeds. unmarked: the unmount is past its last sync, and what it writes
++ * after that is the mark that all is well, which is not passed on then.
++ */
++static volatile sig_atomic_t lklfuse_lost;
++static int lklfuse_unmarked;
++
++static int lklfuse_saved(int ret)
++{
++	return !ret && lklfuse_lost ? -EIO : ret;
++}
++
++/*
++ * To the log, and on a Mac to the system's too, where a volume that mounted by itself has its reasons (tools/fs.c). The disk may
++ * have come as a descriptor (/dev/fd/3), which tells nobody which it is.
++ */
++static void lklfuse_tell(const char *what, const char *why)
++{
++	const char *name = lklfuse.file;
++#ifdef __APPLE__
++	char path[PATH_MAX];
++
++	if (fcntl(lklfuse.disk.fd, F_GETPATH, path) == 0)
++		name = path;
++	syslog(LOG_ERR, "linuxfs: %s: %s%s", name, what, why);
++#endif
++	fprintf(stderr, "lklfuse: %s: %s%s\n", name, what, why);
++}
++
+ static void usage(void)
+ {
+ 	printf(
+@@ -2276,9 +2309,15 @@
+ 	return 0;
+ }
+ 
++/* close(2): Linux's own says nothing of a flush that failed, but the last a program hears of its file must not be a success */
+ static int lklfuse_flush(const char *path, struct fuse_file_info *fi)
+ {
+-	return 0;
++	long flags;
++
++	if (!lklfuse_lost || lklfuse_volicon_fi(fi))
++		return 0;
++	flags = lkl_sys_fcntl(fi->fh, LKL_F_GETFL, 0);
++	return flags < 0 || (flags & LKL_O_ACCMODE) != LKL_O_RDONLY ? -EIO : 0;
+ }
+ 
+ static int lklfuse_release(const char *path, struct fuse_file_info *fi)
+@@ -2294,9 +2333,9 @@
+ 	if (lklfuse_volicon_fi(fi))
+ 		return 0;
+ 	if (datasync)
+-		return lklfuse_err(lkl_sys_fdatasync(fi->fh));
++		return lklfuse_saved(lklfuse_err(lkl_sys_fdatasync(fi->fh)));
+ 	else
+-		return lklfuse_err(lkl_sys_fsync(fi->fh));
++		return lklfuse_saved(lklfuse_err(lkl_sys_fsync(fi->fh)));
+ }
+ 
+ static int lklfuse_setxattr(const char *path, const char *name, const char *val,
+@@ -2438,9 +2477,9 @@
+ 	int fd = lkl_dirfd(dir);
+ 
+ 	if (datasync)
+-		return lklfuse_err(lkl_sys_fdatasync(fd));
++		return lklfuse_saved(lklfuse_err(lkl_sys_fdatasync(fd)));
+ 	else
+-		return lklfuse_err(lkl_sys_fsync(fd));
++		return lklfuse_saved(lklfuse_err(lkl_sys_fsync(fd)));
+ }
+ 
+ static int lklfuse_access(const char *path, int mode)
+@@ -2799,6 +2838,8 @@
+  */
+ static pthread_t lklfuse_loop_thread;
+ static volatile sig_atomic_t lklfuse_gone, lklfuse_io_errors;
++/* the first flush was tried; it worked; something was written since the last one that did; the unmount's failed */
++static int lklfuse_tried_flush, lklfuse_flushes, lklfuse_unflushed, lklfuse_flush_failed;
+ #ifdef __APPLE__
+ /* lklfuse_destroy let go of the disk; stop_lkl halted LKL; lock='s descriptor, for lklfuse_destroy to drop */
+ static volatile sig_atomic_t lklfuse_released, lklfuse_stopped;
+@@ -2818,11 +2859,38 @@
+ 	if (lklfuse_released)	/* let go of at unmount (lklfuse_destroy): nothing reaches it, and nothing is said */
+ 		return LKL_DEV_BLK_STATUS_IOERR;
+ #endif
++	if (req->type == LKL_DEV_BLK_TYPE_WRITE)
++		lklfuse_unflushed = 1;
++	else if (req->type == LKL_DEV_BLK_TYPE_FLUSH && lklfuse_tried_flush && !lklfuse_unflushed)
++		return LKL_DEV_BLK_STATUS_OK;	/* nothing to flush; the drive would take as long over it as over a real one */
++	if (req->type == LKL_DEV_BLK_TYPE_WRITE && lklfuse_unmarked)
++		return LKL_DEV_BLK_STATUS_OK;
+ 	errno = 0;
+ 	ret = lkl_dev_blk_ops.request(disk, req);
++	err = errno;
++	/* lkl_disk_add tries a flush before anything is written; a disk that refuses it is never asked again */
++	if (req->type == LKL_DEV_BLK_TYPE_FLUSH && !lklfuse_tried_flush) {
++		lklfuse_tried_flush = 1;
++		lklfuse_flushes = ret == LKL_DEV_BLK_STATUS_OK;
++		if (!lklfuse_flushes)
++			fprintf(stderr, "lklfuse: %s does not flush its cache (%s): what is saved is safe only once the drive has written it by itself\n",
++				lklfuse.file, strerror(err));
++		return ret;
++	}
++	if (req->type == LKL_DEV_BLK_TYPE_FLUSH && ret == LKL_DEV_BLK_STATUS_OK) {
++		if (lklfuse_lost)	/* this one worked, but does not bring back what the drive lost */
++			return LKL_DEV_BLK_STATUS_IOERR;
++		lklfuse_unflushed = 0;
++	}
+ 	if (ret != LKL_DEV_BLK_STATUS_IOERR)
+ 		return ret;
+-	err = errno;
++	if (req->type == LKL_DEV_BLK_TYPE_FLUSH && !lklfuse_lost) {
++		lklfuse_lost = 1;
++		if (err != ENXIO && err != ENODEV)
++			lklfuse_tell("the drive failed to empty its cache, so what was written last may be lost. Until it is mounted again the "
++				"volume may be read-only, and saving to it fails. Eject it, check it, and save again what was saved last: ",
++				strerror(err));
++	}
+ 	if ((err == ENXIO || err == ENODEV) && !lklfuse_gone) {
+ 		lklfuse_gone = 1;
+ 		fprintf(stderr, "lklfuse: %s is gone (%s); unmounting\n", lklfuse.file, strerror(err));
+@@ -2833,6 +2901,20 @@
+ 	return ret;
+ }
+ 
++/*
++ * After the last write of an unmount, which only some filesystems follow with a flush (FAT, exFAT and NTFS do not): the
++ * drive may be pulled or powered down as soon as the unmount is done.
++ */
++static void lklfuse_last_flush(void)
++{
++	struct lkl_blk_req req = { .type = LKL_DEV_BLK_TYPE_FLUSH };
++
++	if (lklfuse_flushes && !lklfuse_gone && lklfuse_blk_request(lklfuse.disk, &req) != LKL_DEV_BLK_STATUS_OK)
++		lklfuse_flush_failed = 1;
++	if (lklfuse_flush_failed && !lklfuse_gone)
++		lklfuse_tell("not all that was changed is on the disk: check the volume, and save again what was saved last", "");
++}
++
+ static struct lkl_dev_blk_ops lklfuse_blk_ops = {
+ 	.get_capacity = lklfuse_blk_get_capacity,
+ 	.request = lklfuse_blk_request,
+@@ -2884,6 +2966,7 @@
+ 			lkl_strerror(ret));
+ 		return;
+ 	}
++	lklfuse_last_flush();
+ 	lklfuse_released = 1;
+ 	lklfuse_let_go(&lklfuse.disk.fd);
+ 	if (lklfuse.tier2file)
+@@ -3034,7 +3117,10 @@
+ 	lkl_sys_halt();
+ #ifdef __APPLE__
+ 	lklfuse_stopped = 1;
++	if (lklfuse_released)	/* flushed by lklfuse_destroy */
++		return;
+ #endif
++	lklfuse_last_flush();
+ }
+ 
+ /*
+@@ -3356,10 +3442,9 @@
+ 		fprintf(stderr, "warning: multithreaded mode not supported\n");
+ 
+ 	ret = fuse_loop(fuse);
+-	if (lklfuse_gone)
+-		ret = -1;
+-
+ 	stop_lkl();
++	if (lklfuse_gone || lklfuse_flush_failed)
++		ret = -1;
+ 
+ out_fuse_unmount:
+ 	fuse_unmount(fuse);

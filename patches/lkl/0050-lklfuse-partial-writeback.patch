@@ -1,0 +1,235 @@
+lklfuse: report partial write count and defer later chunk error
+
+When lklfuse_write writes one or more positive lkl_sys_pwrite64 chunks before
+a subsequent chunk fails with a negative error (such as -LKL_ENOSPC or
+-LKL_EIO), returning only the negative error loses the positive byte count
+that already landed on disk.
+
+Track a per-open deferred write error shared by Linux and Darwin:
+- Reserve a tracking slot before lkl_sys_open for writable opens so a failed
+  reservation returns -ENOMEM without creating or truncating the file.
+- When a partial write precedes a negative chunk error, schedule prompt
+  writeback, record the deferred error on fi->fh, and return the positive
+  short byte count.
+- Report and clear the deferred error at the first lklfuse_fsync or
+  lklfuse_flush on that open handle.
+- Release the per-open entry on lklfuse_release (and volicon copyup undo)
+  before closing the LKL fd so reused handles never inherit a stale error.
+
+--- a/tools/lkl/lklfuse.c
++++ b/tools/lkl/lklfuse.c
+@@ -2171,6 +2171,130 @@
+ }
+ #endif
+ 
++/*
++ * Per-open deferred write errors, shared by Linux and Darwin. When lklfuse_write
++ * writes one or more positive chunks before a later chunk fails, it returns the
++ * positive byte count so caller accounting matches disk and records the error
++ * here for the first fsync or flush on that open handle. Capacity is reserved
++ * before lkl_sys_open so a failed reservation never creates or truncates a file.
++ */
++struct lklfuse_werr {
++	uint64_t fh;
++	long err;
++};
++static pthread_mutex_t lklfuse_werr_lock = PTHREAD_MUTEX_INITIALIZER;
++static struct lklfuse_werr *lklfuse_werrs;
++static size_t lklfuse_werr_n, lklfuse_werr_reserved, lklfuse_werr_cap;
++#ifdef LKLFUSE_OPS_TEST
++static void *(*lklfuse_werr_realloc)(void *, size_t) = realloc;
++#else
++#define lklfuse_werr_realloc realloc
++#endif
++
++static int lklfuse_werr_reserve(void)
++{
++	struct lklfuse_werr *w;
++	size_t need, cap;
++
++	pthread_mutex_lock(&lklfuse_werr_lock);
++	need = lklfuse_werr_n + lklfuse_werr_reserved + 1;
++	if (need > lklfuse_werr_cap) {
++		if (lklfuse_werr_cap > (size_t)-1 / sizeof(*w) - 64) {
++			pthread_mutex_unlock(&lklfuse_werr_lock);
++			return -ENOMEM;
++		}
++		cap = lklfuse_werr_cap + 64;
++		if (cap < need)
++			cap = need;
++		w = lklfuse_werr_realloc(lklfuse_werrs, cap * sizeof(*w));
++		if (!w) {
++			pthread_mutex_unlock(&lklfuse_werr_lock);
++			return -ENOMEM;
++		}
++		lklfuse_werrs = w;
++		lklfuse_werr_cap = cap;
++	}
++	lklfuse_werr_reserved++;
++	pthread_mutex_unlock(&lklfuse_werr_lock);
++	return 0;
++}
++
++static void lklfuse_werr_unreserve(void)
++{
++	pthread_mutex_lock(&lklfuse_werr_lock);
++	if (lklfuse_werr_reserved > 0)
++		lklfuse_werr_reserved--;
++	pthread_mutex_unlock(&lklfuse_werr_lock);
++}
++
++static void lklfuse_werr_attach(uint64_t fh)
++{
++	size_t i;
++
++	pthread_mutex_lock(&lklfuse_werr_lock);
++	if (lklfuse_werr_reserved > 0)
++		lklfuse_werr_reserved--;
++	for (i = 0; i < lklfuse_werr_n; i++) {
++		if (lklfuse_werrs[i].fh == fh) {
++			lklfuse_werrs[i].err = 0;
++			pthread_mutex_unlock(&lklfuse_werr_lock);
++			return;
++		}
++	}
++	lklfuse_werrs[lklfuse_werr_n].fh = fh;
++	lklfuse_werrs[lklfuse_werr_n].err = 0;
++	lklfuse_werr_n++;
++	pthread_mutex_unlock(&lklfuse_werr_lock);
++}
++
++static void lklfuse_werr_record(uint64_t fh, long err)
++{
++	size_t i;
++
++	if (err >= 0)
++		return;
++	pthread_mutex_lock(&lklfuse_werr_lock);
++	for (i = 0; i < lklfuse_werr_n; i++) {
++		if (lklfuse_werrs[i].fh == fh) {
++			if (!lklfuse_werrs[i].err)
++				lklfuse_werrs[i].err = err;
++			break;
++		}
++	}
++	pthread_mutex_unlock(&lklfuse_werr_lock);
++}
++
++static long lklfuse_werr_take(uint64_t fh)
++{
++	long err = 0;
++	size_t i;
++
++	pthread_mutex_lock(&lklfuse_werr_lock);
++	for (i = 0; i < lklfuse_werr_n; i++) {
++		if (lklfuse_werrs[i].fh == fh) {
++			err = lklfuse_werrs[i].err;
++			lklfuse_werrs[i].err = 0;
++			break;
++		}
++	}
++	pthread_mutex_unlock(&lklfuse_werr_lock);
++	return err;
++}
++
++static void lklfuse_werr_release(uint64_t fh)
++{
++	size_t i;
++
++	pthread_mutex_lock(&lklfuse_werr_lock);
++	for (i = 0; i < lklfuse_werr_n; i++) {
++		if (lklfuse_werrs[i].fh == fh) {
++			lklfuse_werrs[i] = lklfuse_werrs[--lklfuse_werr_n];
++			break;
++		}
++	}
++	pthread_mutex_unlock(&lklfuse_werr_lock);
++}
++
+ #ifdef __APPLE__
+ /* macFUSE cuts a file's reads and writes to its st_blksize, and tells programs the same number as the size to read and
+  * write in. The filesystem's own (4 KiB as a rule; a cluster on NTFS and exFAT) would make 256 requests of 1 MiB. */
+@@ -2851,9 +2975,16 @@
+ 		if (ret)
+ 			return ret;
+ 	}
++	if ((fi->flags & O_ACCMODE) != O_RDONLY && lklfuse_werr_reserve() < 0)
++		return -ENOMEM;
+ 	ret = lkl_sys_open(path, flags, mode);
+-	if ((fi->flags & O_ACCMODE) != O_RDONLY)
++	if ((fi->flags & O_ACCMODE) != O_RDONLY) {
++		if (ret < 0)
++			lklfuse_werr_unreserve();
++		else
++			lklfuse_werr_attach((uint64_t)ret);
+ 		lklfuse_wopen(path, ret < 0 ? (uint64_t)-1 : (uint64_t)ret, ret);
++	}
+ 	if (ret < 0)
+ 		return lklfuse_err(ret);
+ 	if ((fi->flags & O_ACCMODE) != O_RDONLY)
+@@ -2941,6 +3072,7 @@
+ 		return 0;
+ 	r = n;
+ undo:
++	lklfuse_werr_release(fi->fh);
+ 	lklfuse_wclose(fi->fh, 1);
+ 	lkl_sys_close(fi->fh);
+ 	lklfuse_unlink(path);
+@@ -3003,7 +3135,15 @@
+ 		buf += ret;
+ 	} while (size > 0);
+ 
+-	return lklfuse_changed(lklfuse_err(ret < 0 ? lklfuse_wrote(fi->fh, ret) : orig_size - (ssize_t)size));
++	if (ret < 0) {
++		(void)lklfuse_wrote(fi->fh, ret);
++		if (size != (size_t)orig_size) {
++			lklfuse_werr_record(fi->fh, ret);
++			return lklfuse_changed(orig_size - (ssize_t)size);
++		}
++		return lklfuse_err(ret);
++	}
++	return lklfuse_changed(orig_size - (ssize_t)size);
+ }
+ 
+ 
+@@ -3039,12 +3179,15 @@
+ /* close(2): Linux's own says nothing of a flush that failed, but the last a program hears of its file must not be a success */
+ static int lklfuse_flush(const char *path, struct fuse_file_info *fi)
+ {
+-	long flags;
++	long flags, deferred;
+ 	int ret;
+ 
+ 	if (lklfuse_volicon_fi(fi))
+ 		return 0;
+ 	ret = lklfuse_err(lklfuse_wclose(fi->fh, 0));
++	deferred = lklfuse_werr_take(fi->fh);
++	if (!ret && deferred < 0)
++		ret = lklfuse_err(deferred);
+ 	if (ret || !lklfuse_lost)
+ 		return ret;
+ 	flags = lkl_sys_fcntl(fi->fh, LKL_F_GETFL, 0);
+@@ -3059,6 +3202,7 @@
+ 	if (linuxfs_record_release)
+ 		linuxfs_record_release('f', fi->fh);
+ #endif
++	lklfuse_werr_release(fi->fh);
+ 	lklfuse_wclose(fi->fh, 1);
+ 	return lklfuse_err(lkl_sys_close(fi->fh));
+ }
+@@ -3066,10 +3210,15 @@
+ static int lklfuse_fsync(const char *path, int datasync,
+ 		       struct fuse_file_info *fi)
+ {
++	long deferred;
+ 	int ret;
++
+ 	if (lklfuse_volicon_fi(fi))
+ 		return 0;
+ 	ret = lklfuse_saved(lklfuse_err(datasync ? lkl_sys_fdatasync(fi->fh) : lkl_sys_fsync(fi->fh)));
++	deferred = lklfuse_werr_take(fi->fh);
++	if (!ret && deferred < 0)
++		ret = lklfuse_err(deferred);
+ #ifdef __linux__
+ 	if (ret == 0 && linuxfs_record_ack)
+ 		linuxfs_record_ack('f', fi->fh);

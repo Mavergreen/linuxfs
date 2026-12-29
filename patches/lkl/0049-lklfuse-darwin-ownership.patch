@@ -9,7 +9,7 @@ Mac. Root's own calls, and a volume that shows Linux's owners, store what is ask
 
 --- a/tools/lkl/lklfuse.c
 +++ b/tools/lkl/lklfuse.c
-@@ -166,6 +166,7 @@
+@@ -201,6 +201,7 @@
  
  #ifdef __APPLE__
  #include <sys/xattr.h>
@@ -17,8 +17,8 @@ Mac. Root's own calls, and a volume that shows Linux's owners, store what is ask
  #include <CoreFoundation/CoreFoundation.h>
  
  #define st_atim st_atimespec
-@@ -2594,24 +2595,91 @@
- 	return ret ? ret : lklfuse_err(lkl_sys_link(oldname, newname));
+@@ -2629,24 +2630,94 @@
+ 	return ret ? ret : lklfuse_changed(lklfuse_err(lkl_sys_link(oldname, newname)));
  }
  
 +/*
@@ -104,18 +104,22 @@ Mac. Root's own calls, and a volume that shows Linux's owners, store what is ask
 -	else
 -		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
 -		      lkl_sys_fchmodat(LKL_AT_FDCWD, path, mode);
+-
+-	return lklfuse_changed(lklfuse_err(ret));
 +	if ((ret = lklfuse_locked(path, fi ? fi->fh : 0)))
 +		return ret;
 +	setid = lklfuse_setid_added(path, fi ? fi->fh : 0, mode);
 +	mode &= ~setid;
 +	ret = fi ? lkl_sys_fchmod(fi->fh, mode) : lkl_sys_fchmodat(LKL_AT_FDCWD, path, mode);
- 
--	return lklfuse_err(ret);
-+	return ret ? lklfuse_err(ret) : setid ? -EACCES : 0;
++
++	if (ret)
++		return lklfuse_err(ret);
++	lklfuse_changed(0);
++	return setid ? -EACCES : 0;
  }
  
  static int lklfuse_chown(const char *path, uid_t uid, gid_t gid,
-@@ -2622,6 +2690,8 @@
+@@ -2657,6 +2728,8 @@
  
  	if (fi ? lklfuse_volicon_fi(fi) : lklfuse_volicon_is(path))
  		return -EACCES;
@@ -124,16 +128,16 @@ Mac. Root's own calls, and a volume that shows Linux's owners, store what is ask
  	if (fi)
  		ret = lklfuse_locked(NULL, fi->fh) ? -LKL_EPERM :
  		      lkl_sys_fchown(fi->fh, uid, gid);
-@@ -2652,6 +2722,8 @@
+@@ -2687,6 +2760,8 @@
  	else
  		ret = lklfuse_locked(path, 0) ? -LKL_EPERM :
  		      lkl_sys_truncate(path, off);
 +	if (!fi && !ret)
 +		lklfuse_setid_written(path, 0);
  
- 	return lklfuse_err(ret);
+ 	return lklfuse_changed(lklfuse_err(ret));
  }
-@@ -2740,6 +2812,8 @@
+@@ -2781,6 +2856,8 @@
  		lklfuse_wopen(path, ret < 0 ? (uint64_t)-1 : (uint64_t)ret, ret);
  	if (ret < 0)
  		return lklfuse_err(ret);
