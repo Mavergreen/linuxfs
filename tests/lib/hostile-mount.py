@@ -22,7 +22,9 @@ import traceback
 HERE = pathlib.Path(__file__).resolve().parent
 PROBE = runpy.run_path(str(HERE / 'hostile-probe.py'))
 SANITIZER = (b'AddressSanitizer', b'UndefinedBehaviorSanitizer', b'LeakSanitizer',
-             b'runtime error:', b'DeadlySignal', b'SUMMARY:')
+             b'runtime error:', b'DeadlySignal', b'SUMMARY:', b'BUG:', b'Oops:',
+             b'Kernel panic', b'general protection fault', b'Call Trace:',
+             b'KASAN:', b'UBSAN:', b'KMSAN:', b'KCSAN:', b'KFENCE:')
 FILESYSTEMS = (('ext4', 'ext4'), ('btrfs', 'btrfs'), ('xfs', 'xfs'),
                ('ntfs', 'ntfs3'), ('f2fs', 'f2fs'), ('exfat', 'exfat'),
                ('vfat', 'vfat'), ('apfs', 'apfs'))
@@ -41,7 +43,33 @@ def mounted(path):
     return needle in pathlib.Path('/proc/mounts').read_bytes()
 
 
-def classify(code, mounted, listed, timed_out, clean, output, read_ok=False, disconnected=False):
+def ext4_checksum_refusal(output):
+    """Measured ext4 descriptor-checksum EUCLEAN, followed by clean LKL exit."""
+    raw = output.splitlines()
+    if (len(raw) < 6 or
+            any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-5])):
+        return False
+    lines = [re.sub(rb'^\[\s*[0-9.]+\] ', b'', line) for line in raw]
+    if lines[-6] != b'Run /init as init process':
+        return False
+    known_boot_noise = (b'lkl_pci lkl_pci: probe with driver lkl_pci failed with error -1',
+                        b'Warning: unable to open an initial console.')
+    diagnostic = rb'\b(?:warning|error|fail(?:ed|ure)?|denied|panic|oops|bug|corrupt|invalid)\b'
+    if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
+           for line in lines[:-6]):
+        return False
+    tail = lines[-5:]
+    return (bool(re.fullmatch(rb'EXT4-fs \(vda\): ext4_check_descriptors: '
+                              rb'Checksum for group [0-9]+ failed \([0-9]+!=[0-9]+\)', tail[0])) and
+            tail[1:] == [b'EXT4-fs (vda): failed to initialize system zone (-117)',
+                         b'EXT4-fs (vda): mount failed',
+                         b"can't mount disk: Structure needs cleaning",
+                         b'reboot: Restarting system'] and
+            output.count(b"can't mount disk:") == 1)
+
+
+def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
+             disconnected=False, fs=None):
     if not clean:
         return 'image changed or FUSE mount remained'
     if timed_out:
@@ -54,6 +82,8 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False, dis
         return 'daemon died by signal %d' % -code
     if (code == 1 and b"can't mount disk: Invalid argument\n" in output and
             (not mounted or (disconnected and not read_ok))):
+        return None
+    if code == 1 and fs == 'ext4' and not mounted and ext4_checksum_refusal(output):
         return None
     if mounted:
         if not listed:
@@ -220,7 +250,7 @@ def run_mount(binary, image, fs, scratch, name, require_mount=False):
         mountpoint.rmdir()
     output = logfile.read_bytes()
     reason = classify(code, seen, listed, timed_out, digest(image) == started and not left,
-                      output, read_ok=read_ok, disconnected=disconnected)
+                      output, read_ok=read_ok, disconnected=disconnected, fs=fs)
     if require_mount and not seen and reason is None:
         reason = 'valid seed was refused before mounting'
     return reason, logfile

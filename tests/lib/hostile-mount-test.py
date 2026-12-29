@@ -45,6 +45,36 @@ cases = [
              timed_out=False, clean=True, output=b"can't mount disk: Invalid argument\n"
              b"ls: cannot access '/tmp/hostile-mnt-example': Permission denied\n"), False),
 ]
+ext4_checksum_refusal = (b'[    0.075314] Run /init as init process\n'
+                         b'EXT4-fs (vda): ext4_check_descriptors: Checksum for group 15 failed (63931!=62325)\n'
+                         b'EXT4-fs (vda): failed to initialize system zone (-117)\n'
+                         b'EXT4-fs (vda): mount failed\n'
+                         b"can't mount disk: Structure needs cleaning\n"
+                         b'[    0.092176] reboot: Restarting system\n')
+base_refusal = dict(code=1, mounted=False, listed=False, timed_out=False,
+                    clean=True, fs='ext4')
+cases.extend([
+    ('measured ext4 checksum refusal', dict(base_refusal, output=ext4_checksum_refusal), True),
+    ('EUCLEAN from another parser', dict(base_refusal, fs='xfs', output=ext4_checksum_refusal), False),
+    ('EUCLEAN without checksum cause', dict(base_refusal,
+          output=b"can't mount disk: Structure needs cleaning\n"), False),
+    ('EUCLEAN with unrelated denial', dict(base_refusal,
+          output=b'Permission denied\n' + ext4_checksum_refusal), False),
+    ('EUCLEAN after timestamped denial', dict(base_refusal,
+          output=b'[    0.070000] Permission denied\n' + ext4_checksum_refusal), False),
+    ('EUCLEAN after kernel warning', dict(base_refusal,
+          output=b'[    0.070000] WARNING: CPU: 0 PID: 1 at fs/ext4/super.c\n' + ext4_checksum_refusal), False),
+    ('EUCLEAN after kernel BUG', dict(base_refusal,
+          output=b'[    0.070000] BUG: invalid page state\n' + ext4_checksum_refusal), False),
+    ('EUCLEAN after kernel Oops', dict(base_refusal,
+          output=b'[    0.070000] Oops: 0000\n' + ext4_checksum_refusal), False),
+    ('EUCLEAN after KASAN report', dict(base_refusal,
+          output=b'[    0.070000] KASAN: slab-out-of-bounds in ext4_fill_super\n' + ext4_checksum_refusal), False),
+    ('EUCLEAN after UBSAN report', dict(base_refusal,
+          output=b'[    0.070000] UBSAN: shift-out-of-bounds in ext4_fill_super\n' + ext4_checksum_refusal), False),
+    ('EUCLEAN with unrelated trailing error', dict(base_refusal,
+          output=ext4_checksum_refusal + b'unrelated failure\n'), False),
+])
 bad = 0
 for n, (label, state, expected) in enumerate(cases, 1):
     got = mount.classify(**state) is None
