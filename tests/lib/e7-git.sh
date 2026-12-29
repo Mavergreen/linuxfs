@@ -23,9 +23,11 @@ e7_git_guard_platform() {
 e7_git_guard_device() {
   e7_hfs_dev=$(stat -f '%d' "$1") || return 1
   e7_target_dev=$(stat -f '%d' "$2") || return 1
+  e7_root_dev=$(stat -f '%d' /) || return 1
   case "$e7_hfs_dev" in ''|*[!0-9]*) return 1 ;; esac
   case "$e7_target_dev" in ''|*[!0-9]*) return 1 ;; esac
-  test "$e7_hfs_dev" != "$e7_target_dev"
+  case "$e7_root_dev" in ''|*[!0-9]*) return 1 ;; esac
+  test "$e7_hfs_dev" = "$e7_root_dev" && test "$e7_hfs_dev" != "$e7_target_dev"
 }
 
 e7_git_guard_mounts() {

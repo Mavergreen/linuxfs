@@ -71,21 +71,29 @@ cat > "$T/bin/stat" <<'SH'
 case "$E7_STAT_MODE:$3" in
   good:/hfs) echo 111 ;;
   good:/target) echo 222 ;;
+  good:/) echo 111 ;;
   empty:/hfs) : ;;
   empty:/target) echo 222 ;;
+  empty:/) echo 111 ;;
   failed:/hfs) echo 111; exit 2 ;;
   failed:/target) echo 222 ;;
+  failed:/) echo 111 ;;
   colon:/hfs) echo '1:2' ;;
   colon:/target) echo 3 ;;
+  colon:/) echo 111 ;;
+  nested:/hfs) echo 333 ;;
+  nested:/target) echo 222 ;;
+  nested:/) echo 111 ;;
 esac
 SH
 chmod +x "$T/bin/stat" || exit 1
 if E7_STAT_MODE=good PATH="$T/bin:$PATH" e7_git_guard_device /hfs /target &&
    ! E7_STAT_MODE=empty PATH="$T/bin:$PATH" e7_git_guard_device /hfs /target &&
    ! E7_STAT_MODE=failed PATH="$T/bin:$PATH" e7_git_guard_device /hfs /target &&
-   ! E7_STAT_MODE=colon PATH="$T/bin:$PATH" e7_git_guard_device /hfs /target; then
-  echo 'ok 9 - device checks reject missing, malformed and failed stat results'
-else echo 'not ok 9 - device checks reject missing, malformed and failed stat results'; exit 1; fi
+   ! E7_STAT_MODE=colon PATH="$T/bin:$PATH" e7_git_guard_device /hfs /target &&
+   ! E7_STAT_MODE=nested PATH="$T/bin:$PATH" e7_git_guard_device /hfs /target; then
+  echo 'ok 9 - control must be on HFS+ root, distinct from target, with valid stat results'
+else echo 'not ok 9 - control must be on HFS+ root, distinct from target, with valid stat results'; exit 1; fi
 cat > "$T/bin/sw_vers" <<'SH'
 #!/bin/sh
 echo 10.9.5
