@@ -612,8 +612,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [suites, suites-mounts, suites-listing, suites-metadata, mutants-mountd, mutants-builds, mutants-fs-1, mutants-fs-2]
-    timeout-minutes: ${{ (matrix.part == 'suites-listing' || matrix.part == 'suites-metadata') && 150 || 75 }}
+        part: [suites, suites-mounts, suites-listing, suites-metadata, suites-model, mutants-mountd, mutants-builds, mutants-fs-1, mutants-fs-2]
+    timeout-minutes: ${{ (matrix.part == 'suites-listing' || matrix.part == 'suites-metadata' || matrix.part == 'suites-model') && 150 || 75 }}
     permissions:
       contents: read
       packages: write
@@ -687,6 +687,11 @@ jobs:
               LINUXFS_PREFIX="$W/p3" LINUXFS_LKLFUSE="$W/p3/bin/lklfuse" \
               LINUXFS_PROBE="$W/p3/bin/linuxfs-probe" LINUXFS_OPEN="$W/p3/bin/linuxfs-open" LINUXFS_METADATA_EVIDENCE="$E/metadata-failures" \
                 sh tests/lib/evidence.sh run "$E" tests/mac-metadata.sh "$W/linux-made/fs-test" || rc=1 ;;
+            suites-model)
+              MODEL_GUEST_PUSH=1 MODEL_ONLY=regressions MODEL_PROCS=3 MODEL_OUT="$E/model-ops" \
+              LINUXFS_PREFIX="$W/p3" LINUXFS_LKLFUSE="$W/p3/bin/lklfuse" \
+              LINUXFS_PROBE="$W/p3/bin/linuxfs-probe" LINUXFS_OPEN="$W/p3/bin/linuxfs-open" \
+                sh tests/lib/evidence.sh run "$E" tests/model-darwin.sh --path cli "$W/linux-made/fs-test" ext4 || rc=1 ;;
             suites-mounts)
               for d in file rdisk; do
                 GATE0B_BUNDLE="$W/gate0b" GATE0_DEVICE=$d sh tests/lib/evidence.sh run "$E" tests/gate0b-darwin.sh || rc=1

@@ -119,6 +119,11 @@ volumes() {
     w=mac-$path-$fs
     put "$IN/$fs.img" || { echo "not ok - $w: a volume from $IN"; continue; }
     if up; then
+      if [ "${MODEL_GUEST_PUSH:-0}" = 1 ] && [ "$path" = cli ] && [ "$fs" = ext4 ]; then
+        /usr/bin/python2.7 -B "$HERE/lib/model-errno-darwin.py" "$W/control" "$mp" \
+          "$HERE/regressions/model/errno-parity.ops" "$OUT/errno-ext4.json" ||
+          echo 'not ok - mac-cli-ext4: errno parity helper exited with a failure'
+      fi
       all "$fs" "$mp" --remount "/bin/sh '$HERE/model-darwin.sh' --path $path remount"
       ! want full || model full "$fs" --procs "${MODEL_PROCS:-3}" --remount "/bin/sh '$HERE/model-darwin.sh' --path $path remount" "$mp"
       if down; then echo "ok - $w: it unmounts"; else echo "not ok - $w: it unmounts"; break; fi
