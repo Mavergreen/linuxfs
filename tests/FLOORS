@@ -39,6 +39,7 @@ tests/gate0b-linux.sh                 build           1 123
 tests/graft-apfs-test.sh              build           1 17
 tests/helper-test.sh                  suites          1 212
 tests/host-ops-test.sh                suites          1 15
+tests/hostile-hiber-linux.sh           build           1 ?
 tests/hostile-mount-linux.sh           build           1 ?
 tests/hostile-probe-linux.sh           build           1 ?
 tests/lklfuse-f2fs-big-linux.sh       build           1 10
