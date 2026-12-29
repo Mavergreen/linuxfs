@@ -87,6 +87,35 @@ def ext4_checksum_refusal(output, disconnected=False):
             output.count(b"can't mount disk:") == 1)
 
 
+def apfs_volume_super_refusal(output, disconnected=False):
+    """Measured pinned-APFS volume-superblock ENODATA refusal, with no mount."""
+    if disconnected:
+        output = without_auto_detach_cleanup(output)
+        listing = re.search(rb"\nls: cannot access '/tmp/hostile-mnt-[^'\n]+': "
+                            rb'Transport endpoint is not connected\n\Z', output)
+        if not listing:
+            return False
+        output = output[:listing.start()]
+    raw = output.splitlines()
+    if (len(raw) < 4 or
+            any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-3])):
+        return False
+    lines = [re.sub(rb'^\[\s*[0-9.]+\] ', b'', line) for line in raw]
+    if lines[-4] != b'Run /init as init process':
+        return False
+    known_boot_noise = (b'lkl_pci lkl_pci: probe with driver lkl_pci failed with error -1',
+                        b'Warning: unable to open an initial console.')
+    diagnostic = rb'\b(?:warning|error|fail(?:ed|ure)?|denied|panic|oops|bug|corrupt|invalid)\b'
+    if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
+           for line in lines[:-4]):
+        return False
+    return (lines[-3:] == [b'APFS (vda:0): inconsistent volume superblock '
+                           b'(apfs_map_volume_super_bno:554)',
+                           b"can't mount disk: Not a data message",
+                           b'reboot: Restarting system'] and
+            output.count(b"can't mount disk:") == 1)
+
+
 def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
              disconnected=False, fs=None):
     if not clean:
@@ -105,6 +134,10 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
     if (code == 1 and fs == 'ext4' and
             (not mounted or (disconnected and not read_ok)) and
             ext4_checksum_refusal(output, disconnected=disconnected)):
+        return None
+    if (code == 1 and fs == 'apfs' and
+            (not mounted or (disconnected and not read_ok)) and
+            apfs_volume_super_refusal(output, disconnected=disconnected)):
         return None
     if mounted:
         if not listed:

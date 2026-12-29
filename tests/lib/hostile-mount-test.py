@@ -106,6 +106,40 @@ cases.extend([
     ('EUCLEAN with unrelated trailing error', dict(base_refusal,
           output=ext4_checksum_refusal + b'unrelated failure\n'), False),
 ])
+apfs_super_refusal = (b'[    0.104175] Run /init as init process\n'
+                      b'[    0.110412] APFS (vda:0): inconsistent volume superblock '
+                      b'(apfs_map_volume_super_bno:554)\n'
+                      b"can't mount disk: Not a data message\n"
+                      b'[    0.110903] reboot: Restarting system\n')
+apfs_disconnect = (apfs_super_refusal +
+                   b"ls: cannot access '/tmp/hostile-mnt-example': Transport endpoint is not connected\n"
+                   b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Invalid argument\n\n'
+                   b'unmount returned nonzero\n')
+apfs_state = dict(code=1, mounted=False, listed=False, timed_out=False,
+                  clean=True, fs='apfs')
+cases.extend([
+    ('measured APFS volume-superblock refusal',
+     dict(apfs_state, output=apfs_super_refusal), True),
+    ('transient APFS volume-superblock refusal with auto-detach',
+     dict(apfs_state, mounted=True, disconnected=True, output=apfs_disconnect), True),
+    ('APFS refusal with successful listing',
+     dict(apfs_state, mounted=True, disconnected=True, read_ok=True,
+          output=apfs_disconnect), False),
+    ('APFS refusal from another parser',
+     dict(apfs_state, fs='ext4', output=apfs_super_refusal), False),
+    ('APFS refusal without exact volume-superblock cause',
+     dict(apfs_state, output=b"can't mount disk: Not a data message\n"), False),
+    ('APFS refusal with permission-denied cleanup',
+     dict(apfs_state, mounted=True, disconnected=True,
+          output=apfs_super_refusal +
+          b"ls: cannot access '/tmp/hostile-mnt-example': Permission denied\n"), False),
+    ('APFS refusal with surviving mount or image write',
+     dict(apfs_state, mounted=True, disconnected=True, clean=False,
+          output=apfs_disconnect), False),
+    ('APFS refusal after kernel BUG',
+     dict(apfs_state, output=b'[    0.100000] BUG: invalid page state\n' +
+          apfs_super_refusal), False),
+])
 bad = 0
 for n, (label, state, expected) in enumerate(cases, 1):
     got = mount.classify(**state) is None
