@@ -212,7 +212,12 @@ class Daemon:
 def native_check(image, point, folder, evidence, require_after=False):
     manifests = required_manifests(evidence, require_after=require_after)
     run(['e2fsck', '-E', 'journal_only', '-y', image], 30, folder / 'journal.log', acceptable=(0, 1))
-    run(['e2fsck', '-fn', image], 30, folder / 'checker.log')
+    checker = folder / 'checker.log'
+    run(['e2fsck', '-fn', image], 30, checker, env=dict(os.environ, LC_ALL='C'))
+    # Measured on ext4 N5: e2fsck 1.47.2 exited 0 after "Free inodes count wrong ... Fix? no".
+    # Its status alone cannot certify the image; an unanswered repair prompt is red.
+    if any(line.rstrip().endswith(b'? no') for line in checker.read_bytes().splitlines()):
+        raise RuntimeError('e2fsck -fn reported an unresolved repair in %s' % checker)
     before = digest(image)
     run(['mount', '-t', 'ext4', '-o', 'ro,loop', image, point], 20, folder / 'native-mount.log')
     try:

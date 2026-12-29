@@ -221,4 +221,36 @@ assert module.workload_exit_error(1, {'visible_error': True})
 assert module.workload_exit_error(None, {'visible_error': False})
 PY
 echo 'ok 13 - workload exit status must agree with recorded visibility'
-echo '1..13'
+python3 -I - "$ROOT/tests/lib/fault-sweep-ext4.py" "$T/evidence" <<'PY'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location('fault_sweep_checker', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+folder = pathlib.Path(sys.argv[2])
+module.digest = lambda image: 'unchanged'
+calls = []
+checker = b'Free inodes count wrong (30719, counted=32750).\nFix? no\n'
+
+def fake_run(args, timeout=30, log=None, **kwargs):
+    calls.append(args[0])
+    if args[0] == 'e2fsck' and '-fn' in args:
+        assert kwargs.get('env', {}).get('LC_ALL') == 'C', 'checker locale was not fixed'
+    if log is not None:
+        pathlib.Path(log).write_bytes(checker if args[0] == 'e2fsck' and '-fn' in args else b'clean\n')
+    return b''
+
+module.run = fake_run
+try:
+    module.native_check(folder / 'image.img', folder / 'native', folder, folder)
+except RuntimeError as error:
+    assert 'e2fsck' in str(error)
+else:
+    raise AssertionError('e2fsck diagnostic with exit 0 was accepted')
+assert 'mount' not in calls, 'native mount proceeded after checker found damage'
+calls.clear()
+checker = b'Pass 1: Checking inodes, blocks, and sizes\nclean image: 18/32768 files\n'
+module.native_check(folder / 'image.img', folder / 'native', folder, folder)
+assert 'mount' in calls and 'umount' in calls, 'clean checker did not reach native readback'
+PY
+echo 'ok 14 - e2fsck diagnostic with exit 0 is red before native readback'
+echo '1..14'
