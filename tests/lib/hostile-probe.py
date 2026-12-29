@@ -4,8 +4,8 @@
 
 usage: hostile-probe.py PROBE SEEDDIR SCRATCH [CORPUS]
 Each significant failure keeps its image, trace, and output in SCRATCH/failures
-and, when HOSTILE_KEEP is set, copies them there too. This is deliberately a
-bounded APFS/NTFS probe slice, not a claim about every parser or kernel mount.
+and, when HOSTILE_KEEP is set, copies them there too. This is a bounded
+eight-root-parser probe slice, not a full hostile-image corpus.
 """
 import hashlib
 import contextlib
@@ -23,6 +23,7 @@ TIMEOUT = 5
 UNPACK_TIMEOUT = 30
 SANITIZER = (b'AddressSanitizer', b'UndefinedBehaviorSanitizer', b'runtime error:',
              b'LeakSanitizer', b'DeadlySignal', b'SUMMARY:')
+ROOT_PARSERS = ('ext4', 'btrfs', 'xfs', 'ntfs', 'f2fs', 'exfat', 'vfat', 'apfs')
 
 
 def digest(path):
@@ -56,6 +57,26 @@ def samples(reads):
         for offset in (first, first + (end - first) // 2, end - 1):
             (late if offset >= SPAN else early).add(offset)
     return sorted(early)[:4] + sorted(late)[:LIMIT - 4]
+
+
+def reported_type(fs, output):
+    first, separator, _ = output.partition(b'\t')
+    expected = b'ntfs3' if fs == 'ntfs' else fs.encode('ascii')
+    return bool(separator) and first == expected
+
+
+def baseline_good(fs, reason, status, output, unchanged, observed, offsets):
+    traced = all(any(first <= offset < end for first, end in observed)
+                 for offset in offsets)
+    beyond = any(first >= SPAN for first, _ in observed)
+    return (reason is None and status == 0 and reported_type(fs, output) and
+            unchanged and len(offsets) >= 3 and traced and
+            (fs not in ('ntfs', 'exfat', 'apfs') or beyond))
+
+
+def mutant_good(fs, reason, status, output, unchanged):
+    return (reason is None and unchanged and
+            (status != 0 or reported_type(fs, output)))
 
 
 def probe(binary, image, trace, timeout=TIMEOUT):
@@ -133,6 +154,11 @@ def run(binary, seeds, scratch, corpus):
     check(all(any(a <= x < b for a, b in [(0, SPAN), (SPAN + 7, SPAN + 11)])
               for x in samples([(0, SPAN), (SPAN + 7, SPAN + 11)])),
           'every selected mutation byte was returned by a traced read')
+    check(not baseline_good('xfs', None, 0, b'ext4\t\n', True,
+                            [(0, SPAN)], [0, SPAN // 2, SPAN - 1]),
+          'a fresh XFS image reported as ext4 cannot pass baseline')
+    check(not mutant_good('xfs', None, 0, b'ext4\t\n', True),
+          'a traced XFS mutation reported as ext4 cannot pass')
     fixture = scratch / 'classifier-fixture.sh'
     dummy = scratch / 'classifier-image'
     dummy.write_bytes(b'untouched')
@@ -189,7 +215,7 @@ def run(binary, seeds, scratch, corpus):
         if trace.exists():
             trace.unlink()
 
-    for fs in ('ntfs', 'apfs'):
+    for fs in ROOT_PARSERS:
         source = seeds / (fs + '.img')
         original = digest(source)
         trace = scratch / (fs + '.base.trace')
@@ -200,13 +226,15 @@ def run(binary, seeds, scratch, corpus):
         except (OSError, ValueError) as e:
             observed, offsets = [], []
             reason = reason or str(e)
-        beyond = any(first >= SPAN for first, _ in observed)
-        good = reason is None and status == 0 and digest(source) == original and beyond and offsets
+        good = baseline_good(fs, reason, status, output, digest(source) == original,
+                             observed, offsets)
         if not good:
             preserve(fs + '-baseline', source, trace, output, scratch, binary)
-        check(good, '%s: sanitizer probe read beyond 68 KiB without changing its seed' % fs)
+        check(good, '%s: sanitizer probe traced mutation bytes without changing its seed' % fs)
         if not good:
             continue
+        print('# seed %s sha256=%s reported=%s traced-offsets=%s' %
+              (fs, original, output.partition(b'\t')[0].decode('ascii', 'replace'), offsets))
         observed_exit = {}
         for index, offset in enumerate(offsets):
             image = scratch / ('%s-%d.img' % (fs, offset))
@@ -220,7 +248,8 @@ def run(binary, seeds, scratch, corpus):
             changed = digest(image)
             reason, output, status = probe(binary, image, mutant_trace)
             observed_exit[status] = observed_exit.get(status, 0) + 1
-            good = reason is None and digest(image) == changed and digest(source) == original
+            good = mutant_good(fs, reason, status, output,
+                               digest(image) == changed and digest(source) == original)
             if not good:
                 preserve('%s-%d' % (fs, offset), image, mutant_trace, output, scratch, binary)
             check(good, '%s: traced byte %d has no crash, sanitizer or image write' % (fs, offset))
