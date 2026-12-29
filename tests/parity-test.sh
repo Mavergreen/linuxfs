@@ -2080,6 +2080,89 @@ expect smoke_nonadmin_after_census ascending "$(first_line '^ *parity_census_par
 expect smoke_nonadmin_removed ascending "$na_l" "$(first_line '^ *check "non-admin: .* removed" nonadmin_remove$')" "$bl"
 # spec: tests/smoke-mavericks.sh -- smoke_fn NAME: the smoke's definition of the function NAME (one line, or up to its closing brace)
 smoke_fn() { awk -v n="$1() " 'index($0, n) == 1 { p = 1; print; if ($0 !~ /[{] *(#.*)?$/) exit; next } p { print } p && /^}/ { exit }' "$sm"; }
+# spec: tests/smoke-mavericks.sh login_same_mount -- a fresh mount in the same place or a second mount must fail
+returned_mount() {
+  (
+    eval "$(smoke_fn login_same_mount)"
+    mount() { printf '%s\n' "$rows"; }
+    root_lklfuse_of() { echo "$pid"; }
+    login_same_mount /dev/disk1 "/Volumes/my data" "${expected_pid-123}"
+  )
+}
+one="/dev/disk1 on /Volumes/my data (macfuse_ext4, local, nodev, nosuid, synchronous)"
+rows="$one
+/dev/disk10 on /Volumes/Other (hfs, local)" pid=123
+expect smoke_return_same returned_mount
+pid="123
+124" expected_pid="$pid"
+expect smoke_return_multiple_servers not returned_mount
+pid= expected_pid=
+expect smoke_return_no_server not returned_mount
+pid=124 expected_pid=123
+expect smoke_return_replaced not returned_mount
+pid=123 rows="$one
+/dev/disk1 on /Volumes/my data 1 (macfuse_ext4, local)"
+expect smoke_return_twice not returned_mount
+rows="/dev/disk1 on /Volumes/my data 1 (macfuse_ext4, local)"
+expect smoke_return_moved not returned_mount
+rows="$one
+/dev/disk2 on /Volumes/my data (hfs, local)"
+expect smoke_return_shadowed not returned_mount
+return_required() {
+  (
+    eval "$(smoke_fn login_needs_mount)"
+    version=$1
+    macfuse_at_least() { test "$version" -ge "$4"; }
+    login_needs_mount "$2"
+  )
+}
+expect smoke_return_old not return_required 1 "macFUSE old is before floor"
+expect smoke_return_pinned return_required 33 "macFUSE pinned is before floor"
+expect smoke_return_unknown return_required -1 "macFUSE unknown is before floor"
+expect smoke_return_no_log return_required 1 ""
+return_cleanup() {
+  (
+    eval "$(smoke_fn restore_login)"
+    eval "$(smoke_fn login_cleanup_eject)"
+    LW=lw AD=ad oldauto=vagrant olddisks=$1 login_changed=1 disk=/dev/example bad=0
+    notok() { bad=1; }
+    sudo() {
+      case "$*" in
+        "-n defaults write lw autoLoginUser vagrant") auto=1 ;;
+        "-n defaults write ad AutomountDisksWithoutUserLogin -bool false") disks=0 ;;
+        "-n defaults delete ad AutomountDisksWithoutUserLogin") disks=absent ;;
+        *) return 1 ;;
+      esac
+      [ "$fail" != auto ] || [ "$4" != lw ] || return 1
+      test "$4" != ad || test "$3" != "$fail"
+    }
+    bounded() { return 1; }
+    fail=$2
+    restore_login
+    test "${auto:-}" = 1 && test "${disks:-}" = "${olddisks:-absent}" && test "$bad" = "$3" || exit 1
+    if [ "$bad" = 1 ]; then test "$login_changed" = 1 || exit 1
+    else test -z "$login_changed" || exit 1; fi
+    if test "$4" = eject; then
+      login_cleanup_eject
+      test "$bad" = 1 && test "$disk" = /dev/example
+    fi
+  )
+}
+expect smoke_return_cleanup_write return_cleanup 0 write 1 prefs
+expect smoke_return_cleanup_delete return_cleanup "" delete 1 prefs
+expect smoke_return_cleanup_auto return_cleanup 0 auto 1 prefs
+expect smoke_return_cleanup_eject return_cleanup 0 none 0 eject
+return_interrupted() {
+  (
+    eval "$(smoke_fn finish)"
+    login_changed=1
+    restore_login() { exit 0; }
+    parity_lib=1
+    census_fsu_abort() { exit 1; }
+    finish
+  )
+}
+expect smoke_return_interrupted return_interrupted
 # spec: tests/smoke-mavericks.sh -- (tests/lib/check-xattrs.sh's header) the xattr-scheme images, after the DiskArbitration cycles
 #   and before the census, unpacked into W/img (finish returns them for the fsck job), each mounted by an attach; on each f
 #   (the mixed image's f, o, s and a new file it makes) Finder sets a label and xattr -wx the tag Parity, read back on the Mac

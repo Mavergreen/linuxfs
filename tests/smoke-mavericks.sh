@@ -32,7 +32,8 @@
 #       last, before login (the user's console session ended), an attached ext4 disk is mounted by root (as macfuse_ext4, nosuid and nodev) with allow_other and
 #       served by lklfuse as _linuxfs (with a macFUSE that cannot serve /dev/fd/N the mount program refuses, and that is what is
 #       checked: nothing mounted, the reason in system.log); with that lklfuse killed, diskutil unmount still works; nothing asks
-#       the mount daemon before login (root's mount program never does). No lklfuse ever runs as root. exFAT keeps no symlinks, hard links, modes or xattrs, and ntfs3 keeps no
+#       the mount daemon before login (root's mount program never does). After login, the same ext4 mount must still serve the user's reads, Finder copy and eject.
+#       No lklfuse ever runs as root. exFAT keeps no symlinks, hard links, modes or xattrs, and ntfs3 keeps no
 #       POSIX mode without its acl option, so those are not asked of them. Any hang, new panic or new lklfuse crash report
 #       fails it. Linux checks the images afterwards (on-mavericks.yml's fsck job).
 #   usage: smoke-mavericks.sh VERSION IN OUT
@@ -76,7 +77,7 @@ IN=$(cd "$2" && pwd) || exit 1
 mkdir -p "$3" && OUT=$(cd "$3" && pwd) || exit 1
 L=$P/bin/linuxfs
 W=/private/tmp/linuxfs-smoke
-n=0 bad=0 disk=
+n=0 bad=0 disk= login_changed=
 tab=$(printf '\t')
 # spec: tests/lib/settle.sh settle_flush -- each ok and not ok says first what a settle kept since the last (a timeout's # line, a not ok for
 #       an lsof that failed), so it shows beside the check that follows the settle
@@ -116,6 +117,7 @@ pid_of() { "$L" status | awk -F"$tab" -v s="$1" '$2 == s { print $1; exit }'; }
 finish() {
   # spec: tests/parity-test.sh smoke_finish_untraps_first -- a signal during finish does not start it again
   trap - INT TERM HUP
+  test -z "${login_changed:-}" || restore_login
   # spec: tests/lib/parity.sh census_fsu_abort -- a census_busy_cycles fs_usage (root's) left by a signal
   #       or a die is stopped first
   test -z "${parity_lib:-}" || census_fsu_abort
@@ -1404,31 +1406,71 @@ if bounded 100 sudo -n true 2> /dev/null; then
   check "non-admin: $NA removed" nonadmin_remove
 else notok "non-admin: no sudo, so $NA cannot be made"; fi
 
-# spec: tests/smoke-mavericks.sh header -- ---- before login: nobody at the console, ssh the only way in. Last, because the console session does not come back by itself ----
-# platform: mavericks-vm README -- on 10.9 loginwindow logs in by itself only at boot, so the user does not return in this job;
-#           that is a logged SKIP, never a failure, and nothing is rebooted.
+# spec: tests/smoke-mavericks.sh header -- ---- before login: nobody at the console, ssh the only way in. Then the user returns ----
+# platform: CI 52084871419 asis, sh debug/user-return.sh asis -- restored autoLoginUser, restarted loginwindow, guest-macosx-aqua --check passed 5/5
+login_ready() {
+  until [ "$(console)" = "$me" ] && "$AQUA" --check; do sleep 1; done
+}
+return_to_desktop() {
+  [ "$(console)" = root ] && sudo -n killall loginwindow && bounded 900 login_ready
+}
+# spec: tools/fs.c MACFUSE_FD_MOUNTPOINT_SINCE -- only an older installed version with a logged refusal has no mount to survive login
+login_needs_mount() {
+  case $1 in
+    *"is before"*) macfuse_at_least 5 5 0 2 || ! macfuse_at_least 0 0 0 0 ;;
+    *) return 0 ;;
+  esac
+}
+login_same_mount() {  # DEV MP PID
+  case $3 in ''|*[!0-9]*) return 1 ;; esac
+  mount | awk -v d="$1" -v m="$2" '
+    index($0, " on " m " (") { paths++ }
+    $1 == d { n++; if (index($0, d " on " m " (macfuse_ext4,") == 1) found++ }
+    END { exit !(n == 1 && paths == 1 && found == 1) }' &&
+    test "$(root_lklfuse_of "$2")" = "$3"
+}
+login_attach() {
+  out=$(bounded 3000 sudo -n hdiutil attach -imagekey diskimage-class=CRawDiskImage "$W/img/login-ext4.img" 2>&1) ||
+    notok "before login: attach login-ext4.img ($out)"
+  disks=$(printf '%s\n' "$out" | awk '/^\/dev\/disk/ { print $1 }' | tr '\n' ' '); disk=${disks%% *}
+}
 LW=/Library/Preferences/com.apple.loginwindow
 AD=/Library/Preferences/SystemConfiguration/autodiskmount
 me=$(id -un)
 console() { stat -f %Su /dev/console; }
 oldauto=$(sudo -n defaults read "$LW" autoLoginUser 2> /dev/null) olddisks=$(sudo -n defaults read "$AD" AutomountDisksWithoutUserLogin 2> /dev/null)
 restore_login() {
-  if [ -n "$oldauto" ]; then sudo -n defaults write "$LW" autoLoginUser "$oldauto"; fi
-  if [ -n "$olddisks" ]; then sudo -n defaults write "$AD" AutomountDisksWithoutUserLogin -bool "$( [ "$olddisks" = 1 ] && echo true || echo false )"
-  else sudo -n defaults delete "$AD" AutomountDisksWithoutUserLogin 2> /dev/null; fi
+  login_restored=1
+  if [ -n "$oldauto" ]; then
+    sudo -n defaults write "$LW" autoLoginUser "$oldauto" || { notok "user return: restore autoLoginUser"; login_restored=; }
+  fi
+  if [ -n "$olddisks" ]; then
+    sudo -n defaults write "$AD" AutomountDisksWithoutUserLogin -bool "$( [ "$olddisks" = 1 ] && echo true || echo false )" ||
+      { notok "user return: restore automount preference"; login_restored=; }
+  else
+    sudo -n defaults delete "$AD" AutomountDisksWithoutUserLogin ||
+      { notok "user return: remove temporary automount preference"; login_restored=; }
+  fi
+  [ -z "$login_restored" ] || login_changed=
 }
-if [ -n "$oldauto" ] && sudo -n true 2> /dev/null; then
+login_cleanup_eject() {
+  [ -n "$disk" ] || return 0
+  if bounded 600 sudo -n diskutil eject "$disk" > /dev/null 2>&1; then disk=
+  else notok "user return: cleanup eject $disk"; fi
+}
+if [ "$me" = vagrant ] && [ "$oldauto" = "$me" ] && [ -x "$AQUA" ] && sudo -n true 2> /dev/null; then
   cp "$W/img/ext4.img" "$W/img/login-ext4.img" || notok "before login: cannot copy ext4.img"
-  sudo -n defaults write "$AD" AutomountDisksWithoutUserLogin -bool true
-  sudo -n defaults delete "$LW" autoLoginUser
-  sudo -n killall loginwindow
+  login_changed=1
+  sudo -n defaults write "$AD" AutomountDisksWithoutUserLogin -bool true || die "before login: enable automount"
+  sudo -n defaults delete "$LW" autoLoginUser || die "before login: disable auto-login"
+  sudo -n killall loginwindow || die "before login: end the console session"
   i=0; until [ "$(console)" = root ]; do i=$((i + 1)); [ $i -le 30 ] || break; sleep 1; done
   if [ "$(console)" = root ]; then ok "before login: the console is root's (the login window), after about $i s"
   else notok "before login: /dev/console is still owned by $(console) after 30 s (loginwindow restarted; the checks below may not be before-login)"; fi
   bounded 600 sudo -n screencapture -x "$OUT/before-login.png" > /dev/null 2>&1 && echo "# before-login.png taken as root" || echo "# NOTE: screencapture as root over ssh failed; no before-login.png"
   bad0=$bad; loglog=$(wc -l < /var/log/system.log 2> /dev/null | tr -d ' ') loglp=$(log_pos)
-  out=$(bounded 3000 sudo -n hdiutil attach -imagekey diskimage-class=CRawDiskImage "$W/img/login-ext4.img" 2>&1)
-  disks=$(printf '%s\n' "$out" | awk '/^\/dev\/disk/ { print $1 }' | tr '\n' ' '); disk=${disks%% *}
+  return_pid=
+  login_attach
   # spec: tools/fs.c macfuse_serves_fd -- the mount program logs which way it mounts: root's mount needs a macFUSE whose
   #       libfuse serves /dev/fd/N (MACFUSE_FD_MOUNTPOINT_SINCE); before that the before-login mount is not this release's to check
   gate= i=0
@@ -1503,6 +1545,13 @@ f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); sys.stdout.write("hel
         else notok "before login: kill lklfuse ($lp)"; fi
         check "before login: eject unmounts and leaves no lklfuse" login_eject "$disk" && disk=
         check "before login: no lklfuse runs as root, after the eject" no_root_lklfuse
+        if [ -z "$disk" ]; then
+          login_attach
+          if [ -n "$disk" ] && da_wait 300 && [ "$(console)" = root ]; then
+            return_pid=$(root_lklfuse_of "$mp")
+            check "before login: $dev reattached at $mp, served by lklfuse $return_pid" login_same_mount "$dev" "$mp" "$return_pid"
+          else notok "before login: reattach ext4 for the returning user"; fi
+        fi
       else notok "before login: the ext4 image mounted within 30 s"; echo "$out" | sed 's/^/# /'; fi ;;
   esac
   # spec: tests/parity-test.sh smoke_before_login_not_asked -- root's mount program never asks the mount daemon: no line of
@@ -1517,10 +1566,19 @@ f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); sys.stdout.write("hel
     for f in $(sudo -n find /private/var/db/linuxfs -type f 2> /dev/null | head -n 8); do echo "# --- $f"; sudo -n head -c 4000 "$f" 2>&1 | sed 's/^/# /'; done
   fi
   restore_login
-  # platform: 10.9 has no re-login without a reboot, and mavericks-vm has no mid-job reboot, so the user's return is not asked
-  echo "# SKIP user return: mavericks-vm cannot re-login without a reboot (shipyard queued it); autoLoginUser is restored"
-  [ -z "$disk" ] || { bounded 600 sudo -n diskutil eject "$disk" > /dev/null 2>&1 || notok "before login: eject"; }
-  disk=
-else notok "before login: no autoLoginUser to restore, or no sudo; the before-login checks cannot run safely"; fi
+  if check "user return: $me owns the console and Aqua is ready" return_to_desktop && login_needs_mount "$gate"; then
+    if check "user return: the same lklfuse still serves exactly one mount" login_same_mount "${dev:-}" "${mp:-}" "$return_pid"; then
+      check "user return: $me reads the files written before login in Aqua" bounded 100 "$AQUA" sh -c '
+        [ "$(id -un)" = "$2" ] && [ "$(cat "$1/da-file")" = da ] && [ "$(cat "$1/da-dir/f")" = two ]' _ "$mp" "$me"
+      check "user return: Finder copies a file onto $mp and it reads back" finder_copy "$mp"
+      if check "user return: $me ejects $disk in Aqua" busy_once "$mp" "$disk" "$AQUA" diskutil eject "$disk"; then
+        disk=
+        check "user return: lklfuse $return_pid exits" bounded 300 pid_gone "$return_pid"
+      fi
+      check "user return: no lklfuse runs as root" no_root_lklfuse
+    fi
+  fi
+  login_cleanup_eject
+else notok "before login: expected the vagrant Aqua guest with autoLoginUser and sudo; the before-login checks cannot run safely"; fi
 fi  # part_runs smoke
 finish
