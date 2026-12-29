@@ -57,6 +57,7 @@ tests/media-test.sh                   build           1 60
 tests/mip-diskutility-test.sh         suites          1 329
 tests/model-darwin.sh                  suites-model    1 ?
 tests/model-linux.sh                   build           1 ?
+tests/model-full-failure-test.sh       build           1 1
 tests/mount-names.sh                  integrity-cli   1 98
 tests/mount-names.sh                  integrity-da    1 18
 tests/mountd-test.sh                  suites          1 237

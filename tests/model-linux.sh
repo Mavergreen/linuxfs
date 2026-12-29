@@ -15,6 +15,7 @@
 #          lklfuse's kernel (default its own), MODEL_PROCS how many programs work at once (default 3), but in tests/regressions/model.
 #          LKLFUSE is the program, default /work/gate0-linux/out/lklfuse, built when it is missing.
 #          MODEL_EVIDENCE is an output directory off the mounted filesystem for checked model manifests and detached images.
+#          MODEL_FAILURES is an output directory off the mounted filesystem for failed full-volume images and logs.
 #          In the push job (LINUXFS_MODEL_PUSH=1), no FS arguments run the kept regressions on ext4; an explicit FS list
 #          or a manual run keeps the full selection. This slice is not E2's completed acceptance.
 set -u
@@ -22,6 +23,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LKLFUSE=${LKLFUSE:-/work/gate0-linux/out/lklfuse}
 FUSE_UP_SECONDS=${FUSE_UP_SECONDS:-120}
 . "$ROOT/tests/lib/fuse-answers.sh"
+. "$ROOT/tests/lib/model-full-failure.sh"
 up() { # NAME: mounts $W/NAME.img on its mount point
   type=${1%%-*} opts=; case $type in ntfs) type=ntfs3 ;; apfs) opts=,opts=readwrite ;; esac
   rm -f "$W/pid.$1" "$W/rc.$1"
@@ -37,7 +39,20 @@ down() { # NAME: unmounts it, and waits for its lklfuse to have written all
 }
 at() { printf '%s/%s Café 한글\n' "$M" "$1"; }
 end() { # NAME: a volume that will not unmount is let go, its lklfuse killed
-  [ ! -f "$W/pid.$1" ] || kill -9 "$(cat "$W/pid.$1")" 2>/dev/null; fusermount3 -uz "$(at "$1")" 2>/dev/null; rm -f "$W/pid.$1"
+  if [ -f "$W/pid.$1" ]; then
+    failed_pid=$(cat "$W/pid.$1")
+    kill -9 "$failed_pid" 2>/dev/null || :
+  else failed_pid=; fi
+  fusermount3 -uz "$(at "$1")" 2>/dev/null || :
+  if [ -n "$failed_pid" ]; then
+    failed_wait=0
+    while kill -0 "$failed_pid" 2>/dev/null; do
+      failed_wait=$((failed_wait + 1))
+      [ "$failed_wait" -le 1200 ] || return 1
+      sleep 0.1
+    done
+  fi
+  rm -f "$W/pid.$1"
 }
 new() { # NAME IMAGE
   if [ "${MODEL_IMAGES:-}" ]; then gzip -dc "$MODEL_IMAGES/$1.img.gz" > "$2"; return; fi
@@ -99,11 +114,13 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/model.XXXXXX")
 M=$(mktemp -d /tmp/model-mnt.XXXXXX); chmod 755 "$M"
 C=$(mktemp -d "${MODEL_CONTROL:-${TMPDIR:-/tmp}}/model-own.XXXXXX")
 OUT=${MODEL_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/model-out.XXXXXX")}; mkdir -p "$OUT"
+FULL_FAILURES=${MODEL_FAILURES:-$OUT/full-failures}
 SHA=${MODEL_COMMIT:-${GITHUB_SHA:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)}}
 stop() {
   for m in "$M"/*; do [ ! -d "$m" ] || fusermount3 -uz "$m" 2>/dev/null; done
   for p in "$W"/pid.*; do [ ! -f "$p" ] || kill -9 "$(cat "$p")" 2>/dev/null; done
-  rm -rf "${W:?}" "${C:?}"; rmdir "$M"/* "$M" "$OUT" 2>/dev/null
+  model_full_cleanup_work "$W"
+  rm -rf "${C:?}"; rmdir "$M"/* "$M" "$OUT" 2>/dev/null
 }
 trap stop EXIT
 # spec: tests/lib/fsmodel.py -- 1 is a check that failed, and has said so; 4 too, but the volume may be past use, and what follows gets a new one;
@@ -128,11 +145,20 @@ model() { # COMMAND FS WHERE [ARGUMENT...]
   fi
   case $rc in
     0|1) ;;
-    4) [ "$w" = control ] || sh "$ROOT/tests/model-linux.sh" renew "${w#linux-}" "$W" "$M" || echo "not ok - $f, $w: a new volume" ;;
+    4) [ "$w" = control ] || [ "$c" = full ] || sh "$ROOT/tests/model-linux.sh" renew "${w#linux-}" "$W" "$M" || echo "not ok - $f, $w: a new volume" ;;
     *) echo "not ok - $f, $w: fsmodel.py $c ran" ;;
   esac
+  return "$rc"
 }
 want() { case ${MODEL_ONLY:-$1} in "$1") ;; *) false ;; esac; }
+retain_full_failure() { # NAME REASON: called only after the daemon has stopped
+  if model_full_failure "$1" "$W/$1.img" "$W/said.$1" "$W/check.$1" "$OUT/linux-$1-full.log" "$FULL_FAILURES" "$2"; then
+    echo "ok - $1: failed full-volume image and logs retained"
+  else
+    : > "$W/retain-failed"
+    echo "not ok - $1: failed full-volume image and logs retained; original kept at $W"
+  fi
+}
 all() { # FS WHERE FOLDER [ARGUMENT...]
   f=$1 w=$2 d=$3; shift 3
   if want regressions; then for r in "$ROOT"/tests/regressions/model/*.ops; do [ ! -f "$r" ] || model replay "$f" "$w" "$@" "$d" "$r"; done; fi
@@ -141,6 +167,14 @@ all() { # FS WHERE FOLDER [ARGUMENT...]
 }
 one() { # NAME: its own volume, from nothing
   fs=$1
+  if want full; then
+    if ! mkdir -p "$FULL_FAILURES" || [ -e "$FULL_FAILURES/linux-$fs" ]; then
+      echo "not ok - $fs: a fresh full-volume failure directory"
+      return
+    fi
+    probe=$(mktemp "$FULL_FAILURES/.probe.XXXXXX") || { echo "not ok - $fs: writable full-volume failure directory"; return; }
+    rm -f "$probe"
+  fi
   if [ -n "${MODEL_EVIDENCE:-}" ] &&
      { [ -e "$MODEL_EVIDENCE/linux-$fs.img.gz" ] || [ -e "$MODEL_EVIDENCE/linux-$fs.bundle.json" ] || [ -e "$MODEL_EVIDENCE/manifests/linux-$fs" ]; }; then
     echo "not ok - $fs: model evidence output already exists; use a new directory"
@@ -148,15 +182,36 @@ one() { # NAME: its own volume, from nothing
   fi
   new "$fs" "$W/$fs.img" > "$W/said.$fs" 2>&1 || { cat "$W/said.$fs"; echo "not ok - $fs: an image"; return; }
   : > "$W/said.$fs"; mkdir "$(at "$fs")"
-  up "$fs" || { echo "not ok - $fs: mounted"; return; }
+  if ! up "$fs"; then
+    echo "not ok - $fs: mounted"
+    if end "$fs"; then
+      if want full; then retain_full_failure "$fs" 'mount failed'; fi
+    else
+      : > "$W/retain-failed"
+      echo "not ok - $fs: daemon stopped before evidence retention"
+    fi
+    return
+  fi
   set -- --remount "sh '$ROOT/tests/model-linux.sh' remount '$fs' '$W' '$M'"
   all "${fs%%-*}" "linux-$fs" "$(at "$fs")" "$@"
-  ! want full || model full "${fs%%-*}" "linux-$fs" --procs "${MODEL_PROCS:-3}" "$@" "$(at "$fs")"
+  full_failed=0
+  if want full; then model full "${fs%%-*}" "linux-$fs" --procs "${MODEL_PROCS:-3}" "$@" "$(at "$fs")" || full_failed=1; fi
   # platform: lklfuse prints LKL's console, so what the kernel said of the volume is there
-  if grep -E 'BUG:|WARNING:|Kernel panic|corrupt|EXT4-fs error|BTRFS error|XFS .*(Internal|Metadata)' "$W/said.$fs"; then echo "not ok - $fs: the kernel had nothing to say against it"; fi
   clean=1
-  if down "$fs"; then echo "ok - $fs: it unmounts"; else echo "not ok - $fs: it unmounts"; clean=0; end "$fs"; fi
+  if grep -E 'BUG:|WARNING:|Kernel panic|corrupt|EXT4-fs error|BTRFS error|XFS .*(Internal|Metadata)' "$W/said.$fs"; then echo "not ok - $fs: the kernel had nothing to say against it"; clean=0; fi
+  if down "$fs"; then echo "ok - $fs: it unmounts"; else
+    echo "not ok - $fs: it unmounts"; clean=0
+    if ! end "$fs"; then
+      : > "$W/retain-failed"
+      echo "not ok - $fs: daemon stopped before checker and evidence retention"
+      return
+    fi
+  fi
   if checked "$fs" "$W/$fs.img" > "$W/check.$fs" 2>&1; then echo "ok - $fs: its checker finds nothing"; else tail -30 "$W/check.$fs"; echo "not ok - $fs: its checker finds nothing"; clean=0; fi
+  if want full && { [ "$full_failed" -ne 0 ] || [ "$clean" -ne 1 ]; }; then
+    retain_full_failure "$fs" "full=$full_failed clean=$clean"
+  fi
+  [ ! -f "$W/retain-failed" ] || return
   if [ -n "${MODEL_EVIDENCE:-}" ] && [ "$clean" -eq 1 ]; then
     if [ -d "$MODEL_EVIDENCE/manifests/linux-$fs" ] &&
        [ "$(find "$MODEL_EVIDENCE/manifests/linux-$fs" -name '*.json' | wc -l)" -gt 0 ] &&
