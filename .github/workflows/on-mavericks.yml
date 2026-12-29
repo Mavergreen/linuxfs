@@ -679,7 +679,10 @@ jobs:
             rc=0
             case $SUITE_PART in
             suites) sh tests/lib/evidence.sh suite "$E" sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" || rc=1 ;;
-            suites-listing) sh tests/lib/evidence.sh run "$E" tests/listing-darwin.sh "$W/linux-made/fs-test" || rc=1 ;;
+            suites-listing)
+              LINUXFS_PREFIX="$W/p3" LINUXFS_LKLFUSE="$W/p3/bin/lklfuse" \
+              LINUXFS_PROBE="$W/p3/bin/linuxfs-probe" LINUXFS_OPEN="$W/p3/bin/linuxfs-open" \
+                sh tests/lib/evidence.sh run "$E" tests/listing-darwin.sh "$W/linux-made/fs-test" || rc=1 ;;
             suites-mounts)
               for d in file rdisk; do
                 GATE0B_BUNDLE="$W/gate0b" GATE0_DEVICE=$d sh tests/lib/evidence.sh run "$E" tests/gate0b-darwin.sh || rc=1
