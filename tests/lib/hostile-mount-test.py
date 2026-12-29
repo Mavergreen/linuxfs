@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+# platform: host-agnostic -- classifier and artifact fixtures need no mount
+"""Small negative controls for the mounted hostile-image result classifier."""
+import importlib.util
+import os
+import pathlib
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+
+module = pathlib.Path(__file__).with_name('hostile-mount.py')
+spec = importlib.util.spec_from_file_location('hostile_mount', module)
+mount = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mount)
+
+cases = [
+    ('mounted and read', dict(code=0, mounted=True, listed=True, timed_out=False,
+                              clean=True, output=b''), True),
+    ('named parser refusal', dict(code=1, mounted=False, listed=False, timed_out=False,
+                                  clean=True, output=b"can't mount disk: Invalid argument\n"), True),
+    ('silent refusal', dict(code=1, mounted=False, listed=False, timed_out=False,
+                            clean=True, output=b''), False),
+    ('unrelated boot noise', dict(code=1, mounted=False, listed=False, timed_out=False,
+                                  clean=True, output=b'Linux version 6.18\n'), False),
+    ('no mount and success', dict(code=0, mounted=False, listed=False, timed_out=False,
+                                 clean=True, output=b''), False),
+    ('signal', dict(code=-11, mounted=False, listed=False, timed_out=False,
+                    clean=True, output=b''), False),
+    ('timeout', dict(code=0, mounted=True, listed=True, timed_out=True,
+                     clean=True, output=b''), False),
+    ('image write', dict(code=0, mounted=True, listed=True, timed_out=False,
+                         clean=False, output=b''), False),
+    ('sanitizer', dict(code=0, mounted=True, listed=True, timed_out=False,
+                       clean=True, output=b'AddressSanitizer: failure'), False),
+    ('unreadable mount', dict(code=0, mounted=True, listed=False, timed_out=False,
+                              clean=True, output=b''), False),
+]
+bad = 0
+for n, (label, state, expected) in enumerate(cases, 1):
+    got = mount.classify(**state) is None
+    good = got == expected
+    print('%s %d - %s' % ('ok' if good else 'not ok', n, label))
+    bad += not good
+path = pathlib.Path('/tmp/hostile-listing-fixture')
+listing_cases = [
+    ('successful listing', 0, b'', True),
+    ('named listing error', 2, b"ls: cannot access '/tmp/hostile-listing-fixture': Input/output error\n", True),
+    ('signaled ls after named error', -11, b"ls: cannot access '/tmp/hostile-listing-fixture': Input/output error\n", False),
+    ('unrelated ls error', 2, b"ls: invalid option -- 'z'\n", False),
+]
+for n, (label, status, output, expected) in enumerate(listing_cases, len(cases) + 1):
+    good = mount.listing_named(status, output, path) == expected
+    print('%s %d - %s' % ('ok' if good else 'not ok', n, label))
+    bad += not good
+with tempfile.TemporaryDirectory(prefix='hostile-mount-unit.') as temp:
+    scratch = pathlib.Path(temp)
+    image = scratch / 'ntfs-11.img'
+    trace = scratch / 'ntfs.base.trace'
+    binary = scratch / 'lklfuse-original'
+    probe = scratch / 'probe-original'
+    logfile = scratch / 'ntfs-11.mount.log'
+    for path in (image, trace, binary, probe, logfile):
+        path.write_bytes(path.name.encode())
+    external = scratch / 'external'
+    prior = os.environ.get('HOSTILE_KEEP')
+    os.environ['HOSTILE_KEEP'] = str(external)
+    try:
+        mount.preserve('ntfs-11', image, trace, binary, probe, logfile, scratch, 11)
+    finally:
+        if prior is None:
+            del os.environ['HOSTILE_KEEP']
+        else:
+            os.environ['HOSTILE_KEEP'] = prior
+    kept = external / 'ntfs-11'
+    good = all((kept / name).is_file() for name in
+               ('ntfs-11.img', 'ntfs.base.trace', 'lklfuse', 'probe',
+                'ntfs-11.mount.log', 'offset.txt', 'replay.sh'))
+    good = good and b'type=ntfs3,ro' in (kept / 'replay.sh').read_bytes()
+    print('%s %d - red mount keeps a replayable image, trace, binaries and log' %
+          ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 1))
+    bad += not good
+    actual_run, actual_mounted = mount.run_mount, mount.mounted
+    def broken(*args, **kwargs):
+        raise OSError('fixture mount failure')
+    mount.run_mount = broken
+    mount.mounted = lambda path: False
+    try:
+        reason, error_log = mount.safe_mount(binary, image, 'ntfs3', scratch, 'failure')
+    finally:
+        mount.run_mount, mount.mounted = actual_run, actual_mounted
+    good = bool(reason) and b'fixture mount failure' in error_log.read_bytes()
+    print('%s %d - unexpected mount error becomes a retained red log' %
+          ('ok' if good else 'not ok', len(cases) + len(listing_cases) + 2))
+    bad += not good
+print('1..%d' % (len(cases) + len(listing_cases) + 2))
+raise SystemExit(bool(bad))

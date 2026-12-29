@@ -45,6 +45,7 @@ tests/gate0b-linux.sh                 linux-fuse push build
 tests/graft-apfs-test.sh              linux      push build
 tests/helper-test.sh                  guest      push suites
 tests/host-ops-test.sh                guest      push suites
+tests/hostile-mount-linux.sh           linux-fuse push build
 tests/hostile-probe-linux.sh           linux      push build
 tests/label-bounds-test.sh            linux      push build
 tests/listing-darwin.sh                guest      push suites-listing
