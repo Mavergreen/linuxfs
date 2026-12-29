@@ -650,5 +650,79 @@ with tempfile.TemporaryDirectory(prefix='ntfs-checker-negative.') as scratch:
 PY
 r=$?
 if [ "$r" = 0 ]; then echo 'ok 20 - NTFS replay rejects lost bytes and native checker failure'; else echo 'not ok 20 - NTFS replay rejects lost bytes and native checker failure'; bad=1; fi
-echo '1..20'
+python3 -I - "$ROOT/tests/lib/crash-prefix-fuse.py" "$ROOT/tests/lib/crash-prefix-ext4.py" <<'PY'
+import hashlib, importlib.util, subprocess, sys, tempfile, types
+
+def load(label, path):
+    spec = importlib.util.spec_from_file_location(label, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+fuse = load('exfat_negative', sys.argv[1])
+oracle = load('exfat_content', sys.argv[2])
+saved = hashlib.sha256(b'original').hexdigest()
+second = hashlib.sha256(b'second').hexdigest()
+wrong = hashlib.sha256(b'damaged').hexdigest()
+checks = [{'prefix': p, 'files': {'doc0': saved, 'doc1': second}}
+          for p in (2, 3, 6, 8)]
+checks[0]['data_prefix'] = 1
+checks[3]['data_prefix'] = 7
+
+class Process:
+    def poll(self): return None
+    def wait(self, timeout=None): return 0
+
+mount_calls = []
+def start(args, **kwargs):
+    mount_calls.append(args)
+    return Process()
+fuse.subprocess = types.SimpleNamespace(Popen=start,
+    TimeoutExpired=subprocess.TimeoutExpired, STDOUT=subprocess.STDOUT)
+fuse.mounted = lambda mount: True
+fuse.attached = lambda mount: False
+fuse.directory = lambda mount, name: name == 'sub'
+checker_calls = []
+checker_code = [0]
+def checker(args, timeout=30):
+    checker_calls.append(args)
+    return types.SimpleNamespace(returncode=checker_code[0], stdout=b'checker diagnostic')
+fuse.command = checker
+
+for label, names in (('missing', {'sub/doc0': saved}),
+                     ('wrong bytes', {'sub/doc0': saved, 'doc1': wrong})):
+    fuse.read_name = lambda mount, name, names=names: names.get(name)
+    before = len(checker_calls)
+    with tempfile.TemporaryDirectory(prefix='exfat-negative.') as scratch:
+        try:
+            fuse.remount('exfat', 'unused', 'unused', scratch, oracle, 8, checks)
+        except RuntimeError as error:
+            assert 'saved doc1 is absent or changed' in str(error), (label, error)
+        else:
+            raise AssertionError('%s acknowledged exFAT file passed' % label)
+    assert len(checker_calls) == before + 1, 'data loss reached the post-mount checker'
+
+assert mount_calls and all(call[call.index('-o') + 1] == 'type=exfat'
+                           for call in mount_calls), mount_calls
+fuse.read_name = lambda mount, name: {'sub/doc0': saved, 'doc1': second}.get(name)
+before = len(checker_calls)
+with tempfile.TemporaryDirectory(prefix='exfat-positive.') as scratch:
+    fuse.remount('exfat', 'unused', 'unused', scratch, oracle, 8, checks)
+assert len(checker_calls) == before + 2 and all(call[-2] == 'exfat'
+       for call in checker_calls), checker_calls
+
+checker_code[0] = 1
+before_mounts, before_checks = len(mount_calls), len(checker_calls)
+with tempfile.TemporaryDirectory(prefix='exfat-checker-negative.') as scratch:
+    try:
+        fuse.remount('exfat', 'unused', 'unused', scratch, oracle, 8, checks)
+    except RuntimeError as error:
+        assert 'exfat checker before remount' in str(error), error
+    else:
+        raise AssertionError('native exFAT checker failure passed')
+assert len(mount_calls) == before_mounts and len(checker_calls) == before_checks + 1
+PY
+r=$?
+if [ "$r" = 0 ]; then echo 'ok 21 - exFAT replay rejects lost bytes and pre-mount checker failure'; else echo 'not ok 21 - exFAT replay rejects lost bytes and pre-mount checker failure'; bad=1; fi
+echo '1..21'
 exit "$bad"
