@@ -78,6 +78,52 @@ try:
 finally:
     import shutil
     shutil.rmtree(scratch)
+
+names = [name for name, fn, when in m.ROWS]
+check('xattr boundary and many-name parity rows exist', all(name in names for name in
+      ('xattr of 4096 bytes', 'xattr of 65536 bytes', '32 xattrs on one file, then remove half')))
+
+many = [fn for name, fn, when in m.ROWS if name == '32 xattrs on one file, then remove half']
+if many:
+    scratch = tempfile.mkdtemp(prefix='metadata-many.')
+    old_xset = m.xset
+    def silently_drop_one(path, name, value, *args):
+        if name == 'user.many.07':
+            return None
+        return old_xset(path, name, value, *args)
+    try:
+        m.xset = silently_drop_one
+        result = many[0](scratch, scratch)
+    finally:
+        m.xset = old_xset
+        import shutil
+        shutil.rmtree(scratch)
+    check('many-name row detects a successful set that stores nothing', 'read 31/32' in result and 'listed 31/32' in result)
+    scratch = tempfile.mkdtemp(prefix='metadata-many-remove.')
+    old_xrm = m.xrm
+    def silently_keep_one(path, name):
+        if name == 'user.many.07':
+            return None
+        return old_xrm(path, name)
+    try:
+        m.xrm = silently_keep_one
+        result = many[0](scratch, scratch)
+    finally:
+        m.xrm = old_xrm
+        shutil.rmtree(scratch)
+    check('many-name row detects a successful removal that retains data', 'gone 15/16' in result and 'listed 16/16 extra 1' in result)
+    scratch = tempfile.mkdtemp(prefix='metadata-many-extra.')
+    def replace_one_with_extra(path, name, value, *args):
+        if name == 'user.many.07':
+            return old_xset(path, 'user.extra', value, *args)
+        return old_xset(path, name, value, *args)
+    try:
+        m.xset = replace_one_with_extra
+        result = many[0](scratch, scratch)
+    finally:
+        m.xset = old_xset
+        shutil.rmtree(scratch)
+    check('many-name row detects an unexpected listed name', 'extra 1' in result)
 print('1..%d' % n[0])
 sys.exit(n[1])
 PY

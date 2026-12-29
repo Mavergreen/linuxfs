@@ -1,6 +1,9 @@
 # Where a linuxfs volume does not do what HFS+ does: COLUMN[,COLUMN...] | ROW | RESULT | WHY
 # tests/lib/mac-metadata.py refuses a RESULT that shows the user no visible error, a line nothing used,
 # and a result HFS+ gives too.
+# UNVERIFIED on the 10.9 guest: the 4096-byte, 65536-byte and 32-name xattr rows
+# have no allowed differences. Add an exact, visible refusal here only after a guest
+# run measures both HFS+ and the mounted filesystem's output.
 ext4,btrfs,xfs,f2fs,ntfs,apfs | mv of a forked file with a name of 255 bytes | exit 1, says "mv: B/n*: unable to move extended attributes and ACL from A/n*: File name too long", source kept, copy: without fork, big xattr | the fork is ._NAME's, and there is no room for the two bytes
 exfat | mv of a forked file with a name of 255 bytes | exit 1, says "mv: B/n*: unable to move extended attributes and ACL from A/n*: File name too long", source kept, copy: without fork, FinderInfo, small xattr, big xattr, mode | as above, and so is every attribute
 vfat | mv of a forked file with a name of 255 bytes | exit 1, says "mv: B/n*: unable to move extended attributes and ACL from A/n*: Operation not permitted", source kept, copy: without fork, FinderInfo, small xattr, big xattr, mode | the same

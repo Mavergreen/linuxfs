@@ -101,8 +101,33 @@ def xattr_row(size):
         return '%s, %s, listed %s' % (attempt(xset, f, 'user.k', v), same(f, 'user.k', v), attempt(xlist, f))
 
 
-for _n in (1, 3000, 60000, 100000, 1 << 20):
+for _n in (1, 3000, 4096, 60000, 65536, 100000, 1 << 20):
     xattr_row(_n)
+
+
+@row('32 xattrs on one file, then remove half')
+def _(d, s):
+    f = d + '/f'
+    write(f)
+    values = [('user.many.%02d' % i, body(32, i)) for i in xrange(32)]
+    sets = [(n, attempt(xset, f, n, v)) for n, v in values]
+    reads = sum(attempt(xget, f, n) == v for n, v in values)
+    first_list = attempt(xlist, f)
+    first_names = set(first_list) if isinstance(first_list, list) else set()
+    removals = [(n, attempt(xrm, f, n)) for i, (n, v) in enumerate(values) if i % 2]
+    kept = values[::2]
+    gone = sum(attempt(xget, f, n) == 'ENOATTR' for i, (n, v) in enumerate(values) if i % 2)
+    retained = sum(attempt(xget, f, n) == v for n, v in kept)
+    last_list = attempt(xlist, f)
+    last_names = set(last_list) if isinstance(last_list, list) else set()
+    errors = [a for n, a in sets + removals if a != 'ok']
+    errors += [a for a in (first_list, last_list) if isinstance(a, str)]
+    expected = set(n for n, v in values)
+    remaining = set(n for n, v in kept)
+    return 'set %d/32, read %d/32, listed %d/32 extra %d, removed %d/16, gone %d/16, retained %d/16, listed %d/16 extra %d%s' % (
+        sum(a == 'ok' for n, a in sets), reads, len(first_names & expected), len(first_names - expected),
+        sum(a == 'ok' for n, a in removals), gone, retained, len(last_names & remaining), len(last_names - remaining),
+        ', errors %s' % ', '.join(errors) if errors else '')
 
 
 @row('xattr grown, shrunk and removed')
