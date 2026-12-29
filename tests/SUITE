@@ -77,6 +77,7 @@ tests/volicon-test.sh                 guest      push suites
 tests/wipe-test.sh                    linux      push build
 tests/xfs-format-test.sh              guest      push suites
 step:pkg-is-built                     linux      push build
+step:model-readback                   linux      push build
 step:fat32-names                      linux      push fsck
 step:fsck                             linux      push fsck
 step:xfs-kernel-mount                 linux      push fsck

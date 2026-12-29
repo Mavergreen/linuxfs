@@ -195,8 +195,25 @@ jobs:
         run: |
           set -eu
           sh tests/lib/evidence.sh start build "$RUNNER_TEMP/suite-evidence"
-          sh build/linux-host.sh env MAVERICKS_TEST_JOBS=1 LINUXFS_MODEL_PUSH=1 sh tests/lib/evidence.sh suite "$RUNNER_TEMP/suite-evidence" \
+          sh build/linux-host.sh env MAVERICKS_TEST_JOBS=1 LINUXFS_MODEL_PUSH=1 MODEL_EVIDENCE="$RUNNER_TEMP/model-evidence" \
+            sh tests/lib/evidence.sh suite "$RUNNER_TEMP/suite-evidence" \
             sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
+      # spec: tests/lib/model-readback-linux.sh -- the build container runs as the runner user and has no loop devices;
+      #       this separate root container has them and reads the detached ext4 image with Linux's native driver.
+      - name: Native Linux model image readback
+        if: always()
+        run: |
+          set -eu
+          case "$RUNNER_TEMP/" in "$LINUX_HOST_SHARE"/*) ;; *) echo 'model evidence is outside the shared tree' >&2; exit 1 ;; esac
+          sh tests/lib/evidence.sh run "$RUNNER_TEMP/suite-evidence" step:model-readback \
+            docker run --rm --privileged -v "$LINUX_HOST_SHARE:$LINUX_HOST_SHARE" -w "$PWD" linuxfs-gate0-host \
+              sh tests/lib/model-readback-linux.sh "$RUNNER_TEMP/model-evidence" ext4
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: model-readback-build-a${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/model-evidence
       # spec: tests/lib/pkg-is-built.sh -- the suites test what the build left, and users install the pkg: the same bytes
       - name: The pkg holds the programs that were tested
         if: ${{ !cancelled() }}

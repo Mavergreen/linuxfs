@@ -14,6 +14,7 @@
 #          MODEL_SIZE is a volume's size (default 256M), MODEL_IMAGES a folder whose FS.img.gz is the volume instead, MODEL_MB the memory of
 #          lklfuse's kernel (default its own), MODEL_PROCS how many programs work at once (default 3), but in tests/regressions/model.
 #          LKLFUSE is the program, default /work/gate0-linux/out/lklfuse, built when it is missing.
+#          MODEL_EVIDENCE is an output directory off the mounted filesystem for checked model manifests and detached images.
 #          In the push job (LINUXFS_MODEL_PUSH=1), no FS arguments run the kept regressions on ext4; an explicit FS list
 #          or a manual run keeps the full selection. This slice is not E2's completed acceptance.
 set -u
@@ -109,8 +110,23 @@ trap stop EXIT
 #       anything else that is not 0 is fsmodel.py itself failing
 model() { # COMMAND FS WHERE [ARGUMENT...]
   c=$1 f=$2 w=$3; shift 3
+  manifests=
+  if [ -n "${MODEL_EVIDENCE:-}" ] && [ "$w" != control ]; then
+    case $c in
+      run|replay)
+        manifests=$MODEL_EVIDENCE/manifests/$w
+        mkdir -p "$manifests" || { echo "not ok - $w: manifest output directory"; return 1; }
+        before=$(find "$manifests" -name '*.json' | wc -l)
+        set -- --manifest "$manifests" "$@" ;;
+    esac
+  fi
   python3 -B "$ROOT/tests/lib/fsmodel.py" "$c" --fs "$f" --where "$w" --out "$OUT" --limit "${MODEL_LIMIT:-300}" "$@"
-  case $? in
+  rc=$?
+  if [ "$rc" -eq 0 ] && [ -n "$manifests" ]; then
+    after=$(find "$manifests" -name '*.json' | wc -l)
+    [ "$after" -gt "$before" ] || echo "not ok - $w: $c produced no checked manifest"
+  fi
+  case $rc in
     0|1) ;;
     4) [ "$w" = control ] || sh "$ROOT/tests/model-linux.sh" renew "${w#linux-}" "$W" "$M" || echo "not ok - $f, $w: a new volume" ;;
     *) echo "not ok - $f, $w: fsmodel.py $c ran" ;;
@@ -126,6 +142,11 @@ all() { # FS WHERE FOLDER [ARGUMENT...]
 }
 one() { # NAME: its own volume, from nothing
   fs=$1
+  if [ -n "${MODEL_EVIDENCE:-}" ] &&
+     { [ -e "$MODEL_EVIDENCE/$fs.img.gz" ] || [ -e "$MODEL_EVIDENCE/$fs.bundle.json" ] || [ -e "$MODEL_EVIDENCE/manifests/linux-$fs" ]; }; then
+    echo "not ok - $fs: model evidence output already exists; use a new directory"
+    return
+  fi
   new "$fs" "$W/$fs.img" > "$W/said.$fs" 2>&1 || { cat "$W/said.$fs"; echo "not ok - $fs: an image"; return; }
   : > "$W/said.$fs"; mkdir "$(at "$fs")"
   up "$fs" || { echo "not ok - $fs: mounted"; return; }
@@ -134,8 +155,20 @@ one() { # NAME: its own volume, from nothing
   ! want full || model full "${fs%%-*}" "linux-$fs" --procs "${MODEL_PROCS:-3}" "$@" "$(at "$fs")"
   # platform: lklfuse prints LKL's console, so what the kernel said of the volume is there
   if grep -E 'BUG:|WARNING:|Kernel panic|corrupt|EXT4-fs error|BTRFS error|XFS .*(Internal|Metadata)' "$W/said.$fs"; then echo "not ok - $fs: the kernel had nothing to say against it"; fi
-  if down "$fs"; then echo "ok - $fs: it unmounts"; else echo "not ok - $fs: it unmounts"; end "$fs"; fi
-  if checked "$fs" "$W/$fs.img" > "$W/check.$fs" 2>&1; then echo "ok - $fs: its checker finds nothing"; else tail -30 "$W/check.$fs"; echo "not ok - $fs: its checker finds nothing"; fi
+  clean=1
+  if down "$fs"; then echo "ok - $fs: it unmounts"; else echo "not ok - $fs: it unmounts"; clean=0; end "$fs"; fi
+  if checked "$fs" "$W/$fs.img" > "$W/check.$fs" 2>&1; then echo "ok - $fs: its checker finds nothing"; else tail -30 "$W/check.$fs"; echo "not ok - $fs: its checker finds nothing"; clean=0; fi
+  if [ -n "${MODEL_EVIDENCE:-}" ] && [ "$clean" -eq 1 ]; then
+    if [ -d "$MODEL_EVIDENCE/manifests/linux-$fs" ] &&
+       [ "$(find "$MODEL_EVIDENCE/manifests/linux-$fs" -name '*.json' | wc -l)" -gt 0 ] &&
+       gzip -c "$W/$fs.img" > "$MODEL_EVIDENCE/$fs.img.gz" &&
+       python3 -I "$ROOT/tests/lib/model-bundle.py" write "$MODEL_EVIDENCE" "$fs"; then
+      echo "ok - $fs: detached image and checked manifests kept for Linux readback"
+    else
+      rm -f "$MODEL_EVIDENCE/$fs.img.gz" "$MODEL_EVIDENCE/$fs.bundle.json"
+      echo "not ok - $fs: detached image and checked manifests kept for Linux readback"
+    fi
+  fi
   rm -f "$W/$fs.img"
 }
 if [ "$1" = minimize ]; then
