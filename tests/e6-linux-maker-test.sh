@@ -5,8 +5,24 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 trial=$(mktemp -d "${TMPDIR:-/tmp}/e6-maker.XXXXXX")
 mnt=$(mktemp -d "${TMPDIR:-/tmp}/e6-change.XXXXXX")
 mounted=0
-finish() { if test "$mounted" -eq 1; then umount "$mnt"; fi; rm -rf "$trial"; rmdir "$mnt"; }
-trap finish EXIT HUP INT TERM
+finish() {
+    rc=$?
+    trap - EXIT
+    if test "$mounted" -eq 1 && ! umount "$mnt"; then
+        echo "E6 could not unmount $mnt" >&2
+        rc=1
+    fi
+    if ! rmdir "$mnt"; then rc=1; fi
+    if test "$rc" -eq 0; then
+        if ! rm -rf "$trial"; then rc=1; fi
+    fi
+    if test "$rc" -ne 0; then echo "E6 failure evidence: $trial" >&2; fi
+    exit "$rc"
+}
+trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 artifact=$(python3 -B "$root/tests/lib/e6-linux-maker.py" "$trial")
 test "$(python3 -B "$root/tests/lib/e6-linux-maker.py" "$trial")" = "$artifact"
 sh "$root/tests/lib/e6-linux-native.sh" "$artifact" >/dev/null
@@ -84,4 +100,34 @@ if sh "$root/tests/lib/e6-linux-native.sh" "$trial/not-inline" >"$trial/not-inli
 fi
 grep -q 'tiny file is not stored inline' "$trial/not-inline.log" || { cat "$trial/not-inline.log"; exit 1; }
 echo 'ok 8 - the feature bit alone cannot stand in for an inline inode'
-echo '1..8'
+rm -rf "$trial/altered" "$trial/extra-directory" "$trial/missing" "$trial/poisoned" \
+       "$trial/inline-altered" "$trial/not-inline" "$trial/noninline-source"
+big=$(python3 -B "$root/tests/lib/e6-linux-maker.py" --variant bigalloc "$trial")
+test "$(python3 -B "$root/tests/lib/e6-linux-maker.py" --variant bigalloc "$trial")" = "$big"
+sh "$root/tests/lib/e6-linux-native.sh" "$big" >"$trial/big.log" 2>&1 || { cat "$trial/big.log"; exit 1; }
+echo 'ok 9 - bigalloc fixture uses 16 KiB clusters and passes native mount, manifest, and e2fsck'
+cp -a "$big" "$trial/wrong-cluster"
+mkdir -p "$trial/wrong-source/payload"
+printf bigalloc-probe > "$trial/wrong-source/payload/probe.txt"
+mkfs.ext4 -q -F -O bigalloc -C 32768 -d "$trial/wrong-source" "$trial/wrong-cluster/disk.img"
+dumpe2fs -h "$trial/wrong-cluster/disk.img" 2>/dev/null | grep '^Filesystem features:.* bigalloc' >/dev/null
+dumpe2fs -h "$trial/wrong-cluster/disk.img" 2>/dev/null | grep '^Cluster size: *32768$' >/dev/null
+e2fsck -fn "$trial/wrong-cluster/disk.img" >/dev/null
+if sh "$root/tests/lib/e6-linux-native.sh" "$trial/wrong-cluster" >"$trial/wrong-cluster.log" 2>&1; then
+    echo 'not ok 10 - wrong cluster size was accepted'; exit 1
+fi
+grep -q 'wrong bigalloc cluster size' "$trial/wrong-cluster.log" || { cat "$trial/wrong-cluster.log"; exit 1; }
+echo 'ok 10 - bigalloc feature bit with wrong cluster size turns red'
+rm -rf "$trial/wrong-cluster" "$trial/wrong-source"
+cp -a "$big" "$trial/big-altered"
+mount -o loop,rw "$trial/big-altered/disk.img" "$mnt"
+mounted=1
+printf changed-bigalloc > "$mnt/payload/probe.txt"
+umount "$mnt"
+mounted=0
+if sh "$root/tests/lib/e6-linux-native.sh" "$trial/big-altered" >"$trial/big-altered.log" 2>&1; then
+    echo 'not ok 11 - changed bigalloc file bytes were accepted'; exit 1
+fi
+grep -q 'content differs: payload/probe.txt' "$trial/big-altered.log" || { cat "$trial/big-altered.log"; exit 1; }
+echo 'ok 11 - changed bigalloc file bytes turn native readback red'
+echo '1..11'

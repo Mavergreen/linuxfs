@@ -16,8 +16,10 @@ CONTENTS = {
     "payload/binary.bin": bytes(range(256)) * 64,
 }
 VARIANTS = {
-    "metadata_csum_seed": ("ext4-metadata-csum-seed", "metadata_csum_seed", CONTENTS),
-    "inline_data": ("ext4-inline-data", "inline_data", {"payload/tiny.txt": b"tiny-inline-file"}),
+    "metadata_csum_seed": ("ext4-metadata-csum-seed", "metadata_csum_seed", CONTENTS, (), 64),
+    "inline_data": ("ext4-inline-data", "inline_data", {"payload/tiny.txt": b"tiny-inline-file"}, (), 64),
+    "bigalloc": ("ext4-bigalloc-16k", "bigalloc", {"payload/probe.txt": b"bigalloc-probe"},
+                 ("-C", "16384"), 128),
 }
 
 
@@ -31,7 +33,7 @@ def main():
     parser.add_argument("output_dir")
     args = parser.parse_args()
     out = Path(args.output_dir).resolve()
-    feature, mkfs_feature, contents = VARIANTS[args.variant]
+    feature, mkfs_feature, contents, mkfs_extra, size_mib = VARIANTS[args.variant]
     recipe = digest(Path(__file__).read_bytes() + args.variant.encode("ascii"))
     artifact = out / (feature + "-" + recipe)
     entries = {}
@@ -62,9 +64,9 @@ def main():
             os.setxattr(path, "user.e6_maker", b"linux")
         image = tmp / "disk.img"
         with image.open("wb") as f:
-            f.truncate(64 * 1024 * 1024)
+            f.truncate(size_mib * 1024 * 1024)
         subprocess.run(["mkfs.ext4", "-q", "-F", "-O", mkfs_feature,
-                        "-d", str(source), str(image)], check=True)
+                        *mkfs_extra, "-d", str(source), str(image)], check=True)
         (tmp / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
         tmp.rename(artifact)
     print(artifact)
