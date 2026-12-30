@@ -498,6 +498,61 @@ cases.extend([
           output=xfs_sb_crc_refusal, listing_output=enotconn,
           listing_status=2, mountpoint=mountpoint), False),
 ])
+xfs_inobt_crc_refusal = (
+    b'[    0.075353] Run /init as init process\n'
+    b'[    0.082483] XFS (vda): Mounting V5 Filesystem 32e86365-7dbf-4fef-81fc-a1b91f8e590e\n'
+    b'[    0.084515] XFS (vda): Metadata CRC error detected at xfs_inobt_read_verify+0x15/0x80, xfs_inobt block 0x18 \n'
+    b'[    0.084583] XFS (vda): Unmount and run xfs_repair\n'
+    b'[    0.084598] XFS (vda): First 128 bytes of corrupted metadata buffer:\n'
+    b'[    0.084611] 00000000: 49 41 42 33 00 00 00 01 ff ff ff ff ff ff ff ff  IAB3............\n'
+    b'[    0.084623] 00000010: 00 00 00 00 00 00 00 18 00 00 00 00 00 00 00 00  ................\n'
+    b'[    0.084635] 00000020: 32 e8 63 65 7d bf 4f ef 81 fc a1 b9 1f 8e 59 0e  2.ce}.O.......Y.\n'
+    b'[    0.084646] 00000030: 00 00 00 00 c9 29 85 be 00 00 00 80 00 00 40 3d  .....)........@=\n'
+    b'[    0.084665] 00000040: ff ff ff ff ff ff ff f8 00 00 00 00 00 00 00 00  ................\n'
+    b'[    0.084676] 00000050: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................\n'
+    b'[    0.084687] 00000060: 00 00 40 00 b4 a5 02 00 02 00 00 08 00 00 00 00  ..@.............\n'
+    b'[    0.084697] 00000070: 00 00 00 00 00 00 00 00 0c 09 09 03 0f 00 00 19  ................\n'
+    b'[    0.084708] XFS (vda): metadata I/O error in "xfs_btree_read_buf_block+0x93/0x110" at daddr 0x18 len 8 error 74\n'
+    b'[    0.084729] XFS (vda): Failed to read root inode 0x80, error 117\n'
+    b'[    0.084751] XFS (vda): Uncorrected metadata errors detected; please run xfs_repair.\n'
+    b"can't mount disk: Structure needs cleaning\n"
+    b'[    0.090012] reboot: Restarting system\n')
+xfs_inobt_auto_detach = dict(xfs_auto_detach, output=xfs_inobt_crc_refusal)
+cases.extend([
+    ('measured XFS inobt CRC EUCLEAN refusal',
+     dict(xfs_state, output=xfs_inobt_crc_refusal), True),
+    ('measured XFS inobt CRC refusal with verified disconnect and daemon auto-detach text',
+     dict(xfs_state, mounted=True, disconnected=True,
+          output=xfs_inobt_crc_refusal + already_unmounted,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint), True),
+    ('measured XFS inobt CRC refusal with auto-detach empty mountpoint listing',
+     xfs_inobt_auto_detach, True),
+    ('XFS inobt CRC refusal from wrong filesystem',
+     dict(xfs_state, fs='ext4', output=xfs_inobt_crc_refusal), False),
+    ('XFS inobt CRC refusal with wrong verifier',
+     dict(xfs_state, output=xfs_inobt_crc_refusal.replace(
+          b'xfs_inobt_read_verify', b'xfs_agf_read_verify')), False),
+    ('XFS inobt CRC refusal with wrong metadata I/O error code',
+     dict(xfs_state, output=xfs_inobt_crc_refusal.replace(
+          b'len 8 error 74', b'len 8 error 22')), False),
+    ('XFS inobt CRC refusal with wrong root inode error code',
+     dict(xfs_state, output=xfs_inobt_crc_refusal.replace(
+          b'Failed to read root inode 0x80, error 117',
+          b'Failed to read root inode 0x80, error 5')), False),
+    ('XFS inobt CRC refusal with wrong hex dump offset',
+     dict(xfs_state, output=xfs_inobt_crc_refusal.replace(
+          b'00000070:', b'00000080:')), False),
+    ('XFS inobt CRC refusal with earlier diagnostic',
+     dict(xfs_state, output=b'[    0.070000] Permission denied\n' + xfs_inobt_crc_refusal), False),
+    ('XFS inobt CRC refusal with trailing diagnostic',
+     dict(xfs_state, output=xfs_inobt_crc_refusal + b'Permission denied\n'), False),
+    ('XFS inobt CRC refusal with mount still listed',
+     dict(xfs_inobt_auto_detach, listed=True), False),
+    ('XFS inobt CRC refusal with image write or residual mount',
+     dict(xfs_state, mounted=True, disconnected=True, clean=False,
+          output=xfs_inobt_crc_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+])
 bad = 0
 for n, (label, state, expected) in enumerate(cases, 1):
     got = mount.classify(**state) is None
