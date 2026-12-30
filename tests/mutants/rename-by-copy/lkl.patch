@@ -1,7 +1,7 @@
 --- a/tools/lkl/lklfuse.c
 +++ b/tools/lkl/lklfuse.c
-@@ -1964,6 +1964,18 @@
- 		ret = lklfuse_resolve(newname, nbuf, sizeof(nbuf), 1, &newname);
+@@ -2620,6 +2620,18 @@
+ 		ret = lklfuse_locked_in(newname);
  	if (ret)
  		return ret;
 +	struct lkl_stat from;
@@ -17,5 +17,5 @@
 +		return lklfuse_err(lkl_sys_unlink(oldname));
 +	}
  	/* libfuse: *flags* may be `RENAME_EXCHANGE` or `RENAME_NOREPLACE` */
- 	return lklfuse_err(lkl_sys_renameat2(LKL_AT_FDCWD, oldname, LKL_AT_FDCWD, newname,
- 				 lklfuse_rename_flags(flags)));
+ 	return lklfuse_changed(lklfuse_err(lkl_sys_renameat2(LKL_AT_FDCWD, oldname, LKL_AT_FDCWD, newname,
+ 				 lklfuse_rename_flags(flags))));

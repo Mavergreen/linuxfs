@@ -1,9 +1,9 @@
 --- a/tools/lkl/lklfuse.c
 +++ b/tools/lkl/lklfuse.c
-@@ -2833,7 +2833,7 @@
- 	if (ret != LKL_DEV_BLK_STATUS_IOERR)
- 		return ret;
- 	err = errno;
+@@ -4084,7 +4084,7 @@
+ 				"volume may be read-only, and saving to it fails. Eject it, check it, and save again what was saved last: ",
+ 				strerror(err));
+ 	}
 -	if ((err == ENXIO || err == ENODEV) && !lklfuse_gone) {
 +	if (err < 0) {
  		lklfuse_gone = 1;
