@@ -82,7 +82,7 @@ read_back() {
 killed() {
   mount_fs "$1" || return 1
   echo 0 > "$WORK/writes"
-  ( i=0; while cp "$WORK/payload" "$MNT/k$i" 2>/dev/null; do i=$((i + 1)); echo $i > "$WORK/writes"; done ) &
+  ( i=0; while cp "$WORK/payload" "$MNT/k$((i % 32))" 2>/dev/null; do i=$((i + 1)); echo $i > "$WORK/writes"; done ) &
   w=$!
   sleep 3; kill -9 "$pid"; wait "$pid"; rc=$?; pid=
   wait "$w"
