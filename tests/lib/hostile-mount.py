@@ -230,22 +230,25 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
     valid_disconnect = (mounted and disconnected and not read_ok and
                         mountpoint is not None and
                         disconnected_listing(listing_status, listing_output, mountpoint))
+    valid_auto_detach = (mounted and not listed and not disconnected and
+                         cleanup_code is None and cleanup_output == b'' and
+                         empty_mountpoint_listing(listing_status, listing_output))
     if not cleanup_ok(cleanup_code, cleanup_output, mountpoint, valid_disconnect):
         return 'unmount failed or emitted unexpected output'
     refusal_output = (refusal_daemon_auto_detach(output, mountpoint)
                       if fs in ('ext4', 'btrfs', 'apfs') and valid_disconnect else output)
-    if (code == 1 and fs == 'btrfs' and (not mounted or valid_disconnect) and
+    refusal_allowed = not mounted or valid_disconnect or valid_auto_detach
+    if (code == 1 and fs == 'btrfs' and refusal_allowed and
             btrfs_checksum_refusal(refusal_output)):
         return None
-    if (code == 1 and fs == 'ext4' and
-            (not mounted or valid_disconnect) and
+    if (code == 1 and fs == 'ext4' and refusal_allowed and
             (ext4_checksum_refusal(refusal_output) or
              ext4_superblock_checksum_refusal(refusal_output) or
              ext4_orphan_extent_refusal(refusal_output) or
              ext4_group_bitmap_refusal(refusal_output))):
         return None
-    if (code == 1 and fs == 'apfs' and
-            (not mounted or valid_disconnect) and apfs_volume_super_refusal(refusal_output)):
+    if (code == 1 and fs == 'apfs' and refusal_allowed and
+            apfs_volume_super_refusal(refusal_output)):
         return None
     if b"can't mount disk:" in output:
         return 'daemon reported an unverified mount refusal'
@@ -279,6 +282,17 @@ def disconnected_listing(status, output, mountpoint):
     expected = (b"ls: cannot access '" + os.fsencode(mountpoint) +
                 b"': Transport endpoint is not connected\n")
     return status in (1, 2) and output == expected
+
+
+def empty_mountpoint_listing(status, output):
+    if status != 0:
+        return False
+    lines = output.splitlines()
+    if len(lines) != 3 or not re.fullmatch(rb'total [0-9]+', lines[0]):
+        return False
+    entry = rb'd[rwxstST-]{9}[.+@]?\s+[0-9]+\s+\S+\s+\S+\s+[0-9]+\s+\S+\s+\S+\s+\S+\s+'
+    return (bool(re.fullmatch(entry + rb'\.', lines[1])) and
+            bool(re.fullmatch(entry + rb'\.\.', lines[2])))
 
 
 def mountpoint_for(scratch, name):

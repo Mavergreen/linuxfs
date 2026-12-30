@@ -380,6 +380,14 @@ btrfs_refusal = (b'[    0.106920] Run /init as init process\n'
                  b'[    0.112690] reboot: Restarting system\n')
 btrfs_state = dict(code=1, mounted=False, listed=False, timed_out=False,
                    clean=True, fs='btrfs')
+empty_mountpoint = (b'total 8\n'
+                    b'drwxr-xr-x 2 root root 4096 Dec 30 17:20 .\n'
+                    b'drwxrwxrwt 1 root root 4096 Dec 30 17:20 ..\n')
+btrfs_auto_detach = dict(btrfs_state, mounted=True, listed=False, read_ok=True,
+                         disconnected=False, listing_status=0,
+                         listing_output=empty_mountpoint, cleanup_code=None,
+                         cleanup_output=b'', output=btrfs_refusal,
+                         mountpoint=mountpoint)
 cases.extend([
     ('measured Btrfs checksum EINVAL refusal',
      dict(btrfs_state, output=btrfs_refusal), True),
@@ -387,6 +395,17 @@ cases.extend([
      dict(btrfs_state, mounted=True, disconnected=True, output=btrfs_refusal,
           listing_output=enotconn, listing_status=2, mountpoint=mountpoint,
           cleanup_output=already_unmounted, cleanup_code=0), True),
+    ('measured Btrfs E4 run-7 trial-121 auto-detach empty mountpoint listing',
+     btrfs_auto_detach, True),
+    ('Btrfs auto-detach rejects non-empty mountpoint listing',
+     dict(btrfs_auto_detach, listing_output=empty_mountpoint +
+          b'drwx------ 2 root root 16384 Dec 30 17:20 lost+found\n'), False),
+    ('Btrfs auto-detach rejects mount still present after listing',
+     dict(btrfs_auto_detach, listed=True), False),
+    ('Btrfs auto-detach rejects run where unmount executed',
+     dict(btrfs_auto_detach, cleanup_code=0), False),
+    ('Btrfs auto-detach rejects unverified refusal text',
+     dict(btrfs_auto_detach, output=b"can't mount disk: Invalid argument\n"), False),
     ('Btrfs daemon auto-detach text after EINVAL with verified disconnect',
      dict(btrfs_state, mounted=True, disconnected=True,
           output=btrfs_refusal + already_unmounted,
