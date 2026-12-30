@@ -315,6 +315,13 @@ ext4_group14_bitmap_refusal = (
     b'[    0.081157] EXT4-fs (vda): group descriptors corrupted!\n'
     b"can't mount disk: Structure needs cleaning\n"
     b'[    0.082002] reboot: Restarting system\n')
+ext4_group6_inode_bitmap_refusal = (
+    b'[    0.077100] Run /init as init process\n'
+    b'[    0.082030] EXT4-fs (vda): ext4_check_descriptors: Inode bitmap for group 6 '
+    b'not in group (block 2251799813685529)!\n'
+    b'[    0.082050] EXT4-fs (vda): group descriptors corrupted!\n'
+    b"can't mount disk: Structure needs cleaning\n"
+    b'[    0.082700] reboot: Restarting system\n')
 cases.extend([
     ('measured full-gate ext4 group 4 block bitmap EUCLEAN refusal',
      dict(base_refusal, mounted=True, disconnected=True, output=ext4_group_bitmap_refusal,
@@ -328,14 +335,20 @@ cases.extend([
           cleanup_code=1), True),
     ('measured direct ext4 group 14 block bitmap EUCLEAN refusal',
      dict(base_refusal, output=ext4_group14_bitmap_refusal), True),
+    ('measured full-gate ext4 group 6 inode bitmap EUCLEAN refusal with daemon auto-detach',
+     dict(base_refusal, mounted=True, disconnected=True,
+          output=ext4_group6_inode_bitmap_refusal + already_unmounted,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint), True),
+    ('measured direct ext4 group 6 inode bitmap EUCLEAN refusal',
+     dict(base_refusal, output=ext4_group6_inode_bitmap_refusal), True),
     ('ext4 group bitmap refusal from wrong filesystem',
      dict(base_refusal, fs='btrfs', output=ext4_group14_bitmap_refusal), False),
-    ('ext4 inode bitmap descriptor refusal is not matched as block bitmap',
-     dict(base_refusal, output=ext4_group14_bitmap_refusal.replace(
-          b'Block bitmap', b'Inode bitmap')), False),
-    ('ext4 inode table descriptor refusal is not matched as block bitmap',
+    ('ext4 inode table descriptor refusal is not matched as group bitmap',
      dict(base_refusal, output=ext4_group14_bitmap_refusal.replace(
           b'Block bitmap', b'Inode table')), False),
+    ('ext4 group bitmap refusal with non-numeric group',
+     dict(base_refusal, output=ext4_group6_inode_bitmap_refusal.replace(
+          b'group 6', b'group -1')), False),
     ('ext4 group bitmap refusal with non-numeric block',
      dict(base_refusal, output=ext4_group14_bitmap_refusal.replace(
           b'17592186044689', b'-1')), False),

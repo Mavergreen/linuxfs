@@ -120,7 +120,7 @@ def ext4_orphan_extent_refusal(output):
 
 
 def ext4_group_bitmap_refusal(output):
-    """Measured ext4 block-bitmap-out-of-group EUCLEAN refusal on the timed gate."""
+    """Measured ext4 group-bitmap-out-of-group EUCLEAN refusal on the timed gate."""
     raw = output.splitlines()
     if (len(raw) < 5 or
             any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-2])):
@@ -135,7 +135,7 @@ def ext4_group_bitmap_refusal(output):
            for line in lines[:-5]):
         return False
     bitmap = re.fullmatch(rb'EXT4-fs \(vda\): ext4_check_descriptors: '
-                          rb'Block bitmap for group [0-9]+ not in group '
+                          rb'(Block|Inode) bitmap for group [0-9]+ not in group '
                           rb'\(block [0-9]+\)!', lines[-4])
     return (bool(bitmap) and
             lines[-3:] == [
