@@ -194,6 +194,37 @@ def btrfs_checksum_refusal(output):
             output.count(b"can't mount disk:") == 1)
 
 
+def xfs_sb_crc_refusal(output):
+    """Measured XFS superblock CRC EUCLEAN refusal on the timed gate."""
+    raw = output.splitlines()
+    if (len(raw) < 15 or
+            any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-2])):
+        return False
+    lines = [re.sub(rb'^\[\s*[0-9.]+\] ', b'', line) for line in raw]
+    if lines[-15] != b'Run /init as init process':
+        return False
+    known_boot_noise = (b'lkl_pci lkl_pci: probe with driver lkl_pci failed with error -1',
+                        b'Warning: unable to open an initial console.')
+    diagnostic = rb'\b(?:warning|error|fail(?:ed|ure)?|denied|panic|oops|bug|corrupt|invalid)\b'
+    if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
+           for line in lines[:-15]):
+        return False
+    crc = re.fullmatch(rb'XFS \(vda\): Metadata CRC error detected at '
+                       rb'xfs_sb_read_verify\+0x[0-9a-f]+/0x[0-9a-f]+, xfs_sb block 0x0 ?',
+                       lines[-14])
+    dump_ok = all(bool(re.fullmatch(rb'%08x: (?:[0-9a-f]{2} ){16} [\x20-\x7e]{16}' % (i * 16),
+                                    line))
+                  for i, line in enumerate(lines[-11:-3]))
+    return (bool(crc) and
+            lines[-13:-11] == [b'XFS (vda): Unmount and run xfs_repair',
+                               b'XFS (vda): First 128 bytes of corrupted metadata buffer:'] and
+            dump_ok and
+            lines[-3:] == [b'XFS (vda): SB validate failed with error -74.',
+                           b"can't mount disk: Structure needs cleaning",
+                           b'reboot: Restarting system'] and
+            output.count(b"can't mount disk:") == 1)
+
+
 def refusal_daemon_auto_detach(output, mountpoint):
     """Remove only the measured same-path already-gone daemon line."""
     suffix = b'umount: ' + os.fsencode(mountpoint) + b': not mounted.\n'
@@ -236,7 +267,7 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
     if not cleanup_ok(cleanup_code, cleanup_output, mountpoint, valid_disconnect):
         return 'unmount failed or emitted unexpected output'
     refusal_output = (refusal_daemon_auto_detach(output, mountpoint)
-                      if fs in ('ext4', 'btrfs', 'apfs') and valid_disconnect else output)
+                      if fs in ('ext4', 'btrfs', 'apfs', 'xfs') and valid_disconnect else output)
     refusal_allowed = not mounted or valid_disconnect or valid_auto_detach
     if (code == 1 and fs == 'btrfs' and refusal_allowed and
             btrfs_checksum_refusal(refusal_output)):
@@ -249,6 +280,9 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
         return None
     if (code == 1 and fs == 'apfs' and refusal_allowed and
             apfs_volume_super_refusal(refusal_output)):
+        return None
+    if (code == 1 and fs == 'xfs' and refusal_allowed and
+            xfs_sb_crc_refusal(refusal_output)):
         return None
     if b"can't mount disk:" in output:
         return 'daemon reported an unverified mount refusal'

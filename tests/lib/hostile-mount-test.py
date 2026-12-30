@@ -433,6 +433,71 @@ cases.extend([
     ('Btrfs checksum EINVAL from another filesystem',
      dict(btrfs_state, fs='ext4', output=btrfs_refusal), False),
 ])
+xfs_sb_crc_refusal = (
+    b'[    0.064060] Run /init as init process\n'
+    b'[    0.070836] XFS (vda): Metadata CRC error detected at xfs_sb_read_verify+0x125/0x140, xfs_sb block 0x0 \n'
+    b'[    0.070944] XFS (vda): Unmount and run xfs_repair\n'
+    b'[    0.070952] XFS (vda): First 128 bytes of corrupted metadata buffer:\n'
+    b'[    0.070958] 00000000: 58 46 53 42 00 00 10 00 00 00 00 00 00 01 40 00  XFSB..........@.\n'
+    b'[    0.070965] 00000010: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................\n'
+    b'[    0.070971] 00000020: 5c 7e 32 65 8c 06 46 b1 93 dc 74 bc 75 1e db 12  \\~2e..F...t.u...\n'
+    b'[    0.070976] 00000030: 00 00 00 00 00 01 00 07 00 00 00 00 00 00 00 80  ................\n'
+    b'[    0.070981] 00000040: 00 00 00 00 00 00 00 81 00 00 00 00 00 00 00 82  ................\n'
+    b'[    0.070992] 00000050: 00 00 00 01 00 00 50 00 00 00 00 04 00 00 00 00  ......P.........\n'
+    b'[    0.070998] 00000060: 00 00 40 00 b4 a5 02 00 02 00 00 08 00 00 00 00  ..@.............\n'
+    b'[    0.071003] 00000070: 00 00 00 00 00 00 00 00 0c 09 09 03 0f 00 00 19  ................\n'
+    b'[    0.071009] XFS (vda): SB validate failed with error -74.\n'
+    b"can't mount disk: Structure needs cleaning\n"
+    b'[    0.074380] reboot: Restarting system\n')
+xfs_state = dict(code=1, mounted=False, listed=False, timed_out=False,
+                 clean=True, fs='xfs')
+xfs_auto_detach = dict(xfs_state, mounted=True, listed=False, read_ok=True,
+                       disconnected=False, listing_status=0,
+                       listing_output=empty_mountpoint, cleanup_code=None,
+                       cleanup_output=b'', output=xfs_sb_crc_refusal,
+                       mountpoint=mountpoint)
+cases.extend([
+    ('measured XFS superblock CRC EUCLEAN refusal',
+     dict(xfs_state, output=xfs_sb_crc_refusal), True),
+    ('measured XFS superblock CRC refusal with verified disconnect and cleanup race',
+     dict(xfs_state, mounted=True, disconnected=True, output=xfs_sb_crc_refusal,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint,
+          cleanup_output=b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Invalid argument\n',
+          cleanup_code=1), True),
+    ('measured XFS superblock CRC refusal with daemon auto-detach text',
+     dict(xfs_state, mounted=True, disconnected=True,
+          output=xfs_sb_crc_refusal + already_unmounted,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint), True),
+    ('measured XFS superblock CRC refusal with auto-detach empty mountpoint listing',
+     xfs_auto_detach, True),
+    ('XFS superblock CRC refusal from wrong filesystem',
+     dict(xfs_state, fs='ext4', output=xfs_sb_crc_refusal), False),
+    ('XFS superblock CRC refusal with wrong error code',
+     dict(xfs_state, output=xfs_sb_crc_refusal.replace(
+          b'SB validate failed with error -74.',
+          b'SB validate failed with error -22.')), False),
+    ('XFS superblock CRC refusal missing Unmount and run xfs_repair',
+     dict(xfs_state, output=xfs_sb_crc_refusal.replace(
+          b'[    0.070944] XFS (vda): Unmount and run xfs_repair\n', b'')), False),
+    ('XFS superblock CRC refusal with truncated 7-line hex dump',
+     dict(xfs_state, output=xfs_sb_crc_refusal.replace(
+          b'[    0.071003] 00000070: 00 00 00 00 00 00 00 00 0c 09 09 03 0f 00 00 19  ................\n',
+          b'')), False),
+    ('XFS superblock CRC refusal with earlier diagnostic',
+     dict(xfs_state, output=b'[    0.060000] Permission denied\n' + xfs_sb_crc_refusal), False),
+    ('XFS superblock CRC refusal with trailing diagnostic',
+     dict(xfs_state, output=xfs_sb_crc_refusal + b'Permission denied\n'), False),
+    ('XFS superblock CRC refusal after successful read with mount still listed',
+     dict(xfs_auto_detach, read_ok=True, listed=True), False),
+    ('XFS superblock CRC refusal with read_ok on disconnect',
+     dict(xfs_state, mounted=True, disconnected=True, read_ok=True,
+          output=xfs_sb_crc_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+    ('XFS superblock CRC refusal with image write or residual mount',
+     dict(xfs_state, mounted=True, disconnected=True, clean=False,
+          output=xfs_sb_crc_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+])
 bad = 0
 for n, (label, state, expected) in enumerate(cases, 1):
     got = mount.classify(**state) is None
