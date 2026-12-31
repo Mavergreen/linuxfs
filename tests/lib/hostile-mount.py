@@ -408,6 +408,29 @@ def ntfs_bitmap_refusal(output):
             output.count(b"can't mount disk:") == 1)
 
 
+def ntfs_secure_refusal(output):
+    """Measured NTFS3 $Secure EINVAL refusal on the timed gate."""
+    raw = output.splitlines()
+    if (len(raw) < 6 or
+            any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-2])):
+        return False
+    lines = [re.sub(rb'^\[\s*[0-9.]+\] ', b'', line) for line in raw]
+    if lines[-6] != b'Run /init as init process':
+        return False
+    known_boot_noise = (b'lkl_pci lkl_pci: probe with driver lkl_pci failed with error -1',
+                        b'Warning: unable to open an initial console.')
+    diagnostic = rb'\b(?:warning|error|fail(?:ed|ure)?|denied|panic|oops|bug|corrupt|invalid)\b'
+    if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
+           for line in lines[:-6]):
+        return False
+    return (lines[-5:] == [b'ntfs3(vda): ino=9, mi_enum_attr',
+                           b'ntfs3(vda): Failed to load $Secure (-22).',
+                           b'ntfs3(vda): Failed to initialize $Secure (-22).',
+                           b"can't mount disk: Invalid argument",
+                           b'reboot: Restarting system'] and
+            output.count(b"can't mount disk:") == 1)
+
+
 def refusal_daemon_auto_detach(output, mountpoint):
     """Remove only the measured same-path already-gone daemon line."""
     suffix = b'umount: ' + os.fsencode(mountpoint) + b': not mounted.\n'
@@ -472,7 +495,8 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
         return None
     if (code == 1 and fs == 'ntfs3' and refusal_allowed and
             (ntfs_meta_refusal(refusal_output) or
-             ntfs_bitmap_refusal(refusal_output))):
+             ntfs_bitmap_refusal(refusal_output) or
+             ntfs_secure_refusal(refusal_output))):
         return None
     if b"can't mount disk:" in output:
         return 'daemon reported an unverified mount refusal'

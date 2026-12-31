@@ -795,6 +795,56 @@ cases.extend([
           output=ntfs_bitmap_refusal, listing_output=enotconn,
           listing_status=2, mountpoint=mountpoint), False),
 ])
+ntfs_secure_refusal = (
+    b'[    0.076405] Run /init as init process\n'
+    b'[    0.082273] ntfs3(vda): ino=9, mi_enum_attr\n'
+    b'[    0.082305] ntfs3(vda): Failed to load $Secure (-22).\n'
+    b'[    0.082328] ntfs3(vda): Failed to initialize $Secure (-22).\n'
+    b"can't mount disk: Invalid argument\n"
+    b'[    0.083073] reboot: Restarting system\n')
+ntfs_secure_auto_detach = dict(ntfs_auto_detach, output=ntfs_secure_refusal)
+cases.extend([
+    ('measured NTFS3 $Secure EINVAL refusal',
+     dict(ntfs_state, output=ntfs_secure_refusal), True),
+    ('measured NTFS3 $Secure refusal with verified disconnect and cleanup race',
+     dict(ntfs_state, mounted=True, disconnected=True, output=ntfs_secure_refusal,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint,
+          cleanup_output=b'fusermount3: failed to unmount /tmp/hostile-mnt-example: Invalid argument\n',
+          cleanup_code=1), True),
+    ('measured NTFS3 $Secure refusal with verified disconnect and daemon auto-detach text',
+     dict(ntfs_state, mounted=True, disconnected=True,
+          output=ntfs_secure_refusal + already_unmounted,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint), True),
+    ('measured NTFS3 $Secure refusal with auto-detach empty mountpoint listing',
+     ntfs_secure_auto_detach, True),
+    ('NTFS3 $Secure refusal from wrong filesystem',
+     dict(ntfs_state, fs='ext4', output=ntfs_secure_refusal), False),
+    ('NTFS3 $Secure refusal from unmapped ntfs name',
+     dict(ntfs_state, fs='ntfs', output=ntfs_secure_refusal), False),
+    ('NTFS3 $Secure refusal with wrong inode',
+     dict(ntfs_state, output=ntfs_secure_refusal.replace(
+          b'ino=9', b'ino=8')), False),
+    ('NTFS3 $Secure refusal with wrong error code',
+     dict(ntfs_state, output=ntfs_secure_refusal.replace(
+          b'(-22)', b'(-2)')), False),
+    ('NTFS3 $Secure refusal missing Failed to initialize $Secure (-22).',
+     dict(ntfs_state, output=ntfs_secure_refusal.replace(
+          b'[    0.082328] ntfs3(vda): Failed to initialize $Secure (-22).\n', b'')), False),
+    ('NTFS3 $Secure refusal cross-paired with No such file or directory',
+     dict(ntfs_state, output=ntfs_secure_refusal.replace(
+          b"can't mount disk: Invalid argument",
+          b"can't mount disk: No such file or directory")), False),
+    ('NTFS3 $Secure refusal with earlier diagnostic',
+     dict(ntfs_state, output=b'[    0.070000] Permission denied\n' + ntfs_secure_refusal), False),
+    ('NTFS3 $Secure refusal with trailing diagnostic',
+     dict(ntfs_state, output=ntfs_secure_refusal + b'Permission denied\n'), False),
+    ('NTFS3 $Secure refusal with mount still listed',
+     dict(ntfs_secure_auto_detach, listed=True), False),
+    ('NTFS3 $Secure refusal with image write or residual mount',
+     dict(ntfs_state, mounted=True, disconnected=True, clean=False,
+          output=ntfs_secure_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+])
 bad = 0
 for n, (label, state, expected) in enumerate(cases, 1):
     got = mount.classify(**state) is None
