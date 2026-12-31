@@ -553,6 +553,65 @@ cases.extend([
           output=xfs_inobt_crc_refusal, listing_output=enotconn,
           listing_status=2, mountpoint=mountpoint), False),
 ])
+xfs_agi_crc_refusal = (
+    b'[    0.063190] Run /init as init process\n'
+    b'[    0.069497] XFS (vda): Mounting V5 Filesystem feb60be4-b0b6-49d5-aeae-452b5eae0b6c\n'
+    b'[    0.071016] XFS (vda): Metadata CRC error detected at xfs_agi_read_verify+0x69/0xc0, xfs_agi block 0x2 \n'
+    b'[    0.071063] XFS (vda): Unmount and run xfs_repair\n'
+    b'[    0.071070] XFS (vda): First 128 bytes of corrupted metadata buffer:\n'
+    b'[    0.071076] 00000000: 58 41 47 49 04 00 00 01 00 00 00 00 00 00 50 00  XAGI..........P.\n'
+    b'[    0.071082] 00000010: 00 00 00 40 00 00 00 03 00 00 00 01 00 00 00 3d  ...@...........=\n'
+    b'[    0.071087] 00000020: 00 00 00 80 ff ff ff ff ff ff ff ff ff ff ff ff  ................\n'
+    b'[    0.071093] 00000030: ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff  ................\n'
+    b'[    0.071103] 00000040: ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff  ................\n'
+    b'[    0.071108] 00000050: ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff  ................\n'
+    b'[    0.071113] 00000060: ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff  ................\n'
+    b'[    0.071118] 00000070: ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff  ................\n'
+    b'[    0.071124] XFS (vda): metadata I/O error in "xfs_read_agi+0x95/0x120" at daddr 0x2 len 1 error 74\n'
+    b'[    0.071132] XFS (vda): xfs_imap_lookup: xfs_ialloc_read_agi() returned error -117, agno 0\n'
+    b'[    0.071139] XFS (vda): Failed to read root inode 0x80, error 117\n'
+    b'[    0.071150] XFS (vda): Uncorrected metadata errors detected; please run xfs_repair.\n'
+    b"can't mount disk: Structure needs cleaning\n"
+    b'[    0.075020] reboot: Restarting system\n')
+xfs_agi_auto_detach = dict(xfs_auto_detach, output=xfs_agi_crc_refusal)
+cases.extend([
+    ('measured XFS AGI CRC EUCLEAN refusal',
+     dict(xfs_state, output=xfs_agi_crc_refusal), True),
+    ('measured XFS AGI CRC refusal with verified disconnect and daemon auto-detach text',
+     dict(xfs_state, mounted=True, disconnected=True,
+          output=xfs_agi_crc_refusal + already_unmounted,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint), True),
+    ('measured XFS AGI CRC refusal with auto-detach empty mountpoint listing',
+     xfs_agi_auto_detach, True),
+    ('XFS AGI CRC refusal from wrong filesystem',
+     dict(xfs_state, fs='ext4', output=xfs_agi_crc_refusal), False),
+    ('XFS AGI CRC refusal with wrong verifier',
+     dict(xfs_state, output=xfs_agi_crc_refusal.replace(
+          b'xfs_agi_read_verify', b'xfs_agf_read_verify')), False),
+    ('XFS AGI CRC refusal with wrong metadata I/O error code',
+     dict(xfs_state, output=xfs_agi_crc_refusal.replace(
+          b'len 1 error 74', b'len 1 error 22')), False),
+    ('XFS AGI CRC refusal with wrong imap lookup error code',
+     dict(xfs_state, output=xfs_agi_crc_refusal.replace(
+          b'returned error -117, agno 0', b'returned error -22, agno 0')), False),
+    ('XFS AGI CRC refusal with wrong root inode error code',
+     dict(xfs_state, output=xfs_agi_crc_refusal.replace(
+          b'Failed to read root inode 0x80, error 117',
+          b'Failed to read root inode 0x80, error 5')), False),
+    ('XFS AGI CRC refusal with wrong hex dump offset',
+     dict(xfs_state, output=xfs_agi_crc_refusal.replace(
+          b'00000070:', b'00000080:')), False),
+    ('XFS AGI CRC refusal with earlier diagnostic',
+     dict(xfs_state, output=b'[    0.060000] Permission denied\n' + xfs_agi_crc_refusal), False),
+    ('XFS AGI CRC refusal with trailing diagnostic',
+     dict(xfs_state, output=xfs_agi_crc_refusal + b'Permission denied\n'), False),
+    ('XFS AGI CRC refusal with mount still listed',
+     dict(xfs_agi_auto_detach, listed=True), False),
+    ('XFS AGI CRC refusal with image write or residual mount',
+     dict(xfs_state, mounted=True, disconnected=True, clean=False,
+          output=xfs_agi_crc_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+])
 bad = 0
 for n, (label, state, expected) in enumerate(cases, 1):
     got = mount.classify(**state) is None

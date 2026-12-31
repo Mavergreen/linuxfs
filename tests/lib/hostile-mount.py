@@ -274,6 +274,54 @@ def xfs_inobt_crc_refusal(output):
             output.count(b"can't mount disk:") == 1)
 
 
+def xfs_agi_crc_refusal(output):
+    """Measured XFS AGI CRC EUCLEAN refusal on the timed gate."""
+    raw = output.splitlines()
+    if (len(raw) < 19 or
+            any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-2])):
+        return False
+    lines = [re.sub(rb'^\[\s*[0-9.]+\] ', b'', line) for line in raw]
+    if lines[-19] != b'Run /init as init process':
+        return False
+    known_boot_noise = (b'lkl_pci lkl_pci: probe with driver lkl_pci failed with error -1',
+                        b'Warning: unable to open an initial console.')
+    diagnostic = rb'\b(?:warning|error|fail(?:ed|ure)?|denied|panic|oops|bug|corrupt|invalid)\b'
+    if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
+           for line in lines[:-19]):
+        return False
+    mount = re.fullmatch(
+        rb'XFS \(vda\): Mounting V5 Filesystem '
+        rb'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
+        lines[-18])
+    crc = re.fullmatch(
+        rb'XFS \(vda\): Metadata CRC error detected at '
+        rb'xfs_agi_read_verify\+0x[0-9a-f]+/0x[0-9a-f]+, xfs_agi block 0x[0-9a-f]+ ?',
+        lines[-17])
+    io_err = re.fullmatch(
+        rb'XFS \(vda\): metadata I/O error in '
+        rb'"xfs_read_agi\+0x[0-9a-f]+/0x[0-9a-f]+" '
+        rb'at daddr 0x[0-9a-f]+ len [0-9]+ error 74',
+        lines[-6])
+    imap_err = re.fullmatch(
+        rb'XFS \(vda\): xfs_imap_lookup: xfs_ialloc_read_agi\(\) returned error -117, agno [0-9]+',
+        lines[-5])
+    inode_err = re.fullmatch(
+        rb'XFS \(vda\): Failed to read root inode 0x[0-9a-f]+, error 117',
+        lines[-4])
+    return (bool(mount) and
+            bool(crc) and
+            lines[-16:-14] == [b'XFS (vda): Unmount and run xfs_repair',
+                               b'XFS (vda): First 128 bytes of corrupted metadata buffer:'] and
+            xfs_hex_dump_128(lines[-14:-6]) and
+            bool(io_err) and
+            bool(imap_err) and
+            bool(inode_err) and
+            lines[-3:] == [b'XFS (vda): Uncorrected metadata errors detected; please run xfs_repair.',
+                           b"can't mount disk: Structure needs cleaning",
+                           b'reboot: Restarting system'] and
+            output.count(b"can't mount disk:") == 1)
+
+
 def refusal_daemon_auto_detach(output, mountpoint):
     """Remove only the measured same-path already-gone daemon line."""
     suffix = b'umount: ' + os.fsencode(mountpoint) + b': not mounted.\n'
@@ -332,7 +380,8 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
         return None
     if (code == 1 and fs == 'xfs' and refusal_allowed and
             (xfs_sb_crc_refusal(refusal_output) or
-             xfs_inobt_crc_refusal(refusal_output))):
+             xfs_inobt_crc_refusal(refusal_output) or
+             xfs_agi_crc_refusal(refusal_output))):
         return None
     if b"can't mount disk:" in output:
         return 'daemon reported an unverified mount refusal'
