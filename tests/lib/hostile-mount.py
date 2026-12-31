@@ -387,8 +387,8 @@ def ntfs_meta_refusal(output):
     return lines[-4:] in measured and output.count(b"can't mount disk:") == 1
 
 
-def ntfs_bitmap_refusal(output):
-    """Measured NTFS3 $Bitmap ENOENT refusal on the timed gate."""
+def ntfs_direct_load_refusal(output):
+    """Measured NTFS3 direct metadata load ($Bitmap ENOENT, $BadClus EINVAL) refusals."""
     raw = output.splitlines()
     if (len(raw) < 4 or
             any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-2])):
@@ -402,10 +402,15 @@ def ntfs_bitmap_refusal(output):
     if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
            for line in lines[:-4]):
         return False
-    return (lines[-3:] == [b'ntfs3(vda): Failed to load $Bitmap (-2).',
-                           b"can't mount disk: No such file or directory",
-                           b'reboot: Restarting system'] and
-            output.count(b"can't mount disk:") == 1)
+    measured = (
+        [b'ntfs3(vda): Failed to load $Bitmap (-2).',
+         b"can't mount disk: No such file or directory",
+         b'reboot: Restarting system'],
+        [b'ntfs3(vda): Failed to load $BadClus (-22).',
+         b"can't mount disk: Invalid argument",
+         b'reboot: Restarting system'],
+    )
+    return lines[-3:] in measured and output.count(b"can't mount disk:") == 1
 
 
 def ntfs_secure_refusal(output):
@@ -495,7 +500,7 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
         return None
     if (code == 1 and fs == 'ntfs3' and refusal_allowed and
             (ntfs_meta_refusal(refusal_output) or
-             ntfs_bitmap_refusal(refusal_output) or
+             ntfs_direct_load_refusal(refusal_output) or
              ntfs_secure_refusal(refusal_output))):
         return None
     if b"can't mount disk:" in output:

@@ -741,9 +741,9 @@ cases.extend([
     ('NTFS3 $BadClus refusal with wrong inode',
      dict(ntfs_state, output=ntfs_badclus_refusal.replace(
           b'ino=8', b'ino=9')), False),
-    ('NTFS3 $BadClus refusal missing mi_enum_attr',
+    ('NTFS3 $BadClus refusal with wrong mi_enum_attr text',
      dict(ntfs_state, output=ntfs_badclus_refusal.replace(
-          b'[    0.070373] ntfs3(vda): ino=8, mi_enum_attr\n', b'')), False),
+          b'mi_enum_attr', b'mi_read')), False),
     ('NTFS3 $BadClus refusal with earlier diagnostic',
      dict(ntfs_state, output=b'[    0.060000] Permission denied\n' + ntfs_badclus_refusal), False),
     ('NTFS3 $BadClus refusal with trailing diagnostic',
@@ -793,6 +793,46 @@ cases.extend([
     ('NTFS3 $Bitmap refusal with image write or residual mount',
      dict(ntfs_state, mounted=True, disconnected=True, clean=False,
           output=ntfs_bitmap_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+])
+ntfs_direct_badclus_refusal = (
+    b'[    0.065591] Run /init as init process\n'
+    b'[    0.072286] ntfs3(vda): Failed to load $BadClus (-22).\n'
+    b"can't mount disk: Invalid argument\n"
+    b'[    0.073076] reboot: Restarting system\n')
+ntfs_direct_badclus_auto_detach = dict(ntfs_auto_detach, output=ntfs_direct_badclus_refusal)
+cases.extend([
+    ('measured NTFS3 direct $BadClus EINVAL refusal',
+     dict(ntfs_state, output=ntfs_direct_badclus_refusal), True),
+    ('measured NTFS3 direct $BadClus refusal with verified disconnect and daemon auto-detach text',
+     dict(ntfs_state, mounted=True, disconnected=True,
+          output=ntfs_direct_badclus_refusal + already_unmounted,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint), True),
+    ('measured NTFS3 direct $BadClus refusal with auto-detach empty mountpoint listing',
+     ntfs_direct_badclus_auto_detach, True),
+    ('NTFS3 direct $BadClus refusal from wrong filesystem',
+     dict(ntfs_state, fs='ext4', output=ntfs_direct_badclus_refusal), False),
+    ('NTFS3 direct $BadClus refusal from unmapped ntfs name',
+     dict(ntfs_state, fs='ntfs', output=ntfs_direct_badclus_refusal), False),
+    ('NTFS3 direct $BadClus refusal with wrong error code',
+     dict(ntfs_state, output=ntfs_direct_badclus_refusal.replace(
+          b'(-22)', b'(-2)')), False),
+    ('NTFS3 direct $BadClus refusal cross-paired with No such file or directory',
+     dict(ntfs_state, output=ntfs_direct_badclus_refusal.replace(
+          b"can't mount disk: Invalid argument",
+          b"can't mount disk: No such file or directory")), False),
+    ('NTFS3 direct $BadClus refusal for unmeasured metadata file $MFT',
+     dict(ntfs_state, output=ntfs_direct_badclus_refusal.replace(
+          b'$BadClus', b'$MFT')), False),
+    ('NTFS3 direct $BadClus refusal with earlier diagnostic',
+     dict(ntfs_state, output=b'[    0.060000] Permission denied\n' + ntfs_direct_badclus_refusal), False),
+    ('NTFS3 direct $BadClus refusal with trailing diagnostic',
+     dict(ntfs_state, output=ntfs_direct_badclus_refusal + b'Permission denied\n'), False),
+    ('NTFS3 direct $BadClus refusal with mount still listed',
+     dict(ntfs_direct_badclus_auto_detach, listed=True), False),
+    ('NTFS3 direct $BadClus refusal with image write or residual mount',
+     dict(ntfs_state, mounted=True, disconnected=True, clean=False,
+          output=ntfs_direct_badclus_refusal, listing_output=enotconn,
           listing_status=2, mountpoint=mountpoint), False),
 ])
 ntfs_secure_refusal = (
