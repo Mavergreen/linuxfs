@@ -662,6 +662,52 @@ cases.extend([
           output=xfs_dinode_corruption_refusal, listing_output=enotconn,
           listing_status=2, mountpoint=mountpoint), False),
 ])
+ntfs_logfile_refusal = (
+    b'[    0.067309] Run /init as init process\n'
+    b'[    0.072050] ntfs3(vda): ino=2, mi_enum_attr\n'
+    b'[    0.072072] ntfs3(vda): Failed to load $LogFile (-2).\n'
+    b"can't mount disk: No such file or directory\n"
+    b'[    0.072872] reboot: Restarting system\n')
+ntfs_state = dict(code=1, mounted=False, listed=False, timed_out=False,
+                  clean=True, fs='ntfs3')
+ntfs_auto_detach = dict(ntfs_state, mounted=True, listed=False, read_ok=True,
+                        disconnected=False, listing_status=0,
+                        listing_output=empty_mountpoint, cleanup_code=None,
+                        cleanup_output=b'', output=ntfs_logfile_refusal,
+                        mountpoint=mountpoint)
+cases.extend([
+    ('measured NTFS3 $LogFile ENOENT refusal',
+     dict(ntfs_state, output=ntfs_logfile_refusal), True),
+    ('measured NTFS3 $LogFile refusal with verified disconnect and daemon auto-detach text',
+     dict(ntfs_state, mounted=True, disconnected=True,
+          output=ntfs_logfile_refusal + already_unmounted,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint), True),
+    ('measured NTFS3 $LogFile refusal with auto-detach empty mountpoint listing',
+     ntfs_auto_detach, True),
+    ('NTFS3 $LogFile refusal from wrong filesystem',
+     dict(ntfs_state, fs='ext4', output=ntfs_logfile_refusal), False),
+    ('NTFS3 $LogFile refusal from unmapped ntfs name',
+     dict(ntfs_state, fs='ntfs', output=ntfs_logfile_refusal), False),
+    ('NTFS3 $LogFile refusal with wrong inode',
+     dict(ntfs_state, output=ntfs_logfile_refusal.replace(
+          b'ino=2', b'ino=3')), False),
+    ('NTFS3 $LogFile refusal with wrong error code',
+     dict(ntfs_state, output=ntfs_logfile_refusal.replace(
+          b'(-2)', b'(-22)')), False),
+    ('NTFS3 $LogFile refusal missing mi_enum_attr',
+     dict(ntfs_state, output=ntfs_logfile_refusal.replace(
+          b'[    0.072050] ntfs3(vda): ino=2, mi_enum_attr\n', b'')), False),
+    ('NTFS3 $LogFile refusal with earlier diagnostic',
+     dict(ntfs_state, output=b'[    0.060000] Permission denied\n' + ntfs_logfile_refusal), False),
+    ('NTFS3 $LogFile refusal with trailing diagnostic',
+     dict(ntfs_state, output=ntfs_logfile_refusal + b'Permission denied\n'), False),
+    ('NTFS3 $LogFile refusal with mount still listed',
+     dict(ntfs_auto_detach, listed=True), False),
+    ('NTFS3 $LogFile refusal with image write or residual mount',
+     dict(ntfs_state, mounted=True, disconnected=True, clean=False,
+          output=ntfs_logfile_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+])
 bad = 0
 for n, (label, state, expected) in enumerate(cases, 1):
     got = mount.classify(**state) is None

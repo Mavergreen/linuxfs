@@ -359,6 +359,29 @@ def xfs_dinode_corruption_refusal(output):
             output.count(b"can't mount disk:") == 1)
 
 
+def ntfs_logfile_refusal(output):
+    """Measured NTFS3 $LogFile ENOENT refusal on the timed gate."""
+    raw = output.splitlines()
+    if (len(raw) < 5 or
+            any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-2])):
+        return False
+    lines = [re.sub(rb'^\[\s*[0-9.]+\] ', b'', line) for line in raw]
+    if lines[-5] != b'Run /init as init process':
+        return False
+    known_boot_noise = (b'lkl_pci lkl_pci: probe with driver lkl_pci failed with error -1',
+                        b'Warning: unable to open an initial console.')
+    diagnostic = rb'\b(?:warning|error|fail(?:ed|ure)?|denied|panic|oops|bug|corrupt|invalid)\b'
+    if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
+           for line in lines[:-5]):
+        return False
+    return (lines[-4:] == [
+                b'ntfs3(vda): ino=2, mi_enum_attr',
+                b'ntfs3(vda): Failed to load $LogFile (-2).',
+                b"can't mount disk: No such file or directory",
+                b'reboot: Restarting system'] and
+            output.count(b"can't mount disk:") == 1)
+
+
 def refusal_daemon_auto_detach(output, mountpoint):
     """Remove only the measured same-path already-gone daemon line."""
     suffix = b'umount: ' + os.fsencode(mountpoint) + b': not mounted.\n'
@@ -401,7 +424,7 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
     if not cleanup_ok(cleanup_code, cleanup_output, mountpoint, valid_disconnect):
         return 'unmount failed or emitted unexpected output'
     refusal_output = (refusal_daemon_auto_detach(output, mountpoint)
-                      if fs in ('ext4', 'btrfs', 'apfs', 'xfs') and valid_disconnect else output)
+                      if fs in ('ext4', 'btrfs', 'apfs', 'xfs', 'ntfs3') and valid_disconnect else output)
     refusal_allowed = not mounted or valid_disconnect or valid_auto_detach
     if (code == 1 and fs == 'btrfs' and refusal_allowed and
             btrfs_checksum_refusal(refusal_output)):
@@ -420,6 +443,9 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
              xfs_inobt_crc_refusal(refusal_output) or
              xfs_agi_crc_refusal(refusal_output) or
              xfs_dinode_corruption_refusal(refusal_output))):
+        return None
+    if (code == 1 and fs == 'ntfs3' and refusal_allowed and
+            ntfs_logfile_refusal(refusal_output)):
         return None
     if b"can't mount disk:" in output:
         return 'daemon reported an unverified mount refusal'
