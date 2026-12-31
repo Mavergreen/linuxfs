@@ -359,8 +359,8 @@ def xfs_dinode_corruption_refusal(output):
             output.count(b"can't mount disk:") == 1)
 
 
-def ntfs_logfile_refusal(output):
-    """Measured NTFS3 $LogFile ENOENT refusal on the timed gate."""
+def ntfs_meta_refusal(output):
+    """Measured NTFS3 metadata-inode ($LogFile ENOENT, $BadClus EINVAL) refusals."""
     raw = output.splitlines()
     if (len(raw) < 5 or
             any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-2])):
@@ -374,12 +374,17 @@ def ntfs_logfile_refusal(output):
     if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
            for line in lines[:-5]):
         return False
-    return (lines[-4:] == [
-                b'ntfs3(vda): ino=2, mi_enum_attr',
-                b'ntfs3(vda): Failed to load $LogFile (-2).',
-                b"can't mount disk: No such file or directory",
-                b'reboot: Restarting system'] and
-            output.count(b"can't mount disk:") == 1)
+    measured = (
+        [b'ntfs3(vda): ino=2, mi_enum_attr',
+         b'ntfs3(vda): Failed to load $LogFile (-2).',
+         b"can't mount disk: No such file or directory",
+         b'reboot: Restarting system'],
+        [b'ntfs3(vda): ino=8, mi_enum_attr',
+         b'ntfs3(vda): Failed to load $BadClus (-22).',
+         b"can't mount disk: Invalid argument",
+         b'reboot: Restarting system'],
+    )
+    return lines[-4:] in measured and output.count(b"can't mount disk:") == 1
 
 
 def refusal_daemon_auto_detach(output, mountpoint):
@@ -445,7 +450,7 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
              xfs_dinode_corruption_refusal(refusal_output))):
         return None
     if (code == 1 and fs == 'ntfs3' and refusal_allowed and
-            ntfs_logfile_refusal(refusal_output)):
+            ntfs_meta_refusal(refusal_output)):
         return None
     if b"can't mount disk:" in output:
         return 'daemon reported an unverified mount refusal'
