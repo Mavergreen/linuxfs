@@ -755,6 +755,46 @@ cases.extend([
           output=ntfs_badclus_refusal, listing_output=enotconn,
           listing_status=2, mountpoint=mountpoint), False),
 ])
+ntfs_bitmap_refusal = (
+    b'[    0.065591] Run /init as init process\n'
+    b'[    0.070554] ntfs3(vda): Failed to load $Bitmap (-2).\n'
+    b"can't mount disk: No such file or directory\n"
+    b'[    0.071804] reboot: Restarting system\n')
+ntfs_bitmap_auto_detach = dict(ntfs_auto_detach, output=ntfs_bitmap_refusal)
+cases.extend([
+    ('measured NTFS3 $Bitmap ENOENT refusal',
+     dict(ntfs_state, output=ntfs_bitmap_refusal), True),
+    ('measured NTFS3 $Bitmap refusal with verified disconnect and daemon auto-detach text',
+     dict(ntfs_state, mounted=True, disconnected=True,
+          output=ntfs_bitmap_refusal + already_unmounted,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint), True),
+    ('measured NTFS3 $Bitmap refusal with auto-detach empty mountpoint listing',
+     ntfs_bitmap_auto_detach, True),
+    ('NTFS3 $Bitmap refusal from wrong filesystem',
+     dict(ntfs_state, fs='ext4', output=ntfs_bitmap_refusal), False),
+    ('NTFS3 $Bitmap refusal from unmapped ntfs name',
+     dict(ntfs_state, fs='ntfs', output=ntfs_bitmap_refusal), False),
+    ('NTFS3 $Bitmap refusal with wrong error code',
+     dict(ntfs_state, output=ntfs_bitmap_refusal.replace(
+          b'(-2)', b'(-22)')), False),
+    ('NTFS3 $Bitmap refusal cross-paired with Invalid argument',
+     dict(ntfs_state, output=ntfs_bitmap_refusal.replace(
+          b"can't mount disk: No such file or directory",
+          b"can't mount disk: Invalid argument")), False),
+    ('NTFS3 $Bitmap refusal for unmeasured metadata file $MFT',
+     dict(ntfs_state, output=ntfs_bitmap_refusal.replace(
+          b'$Bitmap', b'$MFT')), False),
+    ('NTFS3 $Bitmap refusal with earlier diagnostic',
+     dict(ntfs_state, output=b'[    0.060000] Permission denied\n' + ntfs_bitmap_refusal), False),
+    ('NTFS3 $Bitmap refusal with trailing diagnostic',
+     dict(ntfs_state, output=ntfs_bitmap_refusal + b'Permission denied\n'), False),
+    ('NTFS3 $Bitmap refusal with mount still listed',
+     dict(ntfs_bitmap_auto_detach, listed=True), False),
+    ('NTFS3 $Bitmap refusal with image write or residual mount',
+     dict(ntfs_state, mounted=True, disconnected=True, clean=False,
+          output=ntfs_bitmap_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+])
 bad = 0
 for n, (label, state, expected) in enumerate(cases, 1):
     got = mount.classify(**state) is None
