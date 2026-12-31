@@ -322,6 +322,43 @@ def xfs_agi_crc_refusal(output):
             output.count(b"can't mount disk:") == 1)
 
 
+def xfs_dinode_corruption_refusal(output):
+    """Measured XFS dinode metadata-corruption EUCLEAN refusal on the timed gate."""
+    raw = output.splitlines()
+    if (len(raw) < 16 or
+            any(not re.fullmatch(rb'\[\s*[0-9.]+\] .+', line) for line in raw[:-2])):
+        return False
+    lines = [re.sub(rb'^\[\s*[0-9.]+\] ', b'', line) for line in raw]
+    if lines[-16] != b'Run /init as init process':
+        return False
+    known_boot_noise = (b'lkl_pci lkl_pci: probe with driver lkl_pci failed with error -1',
+                        b'Warning: unable to open an initial console.')
+    diagnostic = rb'\b(?:warning|error|fail(?:ed|ure)?|denied|panic|oops|bug|corrupt|invalid)\b'
+    if any(re.search(diagnostic, line, re.I) and line not in known_boot_noise
+           for line in lines[:-16]):
+        return False
+    mount = re.fullmatch(
+        rb'XFS \(vda\): Mounting V5 Filesystem '
+        rb'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
+        lines[-15])
+    corrupt = re.fullmatch(
+        rb'XFS \(vda\): Metadata corruption detected at '
+        rb'xfs_dinode_verify\+0x[0-9a-f]+/0x[0-9a-f]+, inode 0x[0-9a-f]+ dinode ?',
+        lines[-14])
+    inode_err = re.fullmatch(
+        rb'XFS \(vda\): Failed to read root inode 0x[0-9a-f]+, error 117',
+        lines[-3])
+    return (bool(mount) and
+            bool(corrupt) and
+            lines[-13:-11] == [b'XFS (vda): Unmount and run xfs_repair',
+                               b'XFS (vda): First 128 bytes of corrupted metadata buffer:'] and
+            xfs_hex_dump_128(lines[-11:-3]) and
+            bool(inode_err) and
+            lines[-2:] == [b"can't mount disk: Structure needs cleaning",
+                           b'reboot: Restarting system'] and
+            output.count(b"can't mount disk:") == 1)
+
+
 def refusal_daemon_auto_detach(output, mountpoint):
     """Remove only the measured same-path already-gone daemon line."""
     suffix = b'umount: ' + os.fsencode(mountpoint) + b': not mounted.\n'
@@ -381,7 +418,8 @@ def classify(code, mounted, listed, timed_out, clean, output, read_ok=False,
     if (code == 1 and fs == 'xfs' and refusal_allowed and
             (xfs_sb_crc_refusal(refusal_output) or
              xfs_inobt_crc_refusal(refusal_output) or
-             xfs_agi_crc_refusal(refusal_output))):
+             xfs_agi_crc_refusal(refusal_output) or
+             xfs_dinode_corruption_refusal(refusal_output))):
         return None
     if b"can't mount disk:" in output:
         return 'daemon reported an unverified mount refusal'

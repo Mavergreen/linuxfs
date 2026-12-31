@@ -612,6 +612,56 @@ cases.extend([
           output=xfs_agi_crc_refusal, listing_output=enotconn,
           listing_status=2, mountpoint=mountpoint), False),
 ])
+xfs_dinode_corruption_refusal = (
+    b'[    0.065974] Run /init as init process\n'
+    b'[    0.072868] XFS (vda): Mounting V5 Filesystem b7ca1f03-af3c-46ce-afa9-a73d3324f94d\n'
+    b'[    0.074621] XFS (vda): Metadata corruption detected at xfs_dinode_verify+0x1b0/0x7b0, inode 0x80 dinode\n'
+    b'[    0.074686] XFS (vda): Unmount and run xfs_repair\n'
+    b'[    0.074693] XFS (vda): First 128 bytes of corrupted metadata buffer:\n'
+    b'[    0.074700] 00000000: 49 4e 41 ed 03 01 00 00 00 00 00 00 00 00 00 00  INA.............\n'
+    b'[    0.074706] 00000010: 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00  ................\n'
+    b'[    0.074711] 00000020: 36 c3 97 3b 4e f8 6b 60 36 c3 97 33 4e f8 6b 60  6..;N.k`6..3N.k`\n'
+    b'[    0.074717] 00000030: 36 c3 97 33 4e f8 6b 60 00 00 00 00 00 00 00 06  6..3N.k`........\n'
+    b'[    0.074728] 00000040: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................\n'
+    b'[    0.074734] 00000050: 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00  ................\n'
+    b'[    0.074739] 00000060: ff ff ff ff 63 d8 12 ee 00 00 00 00 00 00 00 02  ....c...........\n'
+    b'[    0.074744] 00000070: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 18  ................\n'
+    b'[    0.074751] XFS (vda): Failed to read root inode 0x80, error 117\n'
+    b"can't mount disk: Structure needs cleaning\n"
+    b'[    0.078624] reboot: Restarting system\n')
+xfs_dinode_auto_detach = dict(xfs_auto_detach, output=xfs_dinode_corruption_refusal)
+cases.extend([
+    ('measured XFS dinode corruption EUCLEAN refusal',
+     dict(xfs_state, output=xfs_dinode_corruption_refusal), True),
+    ('measured XFS dinode corruption refusal with verified disconnect and daemon auto-detach text',
+     dict(xfs_state, mounted=True, disconnected=True,
+          output=xfs_dinode_corruption_refusal + already_unmounted,
+          listing_output=enotconn, listing_status=2, mountpoint=mountpoint), True),
+    ('measured XFS dinode corruption refusal with auto-detach empty mountpoint listing',
+     xfs_dinode_auto_detach, True),
+    ('XFS dinode corruption refusal from wrong filesystem',
+     dict(xfs_state, fs='ext4', output=xfs_dinode_corruption_refusal), False),
+    ('XFS dinode corruption refusal with wrong verifier',
+     dict(xfs_state, output=xfs_dinode_corruption_refusal.replace(
+          b'xfs_dinode_verify', b'xfs_agf_read_verify')), False),
+    ('XFS dinode corruption refusal with wrong root inode error code',
+     dict(xfs_state, output=xfs_dinode_corruption_refusal.replace(
+          b'Failed to read root inode 0x80, error 117',
+          b'Failed to read root inode 0x80, error 5')), False),
+    ('XFS dinode corruption refusal with wrong hex dump offset',
+     dict(xfs_state, output=xfs_dinode_corruption_refusal.replace(
+          b'00000070:', b'00000080:')), False),
+    ('XFS dinode corruption refusal with earlier diagnostic',
+     dict(xfs_state, output=b'[    0.060000] Permission denied\n' + xfs_dinode_corruption_refusal), False),
+    ('XFS dinode corruption refusal with trailing diagnostic',
+     dict(xfs_state, output=xfs_dinode_corruption_refusal + b'Permission denied\n'), False),
+    ('XFS dinode corruption refusal with mount still listed',
+     dict(xfs_dinode_auto_detach, listed=True), False),
+    ('XFS dinode corruption refusal with image write or residual mount',
+     dict(xfs_state, mounted=True, disconnected=True, clean=False,
+          output=xfs_dinode_corruption_refusal, listing_output=enotconn,
+          listing_status=2, mountpoint=mountpoint), False),
+])
 bad = 0
 for n, (label, state, expected) in enumerate(cases, 1):
     got = mount.classify(**state) is None
